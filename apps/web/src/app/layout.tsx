@@ -1,18 +1,22 @@
 import React from 'react';
 import type { Metadata } from 'next';
-import { Epilogue, Plus_Jakarta_Sans } from 'next/font/google';
+import localFont from 'next/font/local';
 import { Providers } from '@/components/Providers';
 import '@/styles/globals.css';
 
-const epilogue = Epilogue({
-  subsets: ['latin'],
-  weight: ['500', '600', '700', '800'],
+const epilogue = localFont({
+  src: './fonts/epilogue-latin.woff2',
+  weight: '100 900',
+  style: 'normal',
+  display: 'swap',
   variable: '--font-epilogue',
 });
 
-const jakarta = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+const jakarta = localFont({
+  src: './fonts/plus-jakarta-sans-latin.woff2',
+  weight: '200 800',
+  style: 'normal',
+  display: 'swap',
   variable: '--font-jakarta',
 });
 

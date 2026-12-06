@@ -87,6 +87,12 @@ jobs:
       - name: Build all apps and packages
         run: bun run build
 
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('bun.lockb', 'apps/web/package.json') }}
+
       - name: Install Playwright Chromium browser
         run: cd apps/web && bunx playwright install --with-deps chromium
 
