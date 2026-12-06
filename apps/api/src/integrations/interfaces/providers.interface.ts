@@ -1,3 +1,5 @@
+import type { ProviderMode } from '@astrodev/types';
+
 export interface PaymentGatewayOrderRequest {
   amountPaise: number;
   currency: 'INR';
@@ -7,6 +9,7 @@ export interface PaymentGatewayOrderRequest {
 
 export interface PaymentGatewayOrderResponse {
   provider: string;
+  mode: ProviderMode;
   gatewayOrderId: string;
   amountPaise: number;
   currency: 'INR';
@@ -15,6 +18,7 @@ export interface PaymentGatewayOrderResponse {
 
 export interface PaymentGatewayProvider {
   readonly providerName: string;
+  getMode(): ProviderMode;
   createOrder(input: PaymentGatewayOrderRequest): Promise<PaymentGatewayOrderResponse>;
   verifyPaymentSignature(input: {
     gatewayOrderId: string;
@@ -26,20 +30,26 @@ export interface PaymentGatewayProvider {
 
 export interface SmsOtpProvider {
   readonly providerName: string;
-  sendOtp(phone: string, code: string): Promise<{ accepted: boolean; providerMessageId?: string }>;
+  getMode(): ProviderMode;
+  sendOtp(
+    phone: string,
+    code: string,
+  ): Promise<{ accepted: boolean; mode: ProviderMode; providerMessageId?: string }>;
 }
 
 export interface EmailProvider {
   readonly providerName: string;
+  getMode(): ProviderMode;
   sendEmail(input: {
     to: string;
     subject: string;
     html: string;
-  }): Promise<{ accepted: boolean; providerMessageId?: string }>;
+  }): Promise<{ accepted: boolean; mode: ProviderMode; providerMessageId?: string }>;
 }
 
 export interface RtcMediaProvider {
   readonly providerName: string;
+  getMode(): ProviderMode;
   issueParticipantToken(input: {
     roomId: string;
     userId: string;
@@ -48,6 +58,7 @@ export interface RtcMediaProvider {
     format: 'AUDIO' | 'VIDEO';
   }): Promise<{
     provider: string;
+    mode: ProviderMode;
     roomId: string;
     wsUrl: string | null;
     token: string | null;
@@ -57,6 +68,7 @@ export interface RtcMediaProvider {
 
 export interface ObjectStorageProvider {
   readonly providerName: string;
+  getMode(): ProviderMode;
   putObject(key: string, body: Buffer, contentType: string): Promise<{ storageKey: string }>;
   getObject(key: string): Promise<Buffer | null>;
 }

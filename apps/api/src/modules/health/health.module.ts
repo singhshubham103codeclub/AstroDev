@@ -1,8 +1,8 @@
 import { Controller, Get, Module } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { Public } from '../common/decorators/auth.decorators';
-import { PrismaService } from '../database/prisma.service';
-import { RedisService } from '../database/redis.service';
+import { Public } from '../../common/decorators/auth.decorators';
+import { PrismaService } from '../../database/prisma.service';
+import { RedisService } from '../../database/redis.service';
 
 @ApiTags('Health')
 @Controller('health')

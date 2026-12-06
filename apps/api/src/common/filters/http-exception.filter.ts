@@ -21,20 +21,28 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     let message = 'An unexpected error occurred';
     let details: unknown;
 
+    const isProd = process.env.NODE_ENV === 'production';
+
     if (exception instanceof HttpException) {
       status = exception.getStatus();
       const res = exception.getResponse();
       if (typeof res === 'string') {
-        message = res;
+        message = status >= HttpStatus.INTERNAL_SERVER_ERROR && isProd ? 'An unexpected error occurred' : res;
       } else if (typeof res === 'object' && res !== null) {
         const obj = res as Record<string, unknown>;
-        message = (obj.message as string) ?? message;
+        const rawMessage = (obj.message as string) ?? message;
+        message = status >= HttpStatus.INTERNAL_SERVER_ERROR && isProd ? 'An unexpected error occurred' : rawMessage;
         code = (obj.code as string) ?? HttpStatus[status] ?? code;
-        details = obj.details ?? (Array.isArray(obj.message) ? obj.message : undefined);
+        if (!(status >= HttpStatus.INTERNAL_SERVER_ERROR && isProd)) {
+          details = obj.details ?? (Array.isArray(obj.message) ? obj.message : undefined);
+        }
       }
     } else if (exception instanceof Error) {
-      message = exception.message;
-      this.logger.error(`Unhandled error: ${exception.message}`, exception.stack);
+      message = isProd ? 'An unexpected error occurred' : exception.message;
+      this.logger.error(
+        `Unhandled error (${exception.name}): ${exception.message}`,
+        isProd ? undefined : exception.stack,
+      );
     }
 
     response.status(status).json({

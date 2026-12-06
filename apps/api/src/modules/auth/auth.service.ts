@@ -10,6 +10,7 @@ import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
 import { UserRole } from '@astrodev/types';
 import type { LoginInput, RegisterInput, RequestOtpInput, VerifyOtpInput } from '@astrodev/validations';
+import { getJwtAccessSecret, getOtpHashSecret } from '../../config/env';
 import { PrismaService } from '../../database/prisma.service';
 import {
   EMAIL_PROVIDER,
@@ -27,62 +28,88 @@ export class AuthService {
     @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
   ) {}
 
+  private normalizeIdentifier(identifier: string): string {
+    const trimmed = identifier.trim();
+    return trimmed.includes('@') ? trimmed.toLowerCase() : trimmed;
+  }
+
   private hashToken(raw: string): string {
-    const secret = process.env.OTP_HASH_SECRET ?? 'dev-astrodev-otp-secret-key-2026';
-    return crypto.createHmac('sha256', secret).update(raw).digest('hex');
+    return crypto.createHmac('sha256', getOtpHashSecret()).update(raw).digest('hex');
+  }
+
+  private safeEqualHex(a: string, b: string): boolean {
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
   }
 
   async requestOtp(input: RequestOtpInput) {
+    const identifier = this.normalizeIdentifier(input.identifier);
     const code = String(crypto.randomInt(100000, 999999));
-    const codeHash = this.hashToken(`${input.identifier}:${code}`);
+    const codeHash = this.hashToken(`${identifier}:${code}`);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
     const existingUser = await this.prisma.user.findFirst({
       where: {
-        OR: [{ phone: input.identifier }, { email: input.identifier }],
+        OR: [{ phone: identifier }, { email: identifier }],
         deletedAt: null,
       },
     });
 
-    await this.prisma.otpVerification.create({
-      data: {
-        userId: existingUser?.id,
-        identifier: input.identifier,
-        channel: input.channel,
-        codeHash,
-        expiresAt,
-      },
+    const record = await this.prisma.$transaction(async (tx) => {
+      await tx.otpVerification.updateMany({
+        where: { identifier, consumedAt: null },
+        data: { consumedAt: new Date() },
+      });
+
+      return tx.otpVerification.create({
+        data: {
+          userId: existingUser?.id,
+          identifier,
+          channel: input.channel,
+          codeHash,
+          expiresAt,
+        },
+      });
     });
 
-    if (input.channel === 'EMAIL' || input.identifier.includes('@')) {
-      await this.emailProvider.sendEmail({
-        to: input.identifier,
-        subject: 'Your AstroDev Sanctuary Verification Code',
-        html: `<p>Namaste! Your 6-digit AstroDev verification code is <strong>${code}</strong>. Valid for 5 minutes.</p>`,
-      });
-    } else {
-      await this.smsProvider.sendOtp(input.identifier, code);
+    try {
+      if (input.channel === 'EMAIL' || identifier.includes('@')) {
+        await this.emailProvider.sendEmail({
+          to: identifier,
+          subject: 'Your AstroDev Sanctuary Verification Code',
+          html: `<p>Namaste! Your 6-digit AstroDev verification code is <strong>${code}</strong>. Valid for 5 minutes.</p>`,
+        });
+      } else {
+        await this.smsProvider.sendOtp(identifier, code);
+      }
+    } catch (error) {
+      await this.prisma.otpVerification
+        .update({ where: { id: record.id }, data: { consumedAt: new Date() } })
+        .catch(() => undefined);
+      throw error;
     }
 
     return {
       sent: true,
-      identifier: input.identifier,
+      identifier,
       expiresInSeconds: 300,
       ...(process.env.NODE_ENV !== 'production' ? { devOtpPreview: code } : {}),
     };
   }
 
   async verifyOtp(input: VerifyOtpInput, meta?: { userAgent?: string; ip?: string }) {
+    const identifier = this.normalizeIdentifier(input.identifier);
+    const now = new Date();
+
     const record = await this.prisma.otpVerification.findFirst({
       where: {
-        identifier: input.identifier,
+        identifier,
         consumedAt: null,
-        expiresAt: { gt: new Date() },
       },
       orderBy: { createdAt: 'desc' },
     });
 
-    if (!record) {
+    if (!record || record.expiresAt <= now) {
       throw new UnauthorizedException({
         code: 'OTP_EXPIRED',
         message: 'Verification code expired or not found. Request a new OTP.',
@@ -96,29 +123,54 @@ export class AuthService {
       });
     }
 
-    const expectedHash = this.hashToken(`${input.identifier}:${input.code}`);
-    if (expectedHash !== record.codeHash) {
-      await this.prisma.otpVerification.update({
-        where: { id: record.id },
+    const expectedHash = this.hashToken(`${identifier}:${input.code}`);
+    if (!this.safeEqualHex(expectedHash, record.codeHash)) {
+      const updated = await this.prisma.otpVerification.updateMany({
+        where: {
+          id: record.id,
+          consumedAt: null,
+          expiresAt: { gt: now },
+          attempts: { lt: record.maxAttempts },
+        },
         data: { attempts: { increment: 1 } },
       });
+
+      if (updated.count === 0 || record.attempts + 1 >= record.maxAttempts) {
+        throw new UnauthorizedException({
+          code: 'OTP_LOCKED',
+          message: 'Maximum verification attempts exceeded. Request a new OTP.',
+        });
+      }
+
       throw new UnauthorizedException({
         code: 'OTP_INVALID',
         message: 'Invalid 6-digit verification code.',
       });
     }
 
-    const isEmail = input.identifier.includes('@');
+    const isEmail = identifier.includes('@');
 
     const user = await this.prisma.$transaction(async (tx) => {
-      await tx.otpVerification.update({
-        where: { id: record.id },
+      const consumed = await tx.otpVerification.updateMany({
+        where: {
+          id: record.id,
+          consumedAt: null,
+          expiresAt: { gt: new Date() },
+          attempts: { lt: record.maxAttempts },
+        },
         data: { consumedAt: new Date() },
       });
 
+      if (consumed.count === 0) {
+        throw new UnauthorizedException({
+          code: 'OTP_EXPIRED',
+          message: 'Verification code already used, locked, or expired. Request a new OTP.',
+        });
+      }
+
       let found = await tx.user.findFirst({
         where: {
-          OR: [{ phone: input.identifier }, { email: input.identifier }],
+          OR: [{ phone: identifier }, { email: identifier }],
           deletedAt: null,
         },
         include: { role: true, wallet: true },
@@ -134,8 +186,8 @@ export class AuthService {
           data: {
             roleId: customerRole.id,
             fullName: input.fullName ?? 'Vedic Seeker',
-            email: isEmail ? input.identifier : null,
-            phone: isEmail ? null : input.identifier,
+            email: isEmail ? identifier : null,
+            phone: isEmail ? null : identifier,
             isEmailVerified: isEmail,
             isPhoneVerified: !isEmail,
             wallet: { create: { balancePaise: 0 } },
@@ -143,6 +195,12 @@ export class AuthService {
           include: { role: true, wallet: true },
         });
       } else {
+        if (!found.isActive) {
+          throw new UnauthorizedException({
+            code: 'ACCOUNT_DISABLED',
+            message: 'Account is inactive.',
+          });
+        }
         found = await tx.user.update({
           where: { id: found.id },
           data: isEmail ? { isEmailVerified: true } : { isPhoneVerified: true },
@@ -196,10 +254,10 @@ export class AuthService {
   }
 
   async login(input: LoginInput, meta?: { userAgent?: string; ip?: string }) {
-    const normalized = input.identifier.toLowerCase();
+    const normalized = input.identifier.trim().toLowerCase();
     const user = await this.prisma.user.findFirst({
       where: {
-        OR: [{ email: normalized }, { phone: input.identifier }],
+        OR: [{ email: normalized }, { phone: input.identifier.trim() }],
         deletedAt: null,
         isActive: true,
       },
@@ -229,21 +287,39 @@ export class AuthService {
       throw new BadRequestException({ code: 'REFRESH_REQUIRED', message: 'Refresh token missing' });
     }
     const hash = this.hashToken(refreshToken);
-    const session = await this.prisma.userSession.findUnique({
-      where: { refreshTokenHash: hash },
-      include: { user: { include: { role: true, wallet: true } } },
-    });
+    const now = new Date();
 
-    if (!session || session.revokedAt || session.expiresAt < new Date()) {
-      throw new UnauthorizedException({
-        code: 'SESSION_EXPIRED',
-        message: 'Refresh session is invalid or expired',
+    const session = await this.prisma.$transaction(async (tx) => {
+      const found = await tx.userSession.findUnique({
+        where: { refreshTokenHash: hash },
+        include: { user: { include: { role: true, wallet: true } } },
       });
-    }
 
-    await this.prisma.userSession.update({
-      where: { id: session.id },
-      data: { revokedAt: new Date() },
+      if (
+        !found ||
+        found.revokedAt ||
+        found.expiresAt < now ||
+        !found.user.isActive ||
+        found.user.deletedAt
+      ) {
+        throw new UnauthorizedException({
+          code: 'SESSION_EXPIRED',
+          message: 'Refresh session is invalid or expired',
+        });
+      }
+
+      const revoked = await tx.userSession.updateMany({
+        where: { id: found.id, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      if (revoked.count === 0) {
+        throw new UnauthorizedException({
+          code: 'SESSION_EXPIRED',
+          message: 'Refresh session has already been rotated',
+        });
+      }
+
+      return found;
     });
 
     return this.issueTokens(session.user, {
@@ -267,7 +343,7 @@ export class AuthService {
       where: { id: userId },
       include: { role: true, wallet: true },
     });
-    if (!user || user.deletedAt) {
+    if (!user || user.deletedAt || !user.isActive) {
       throw new UnauthorizedException({ code: 'USER_NOT_FOUND', message: 'Account not found' });
     }
     return {
@@ -318,7 +394,7 @@ export class AuthService {
         sessionId: session.id,
       },
       {
-        secret: process.env.JWT_ACCESS_SECRET ?? 'dev-astrodev-access-secret-key-2026',
+        secret: getJwtAccessSecret(),
         expiresIn: process.env.JWT_ACCESS_TTL ?? '15m',
       },
     );

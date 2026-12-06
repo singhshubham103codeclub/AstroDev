@@ -8,6 +8,7 @@ import {
 } from '@astrodev/validations';
 import { CurrentUser, JwtUserPayload } from '../../common/decorators/auth.decorators';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import { WalletModule } from '../wallet/wallet.module';
 import { BookingsService } from './bookings.service';
 
 @ApiTags('Bookings')
@@ -63,6 +64,7 @@ export class BookingsController {
 }
 
 @Module({
+  imports: [WalletModule],
   controllers: [BookingsController],
   providers: [BookingsService],
   exports: [BookingsService],

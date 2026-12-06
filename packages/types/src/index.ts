@@ -50,6 +50,15 @@ export enum PaymentStatus {
   PARTIALLY_REFUNDED = 'PARTIALLY_REFUNDED',
 }
 
+export enum ServiceCategory {
+  CONSULTATION = 'CONSULTATION',
+  POOJA = 'POOJA',
+  TAROT = 'TAROT',
+  DOSSIER = 'DOSSIER',
+}
+
+export type ProviderMode = 'real' | 'development' | 'unconfigured';
+
 export interface ApiPaginationMeta {
   page: number;
   limit: number;

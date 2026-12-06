@@ -3,6 +3,16 @@ import { Worker } from 'bullmq';
 const redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379';
 const connection = { url: redisUrl, maxRetriesPerRequest: null };
 
+function maskRedisUrl(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.password) parsed.password = '***';
+    return parsed.toString();
+  } catch {
+    return '[redacted-redis-url]';
+  }
+}
+
 const notificationWorker = new Worker(
   'astrodev-notifications',
   async (job) => {
@@ -37,4 +47,4 @@ const shutdown = async () => {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
-console.log(`AstroDev BullMQ workers running against ${redisUrl}`);
+console.log(`AstroDev BullMQ workers running against ${maskRedisUrl(redisUrl)}`);

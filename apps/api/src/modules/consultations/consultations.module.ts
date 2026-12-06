@@ -1,7 +1,9 @@
 import { Body, Controller, Get, Module, Param, Post } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { postMessageSchema, type PostMessageInput } from '@astrodev/validations';
 import { CurrentUser, JwtUserPayload } from '../../common/decorators/auth.decorators';
+import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { ConsultationsGateway } from '../../websocket/consultations.gateway';
 import { WalletModule } from '../wallet/wallet.module';
 import { ConsultationsService } from './consultations.service';
@@ -26,7 +28,7 @@ export class ConsultationsController {
   postMessage(
     @CurrentUser() user: JwtUserPayload,
     @Param('id') id: string,
-    @Body() body: { content: string; messageType?: string },
+    @Body(new ZodValidationPipe(postMessageSchema)) body: PostMessageInput,
   ) {
     return this.consultationsService.saveMessage(
       id,

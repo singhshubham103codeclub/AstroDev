@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ConsultationFormat } from '@astrodev/types';
+import { ConsultationFormat, ServiceCategory } from '@astrodev/types';
 
 export const phoneSchema = z
   .string()
@@ -109,6 +109,91 @@ export const createReviewSchema = z.object({
   comment: z.string().trim().min(10, 'Please write at least 10 characters').max(1000),
 });
 
+export const planetaryPositionSchema = z.object({
+  planet: z.string(),
+  sanskritName: z.string(),
+  longitude: z.number(),
+  sign: z.string(),
+  signIndex: z.number().int(),
+  degreeInSign: z.number(),
+  nakshatra: z.string(),
+  pada: z.number().int(),
+  house: z.number().int(),
+  isRetrograde: z.boolean(),
+});
+
+export const dashaPeriodSchema = z.object({
+  planet: z.string(),
+  startDate: z.string(),
+  endDate: z.string(),
+  durationYears: z.number(),
+  isCurrent: z.boolean(),
+});
+
+export const kundliCalculationResultSchema = z.object({
+  calculatedAt: z.string(),
+  ayanamsaName: z.literal('Lahiri (Chitrapaksha)'),
+  ayanamsaDegrees: z.number(),
+  ascendant: z.object({
+    longitude: z.number(),
+    sign: z.string(),
+    signIndex: z.number().int(),
+    degreeInSign: z.number(),
+    nakshatra: z.string(),
+    pada: z.number().int(),
+  }),
+  moonSign: z.string(),
+  sunSign: z.string(),
+  nakshatra: z.string(),
+  nakshatraPada: z.number().int(),
+  planets: z.array(planetaryPositionSchema),
+  dashas: z.array(dashaPeriodSchema),
+  doshas: z.object({
+    manglik: z.object({
+      present: z.boolean(),
+      severity: z.enum(['NONE', 'MILD', 'STRONG']),
+      reason: z.string(),
+    }),
+    kaalSarp: z.object({
+      present: z.boolean(),
+      type: z.string().nullable(),
+      reason: z.string(),
+    }),
+    sadeSati: z.object({
+      active: z.boolean(),
+      phase: z.string().nullable(),
+    }),
+  }),
+  methodologyNote: z.string(),
+});
+
+export const processRefundSchema = z.object({
+  paymentId: z.string().trim().min(1, 'Payment ID is required'),
+  amountPaise: z.number().int().positive('Refund amount must be a positive integer in paise'),
+  reason: z.string().trim().min(3, 'Refund reason is required').max(300),
+  idempotencyKey: z.string().trim().min(8).max(120).optional(),
+});
+
+export const upsertServiceSchema = z.object({
+  slug: z.string().trim().min(2).max(100),
+  name: z.string().trim().min(2).max(150),
+  category: z.nativeEnum(ServiceCategory),
+  description: z.string().trim().min(5).max(1000),
+  durationMinutes: z.number().int().min(5).max(480),
+  pricePaise: z.number().int().nonnegative(),
+  ratePerMinPaise: z.number().int().nonnegative().optional(),
+});
+
+export const updateProfileSchema = z.object({
+  fullName: z.string().trim().min(2).max(100).optional(),
+  preferredLanguage: z.enum(['en', 'hi']).optional(),
+});
+
+export const postMessageSchema = z.object({
+  content: z.string().trim().min(1, 'Message content is required').max(2000),
+  messageType: z.enum(['TEXT', 'SYSTEM', 'REMEDY']).default('TEXT'),
+});
+
 export type RequestOtpInput = z.infer<typeof requestOtpSchema>;
 export type VerifyOtpInput = z.infer<typeof verifyOtpSchema>;
 export type RegisterInput = z.infer<typeof registerSchema>;
@@ -122,3 +207,7 @@ export type LoveCalculatorInput = z.infer<typeof loveCalculatorSchema>;
 export type PoojaOrderInput = z.infer<typeof poojaOrderSchema>;
 export type TarotOrderInput = z.infer<typeof tarotOrderSchema>;
 export type CreateReviewInput = z.infer<typeof createReviewSchema>;
+export type ProcessRefundInput = z.infer<typeof processRefundSchema>;
+export type UpsertServiceInput = z.infer<typeof upsertServiceSchema>;
+export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
+export type PostMessageInput = z.infer<typeof postMessageSchema>;

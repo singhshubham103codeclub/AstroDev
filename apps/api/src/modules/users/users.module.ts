@@ -1,6 +1,11 @@
 import { Body, Controller, Delete, Get, Module, Param, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { birthDetailsSchema, type BirthDetailsInput } from '@astrodev/validations';
+import {
+  birthDetailsSchema,
+  updateProfileSchema,
+  type BirthDetailsInput,
+  type UpdateProfileInput,
+} from '@astrodev/validations';
 import { CurrentUser, JwtUserPayload } from '../../common/decorators/auth.decorators';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { PrismaService } from '../../database/prisma.service';
@@ -14,7 +19,7 @@ export class UsersController {
   @Patch()
   async updateProfile(
     @CurrentUser() user: JwtUserPayload,
-    @Body() body: { fullName?: string; preferredLanguage?: 'en' | 'hi' },
+    @Body(new ZodValidationPipe(updateProfileSchema)) body: UpdateProfileInput,
   ) {
     return this.prisma.user.update({
       where: { id: user.sub },

@@ -10,7 +10,8 @@ import { Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import type { Server, Socket } from 'socket.io';
 import { UserRole } from '@astrodev/types';
-import { ConsultationsService } from './consultations.service';
+import { getJwtAccessSecret } from '../config/env';
+import { ConsultationsService } from '../modules/consultations/consultations.service';
 
 interface SocketUser {
   sub: string;
@@ -19,7 +20,12 @@ interface SocketUser {
 
 @WebSocketGateway({
   namespace: '/consultations',
-  cors: { origin: true, credentials: true },
+  cors: {
+    origin: (process.env.CORS_ORIGINS ?? 'http://localhost:3000,http://localhost:3001')
+      .split(',')
+      .map((origin) => origin.trim()),
+    credentials: true,
+  },
 })
 export class ConsultationsGateway implements OnGatewayConnection {
   private readonly logger = new Logger(ConsultationsGateway.name);
@@ -42,7 +48,7 @@ export class ConsultationsGateway implements OnGatewayConnection {
         return;
       }
       const payload = await this.jwtService.verifyAsync<SocketUser>(token, {
-        secret: process.env.JWT_ACCESS_SECRET ?? 'dev-astrodev-access-secret-key-2026',
+        secret: getJwtAccessSecret(),
       });
       client.data.user = payload;
     } catch {
@@ -58,14 +64,22 @@ export class ConsultationsGateway implements OnGatewayConnection {
   ) {
     const user = client.data.user as SocketUser | undefined;
     if (!user || !payload?.sessionId) return;
-    await client.join(payload.sessionId);
-    await this.consultationsService.heartbeat(payload.sessionId).catch(() => undefined);
-    this.server.to(payload.sessionId).emit('session:presence', {
-      userId: user.sub,
-      role: user.role,
-      status: 'CONNECTED',
-      timestamp: new Date().toISOString(),
-    });
+    try {
+      await this.consultationsService.getSession(payload.sessionId, user.sub, user.role);
+      await client.join(payload.sessionId);
+      await this.consultationsService.heartbeat(payload.sessionId).catch(() => undefined);
+      this.server.to(payload.sessionId).emit('session:presence', {
+        userId: user.sub,
+        role: user.role,
+        status: 'CONNECTED',
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error) {
+      client.emit('session:error', {
+        code: 'SESSION_ACCESS_DENIED',
+        message: (error as Error).message || 'Unable to join consultation session',
+      });
+    }
   }
 
   @SubscribeMessage('session:message')
@@ -75,14 +89,21 @@ export class ConsultationsGateway implements OnGatewayConnection {
   ) {
     const user = client.data.user as SocketUser | undefined;
     if (!user || !payload?.sessionId || !payload?.content?.trim()) return;
-    const saved = await this.consultationsService.saveMessage(
-      payload.sessionId,
-      user.sub,
-      user.role,
-      payload.content.trim(),
-      payload.messageType ?? 'TEXT',
-    );
-    this.server.to(payload.sessionId).emit('session:message', saved);
+    try {
+      const saved = await this.consultationsService.saveMessage(
+        payload.sessionId,
+        user.sub,
+        user.role,
+        payload.content.trim(),
+        payload.messageType ?? 'TEXT',
+      );
+      this.server.to(payload.sessionId).emit('session:message', saved);
+    } catch (error) {
+      client.emit('session:error', {
+        code: 'MESSAGE_REJECTED',
+        message: (error as Error).message || 'Unable to send message',
+      });
+    }
   }
 
   @SubscribeMessage('session:typing')
@@ -91,10 +112,10 @@ export class ConsultationsGateway implements OnGatewayConnection {
     @MessageBody() payload: { sessionId: string; isTyping: boolean },
   ) {
     const user = client.data.user as SocketUser | undefined;
-    if (!user || !payload?.sessionId) return;
+    if (!user || !payload?.sessionId || !client.rooms.has(payload.sessionId)) return;
     client.to(payload.sessionId).emit('session:typing', {
       userId: user.sub,
-      isTyping: payload.isTyping,
+      isTyping: Boolean(payload.isTyping),
     });
   }
 
@@ -105,8 +126,19 @@ export class ConsultationsGateway implements OnGatewayConnection {
   ) {
     const user = client.data.user as SocketUser | undefined;
     if (!user || !payload?.sessionId) return;
-    await client.join(payload.sessionId);
-    const snapshot = await this.consultationsService.getSession(payload.sessionId, user.sub, user.role);
-    client.emit('session:state', snapshot);
+    try {
+      const snapshot = await this.consultationsService.getSession(
+        payload.sessionId,
+        user.sub,
+        user.role,
+      );
+      await client.join(payload.sessionId);
+      client.emit('session:state', snapshot);
+    } catch (error) {
+      client.emit('session:error', {
+        code: 'SESSION_RECONNECT_DENIED',
+        message: (error as Error).message || 'Unable to reconnect to session',
+      });
+    }
   }
 }

@@ -1,5 +1,6 @@
-import { Controller, Get, Module, NotFoundException, Param, Query } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Module, NotFoundException, Param, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { ServiceCategory } from '@astrodev/types';
 import { Public } from '../../common/decorators/auth.decorators';
 import { PrismaService } from '../../database/prisma.service';
 import { RedisService } from '../../database/redis.service';
@@ -15,7 +16,19 @@ export class ServicesController {
   @Public()
   @Get('services')
   async listServices(@Query('category') category?: string) {
-    const cacheKey = `services:list:${category ?? 'all'}`;
+    let parsedCategory: ServiceCategory | undefined;
+    if (category) {
+      const upper = category.trim().toUpperCase();
+      if (!Object.values(ServiceCategory).includes(upper as ServiceCategory)) {
+        throw new BadRequestException({
+          code: 'INVALID_CATEGORY',
+          message: `Invalid service category: ${category}`,
+        });
+      }
+      parsedCategory = upper as ServiceCategory;
+    }
+
+    const cacheKey = `services:list:${parsedCategory ?? 'all'}`;
     const cached = await this.redis.getJson(cacheKey);
     if (cached) return cached;
 
@@ -23,7 +36,7 @@ export class ServicesController {
       where: {
         isActive: true,
         deletedAt: null,
-        ...(category ? { category: category.toUpperCase() as never } : {}),
+        ...(parsedCategory ? { category: parsedCategory } : {}),
       },
       orderBy: { pricePaise: 'asc' },
     });

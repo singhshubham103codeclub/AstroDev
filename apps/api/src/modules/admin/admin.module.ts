@@ -11,9 +11,17 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { PaymentStatus, ServiceCategory, UserRole, WalletTransactionType } from '@astrodev/types';
+import { Prisma } from '@prisma/client';
+import { PaymentStatus, UserRole, WalletTransactionType } from '@astrodev/types';
 import { normalizePagination } from '@astrodev/utils';
+import {
+  processRefundSchema,
+  upsertServiceSchema,
+  type ProcessRefundInput,
+  type UpsertServiceInput,
+} from '@astrodev/validations';
 import { CurrentUser, JwtUserPayload, Roles } from '../../common/decorators/auth.decorators';
+import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { PrismaService } from '../../database/prisma.service';
 
 @ApiTags('Admin')
@@ -110,19 +118,51 @@ export class AdminController {
   @Post('refunds')
   async processRefund(
     @CurrentUser() admin: JwtUserPayload,
-    @Body() body: { paymentId: string; amountPaise: number; reason: string },
+    @Body(new ZodValidationPipe(processRefundSchema)) body: ProcessRefundInput,
   ) {
-    if (!body.paymentId || body.amountPaise <= 0 || !body.reason) {
-      throw new BadRequestException({ code: 'INVALID_REFUND', message: 'Payment ID, amount, and reason required' });
-    }
-
     return this.prisma.$transaction(async (tx) => {
+      if (body.idempotencyKey) {
+        const existingTx = await tx.walletTransaction.findUnique({
+          where: { idempotencyKey: `refund_idem_${body.idempotencyKey}` },
+        });
+        if (existingTx?.referenceId) {
+          const existingRefund = await tx.refund.findUnique({
+            where: { id: existingTx.referenceId },
+          });
+          if (existingRefund) return existingRefund;
+        }
+      }
+
+      // Row-lock payment and ensure it is in a refundable state
+      const locked = await tx.$executeRaw`
+        UPDATE payments
+        SET updated_at = NOW()
+        WHERE id = ${body.paymentId}
+          AND status IN ('CAPTURED', 'PARTIALLY_REFUNDED')
+      `;
+
       const payment = await tx.payment.findUnique({ where: { id: body.paymentId } });
       if (!payment) {
         throw new NotFoundException({ code: 'PAYMENT_NOT_FOUND', message: 'Payment not found' });
       }
-      if (body.amountPaise > payment.amountPaise) {
-        throw new BadRequestException({ code: 'REFUND_EXCEEDS_PAYMENT', message: 'Refund exceeds payment amount' });
+      if (locked === 0) {
+        throw new BadRequestException({
+          code: 'PAYMENT_NOT_REFUNDABLE',
+          message: `Payment in status ${payment.status} cannot be refunded.`,
+        });
+      }
+
+      const refundTotals = await tx.refund.aggregate({
+        where: { paymentId: payment.id },
+        _sum: { amountPaise: true },
+      });
+      const alreadyRefundedPaise = refundTotals._sum.amountPaise ?? 0;
+
+      if (alreadyRefundedPaise + body.amountPaise > payment.amountPaise) {
+        throw new BadRequestException({
+          code: 'REFUND_EXCEEDS_PAYMENT',
+          message: `Refund exceeds remaining refundable amount (remaining: ${payment.amountPaise - alreadyRefundedPaise} paise).`,
+        });
       }
 
       const refund = await tx.refund.create({
@@ -151,15 +191,18 @@ export class AdminController {
           referenceType: 'REFUND',
           referenceId: refund.id,
           description: `Sansthan Refund: ${body.reason}`,
-          idempotencyKey: `refund_${refund.id}`,
+          idempotencyKey: body.idempotencyKey
+            ? `refund_idem_${body.idempotencyKey}`
+            : `refund_${refund.id}`,
         },
       });
 
+      const newTotalRefunded = alreadyRefundedPaise + body.amountPaise;
       await tx.payment.update({
         where: { id: payment.id },
         data: {
           status:
-            body.amountPaise === payment.amountPaise
+            newTotalRefunded >= payment.amountPaise
               ? PaymentStatus.REFUNDED
               : PaymentStatus.PARTIALLY_REFUNDED,
         },
@@ -171,7 +214,7 @@ export class AdminController {
           action: 'REFUND_ISSUED',
           entityType: 'PAYMENT',
           entityId: payment.id,
-          afterJson: refund as object,
+          afterJson: refund as unknown as Prisma.InputJsonValue,
         },
       });
 
@@ -182,15 +225,7 @@ export class AdminController {
   @Post('services')
   async upsertService(
     @CurrentUser() admin: JwtUserPayload,
-    @Body()
-    body: {
-      slug: string;
-      name: string;
-      category: ServiceCategory;
-      description: string;
-      durationMinutes: number;
-      pricePaise: number;
-    },
+    @Body(new ZodValidationPipe(upsertServiceSchema)) body: UpsertServiceInput,
   ) {
     const service = await this.prisma.service.upsert({
       where: { slug: body.slug },
@@ -204,7 +239,7 @@ export class AdminController {
         action: 'SERVICE_UPSERTED',
         entityType: 'SERVICE',
         entityId: service.id,
-        afterJson: service as object,
+        afterJson: service as unknown as Prisma.InputJsonValue,
       },
     });
 

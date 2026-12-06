@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
+import { getJwtAccessSecret } from '../../config/env';
 import { IS_PUBLIC_KEY, JwtUserPayload, ROLES_KEY } from '../decorators/auth.decorators';
 import type { UserRole } from '@astrodev/types';
 
@@ -44,7 +45,7 @@ export class JwtAuthGuard implements CanActivate {
 
     try {
       const payload = await this.jwtService.verifyAsync<JwtUserPayload>(token, {
-        secret: process.env.JWT_ACCESS_SECRET ?? 'dev-astrodev-access-secret-key-2026',
+        secret: getJwtAccessSecret(),
       });
       request.user = payload;
       return true;

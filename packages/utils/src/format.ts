@@ -20,8 +20,10 @@ export function normalizePagination(page?: number, limit?: number): {
   limit: number;
   skip: number;
 } {
-  const safePage = Math.max(1, Math.floor(page ?? 1));
-  const safeLimit = Math.min(100, Math.max(1, Math.floor(limit ?? 20)));
+  const rawPage = page !== undefined && Number.isFinite(page) ? page : 1;
+  const rawLimit = limit !== undefined && Number.isFinite(limit) ? limit : 20;
+  const safePage = Math.max(1, Math.floor(rawPage));
+  const safeLimit = Math.min(100, Math.max(1, Math.floor(rawLimit)));
   return {
     page: safePage,
     limit: safeLimit,

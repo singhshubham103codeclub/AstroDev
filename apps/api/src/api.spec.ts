@@ -1,22 +1,31 @@
 import 'reflect-metadata';
 import { Test } from '@nestjs/testing';
-import { INestApplication, VersioningType } from '@nestjs/common';
+import { INestApplication, ServiceUnavailableException, VersioningType } from '@nestjs/common';
 import request from 'supertest';
 import * as crypto from 'crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/filters/http-exception.filter';
 import { ResponseEnvelopeInterceptor } from './common/interceptors/response.interceptor';
+import { validateEnv } from './config/env';
 import { PrismaService } from './database/prisma.service';
 import { RedisService } from './database/redis.service';
-import { HmacPaymentGatewayAdapter } from './integrations/adapters/default-providers.adapter';
+import {
+  ConsoleEmailAdapter,
+  ConsoleSmsOtpAdapter,
+  HmacPaymentGatewayAdapter,
+  RtcMediaAdapter,
+} from './integrations/adapters/default-providers.adapter';
 
 describe('AstroDev API Integration', () => {
   let app: INestApplication;
+  const mockWebhookEvents = new Map<string, unknown>();
 
   beforeAll(async () => {
+    process.env.NODE_ENV = 'test';
     process.env.SKIP_DB_CONNECT = 'true';
     process.env.SKIP_REDIS_CONNECT = 'true';
+    process.env.PAYMENT_WEBHOOK_SECRET = 'integration_webhook_secret_12345';
 
     const mockPrisma = {
       checkHealth: vi.fn().mockResolvedValue({ status: 'up', latencyMs: 1 }),
@@ -26,6 +35,19 @@ describe('AstroDev API Integration', () => {
       horoscope: {
         findUnique: vi.fn().mockResolvedValue(null),
       },
+      paymentWebhookEvent: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { eventId: string } }) =>
+          mockWebhookEvents.get(where.eventId) ?? null,
+        ),
+        create: vi.fn().mockImplementation(async ({ data }: { data: { eventId: string } }) => {
+          mockWebhookEvents.set(data.eventId, data);
+          return data;
+        }),
+      },
+      payment: {
+        findUnique: vi.fn().mockResolvedValue(null),
+      },
+      $transaction: vi.fn().mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma)),
     };
 
     const mockRedis = {
@@ -43,7 +65,7 @@ describe('AstroDev API Integration', () => {
       .useValue(mockRedis)
       .compile();
 
-    app = moduleRef.createNestApplication();
+    app = moduleRef.createNestApplication({ rawBody: true });
     app.setGlobalPrefix('api');
     app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
     app.useGlobalFilters(new GlobalExceptionFilter());
@@ -86,6 +108,32 @@ describe('AstroDev API Integration', () => {
     expect(res.body.error.code).toBe('AUTH_REQUIRED');
   });
 
+  it('POST /api/v1/payments/webhooks/:provider verifies HMAC against the exact raw request body', async () => {
+    // Non-canonical JSON formatting (whitespace + key spacing) so JSON.stringify(parsed) would NOT match
+    const exactRawBody = '{\n  "eventId":   "evt_raw_body_1",\n  "eventType": "payment.captured"\n}';
+    const validSig = crypto
+      .createHmac('sha256', 'integration_webhook_secret_12345')
+      .update(exactRawBody, 'utf8')
+      .digest('hex');
+
+    await request(app.getHttpServer())
+      .post('/api/v1/payments/webhooks/razorpay')
+      .set('Content-Type', 'application/json')
+      .set('x-webhook-signature', 'invalid_sig')
+      .send(exactRawBody)
+      .expect(401);
+
+    const okRes = await request(app.getHttpServer())
+      .post('/api/v1/payments/webhooks/razorpay')
+      .set('Content-Type', 'application/json')
+      .set('x-webhook-signature', validSig)
+      .send(exactRawBody)
+      .expect(201);
+
+    expect(okRes.body.success).toBe(true);
+    expect(okRes.body.data.processed).toBe(true);
+  });
+
   it('HmacPaymentGatewayAdapter strictly verifies HMAC signatures', () => {
     process.env.PAYMENT_KEY_SECRET = 'unit_test_secret_123';
     const adapter = new HmacPaymentGatewayAdapter();
@@ -111,5 +159,77 @@ describe('AstroDev API Integration', () => {
         gatewaySignature: 'tampered_signature',
       }),
     ).toBe(false);
+  });
+
+  it('validateEnv rejects default or placeholder secrets in production', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'production',
+      }),
+    ).toThrow(/Production security validation failed/);
+
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'production',
+        JWT_ACCESS_SECRET: 'dev-astrodev-access-secret-key-2026',
+        JWT_REFRESH_SECRET: 'replace-with-at-least-32-chars-refresh-secret',
+        OTP_HASH_SECRET: 'strong_random_otp_secret_value_at_least_32_chars',
+      }),
+    ).toThrow(/Production security validation failed/);
+
+    const valid = validateEnv({
+      NODE_ENV: 'production',
+      JWT_ACCESS_SECRET: 'prod_access_secret_very_strong_key_2026_abc',
+      JWT_REFRESH_SECRET: 'prod_refresh_secret_very_strong_key_2026_xyz',
+      OTP_HASH_SECRET: 'prod_otp_hash_secret_very_strong_key_2026_123',
+      ALLOW_DEV_SANDBOX_GATEWAY: 'false',
+    });
+    expect(valid.NODE_ENV).toBe('production');
+  });
+
+  it('external adapters reject unconfigured production calls and never fake success', async () => {
+    const prevEnv = { ...process.env };
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.SMS_API_KEY;
+      delete process.env.EMAIL_API_KEY;
+      delete process.env.PAYMENT_KEY_ID;
+      delete process.env.PAYMENT_KEY_SECRET;
+      delete process.env.RTC_WS_URL;
+      delete process.env.RTC_API_KEY;
+      delete process.env.RTC_API_SECRET;
+      process.env.ALLOW_DEV_SANDBOX_GATEWAY = 'true'; // Must still be forbidden in production
+
+      const sms = new ConsoleSmsOtpAdapter();
+      const email = new ConsoleEmailAdapter();
+      const pay = new HmacPaymentGatewayAdapter();
+      const rtc = new RtcMediaAdapter();
+
+      expect(sms.getMode()).toBe('unconfigured');
+      expect(email.getMode()).toBe('unconfigured');
+      expect(pay.getMode()).toBe('unconfigured');
+      expect(rtc.getMode()).toBe('unconfigured');
+
+      await expect(sms.sendOtp('+919876543210', '123456')).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+      await expect(
+        email.sendEmail({ to: 'a@b.com', subject: 'OTP', html: '123456' }),
+      ).rejects.toThrow(ServiceUnavailableException);
+      await expect(
+        pay.createOrder({ amountPaise: 10000, currency: 'INR', receipt: 'r1' }),
+      ).rejects.toThrow(ServiceUnavailableException);
+      await expect(
+        rtc.issueParticipantToken({
+          roomId: 'room_1',
+          userId: 'u1',
+          displayName: 'Test',
+          role: 'GUEST',
+          format: 'VIDEO',
+        }),
+      ).rejects.toThrow(ServiceUnavailableException);
+    } finally {
+      process.env = prevEnv;
+    }
   });
 });

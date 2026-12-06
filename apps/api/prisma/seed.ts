@@ -4,7 +4,24 @@ import { calculateDailyPanchang } from '@astrodev/utils';
 
 const prisma = new PrismaClient();
 
+const DEV_SEED_DEFAULT_PASSWORD = 'AstroDevSanctuary#2026';
+
 async function main() {
+  const isProd = process.env.NODE_ENV === 'production';
+  const configuredPassword = process.env.SEED_DEFAULT_PASSWORD?.trim();
+
+  if (isProd) {
+    if (
+      !configuredPassword ||
+      configuredPassword.length < 12 ||
+      configuredPassword === DEV_SEED_DEFAULT_PASSWORD
+    ) {
+      throw new Error(
+        'Refusing to run seed in production without an explicit, strong SEED_DEFAULT_PASSWORD (>= 12 chars, non-default).',
+      );
+    }
+  }
+
   // 1. Seed Roles
   const roleDefs = [
     {
@@ -45,7 +62,7 @@ async function main() {
 
   // 2. Seed Primary Astrologer (Acharya Dev Sharma) & Admin & Sample Customer
   const defaultHash = await bcrypt.hash(
-    process.env.SEED_DEFAULT_PASSWORD || 'AstroDevSanctuary#2026',
+    configuredPassword || DEV_SEED_DEFAULT_PASSWORD,
     10,
   );
 
@@ -114,7 +131,7 @@ async function main() {
     });
   }
 
-  // 4. Seed Admin & Demo Seeker
+  // 4. Seed Admin & Demo Seeker (demo seeker only in non-production unless ALLOW_DEMO_SEED=true)
   await prisma.user.upsert({
     where: { email: 'admin@astrodev.in' },
     update: {},
@@ -130,36 +147,42 @@ async function main() {
     },
   });
 
-  const seeker = await prisma.user.upsert({
-    where: { email: 'rahul.verma@example.com' },
-    update: {},
-    create: {
-      roleId: customerRole.id,
-      fullName: 'Rahul Verma',
-      email: 'rahul.verma@example.com',
-      phone: '+919876543210',
-      passwordHash: defaultHash,
-      isEmailVerified: true,
-      isPhoneVerified: true,
-      wallet: { create: { balancePaise: 49900 } },
-    },
-  });
+  const allowDemoSeeker = !isProd || process.env.ALLOW_DEMO_SEED === 'true';
+  let seekerId: string | null = null;
 
-  const seekerWallet = await prisma.wallet.findUnique({ where: { userId: seeker.id } });
-  if (seekerWallet) {
-    const existingTx = await prisma.walletTransaction.count({ where: { walletId: seekerWallet.id } });
-    if (existingTx === 0) {
-      await prisma.walletTransaction.create({
-        data: {
-          walletId: seekerWallet.id,
-          userId: seeker.id,
-          type: 'RECHARGE_CREDIT',
-          amountPaise: 49900,
-          balanceAfterPaise: 49900,
-          description: 'Initial Sanctuary Dakshina Pack',
-          idempotencyKey: 'seed-initial-credit-rahul',
-        },
-      });
+  if (allowDemoSeeker) {
+    const seeker = await prisma.user.upsert({
+      where: { email: 'rahul.verma@example.com' },
+      update: {},
+      create: {
+        roleId: customerRole.id,
+        fullName: 'Rahul Verma',
+        email: 'rahul.verma@example.com',
+        phone: '+919876543210',
+        passwordHash: defaultHash,
+        isEmailVerified: true,
+        isPhoneVerified: true,
+        wallet: { create: { balancePaise: 49900 } },
+      },
+    });
+    seekerId = seeker.id;
+
+    const seekerWallet = await prisma.wallet.findUnique({ where: { userId: seeker.id } });
+    if (seekerWallet) {
+      const existingTx = await prisma.walletTransaction.count({ where: { walletId: seekerWallet.id } });
+      if (existingTx === 0) {
+        await prisma.walletTransaction.create({
+          data: {
+            walletId: seekerWallet.id,
+            userId: seeker.id,
+            type: 'RECHARGE_CREDIT',
+            amountPaise: 49900,
+            balanceAfterPaise: 49900,
+            description: 'Initial Sanctuary Dakshina Pack',
+            idempotencyKey: 'seed-initial-credit-rahul',
+          },
+        });
+      }
     }
   }
 
@@ -239,31 +262,33 @@ async function main() {
     },
   });
 
-  // 7. Seed Verified Reviews
-  const reviewCount = await prisma.review.count();
-  if (reviewCount === 0) {
-    await prisma.review.createMany({
-      data: [
-        {
-          userId: seeker.id,
-          rating: 5,
-          topic: 'Career & Finance',
-          comment:
-            'Acharya Dev Sharma identified my Saturn Antardasha transition to the exact week and gave practical remedies without pushing expensive stones.',
-          isVerified: true,
-          isPublished: true,
-        },
-        {
-          userId: seeker.id,
-          rating: 5,
-          topic: 'Kundli Matching',
-          comment:
-            'Very calm, transparent explanation of Bhakoot and Nadi points during our pre-marriage consultation.',
-          isVerified: true,
-          isPublished: true,
-        },
-      ],
-    });
+  // 7. Seed Verified Reviews (only when demo seeker is enabled)
+  if (seekerId) {
+    const reviewCount = await prisma.review.count();
+    if (reviewCount === 0) {
+      await prisma.review.createMany({
+        data: [
+          {
+            userId: seekerId,
+            rating: 5,
+            topic: 'Career & Finance',
+            comment:
+              'Acharya Dev Sharma identified my Saturn Antardasha transition to the exact week and gave practical remedies without pushing expensive stones.',
+            isVerified: true,
+            isPublished: true,
+          },
+          {
+            userId: seekerId,
+            rating: 5,
+            topic: 'Kundli Matching',
+            comment:
+              'Very calm, transparent explanation of Bhakoot and Nadi points during our pre-marriage consultation.',
+            isVerified: true,
+            isPublished: true,
+          },
+        ],
+      });
+    }
   }
 
   console.log('AstroDev seed completed successfully.');

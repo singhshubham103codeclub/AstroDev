@@ -1,5 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import PDFDocument from 'pdfkit';
+import * as crypto from 'crypto';
 import {
   ZODIAC_SIGNS,
   calculateDailyPanchang,
@@ -7,12 +9,14 @@ import {
   calculateKundliMatching,
   calculateLoveCompatibility,
 } from '@astrodev/utils';
-import type {
-  BirthDetailsInput,
-  KundliMatchingInput,
-  LoveCalculatorInput,
-  PoojaOrderInput,
-  TarotOrderInput,
+import {
+  birthDetailsSchema,
+  kundliCalculationResultSchema,
+  type BirthDetailsInput,
+  type KundliMatchingInput,
+  type LoveCalculatorInput,
+  type PoojaOrderInput,
+  type TarotOrderInput,
 } from '@astrodev/validations';
 import { WalletTransactionType } from '@astrodev/types';
 import { PrismaService } from '../../database/prisma.service';
@@ -51,8 +55,8 @@ export class AstrologyService {
       data: {
         userId: userId ?? null,
         subjectName: input.fullName,
-        birthSnapshot: input as object,
-        calculationJson: calc as object,
+        birthSnapshot: input as Prisma.InputJsonValue,
+        calculationJson: calc as unknown as Prisma.InputJsonValue,
       },
     });
 
@@ -69,8 +73,8 @@ export class AstrologyService {
       throw new NotFoundException({ code: 'KUNDLI_NOT_FOUND', message: 'Kundli report not found' });
     }
 
-    const calc = report.calculationJson as ReturnType<typeof calculateJanamKundli>;
-    const birth = report.birthSnapshot as BirthDetailsInput;
+    const calc = kundliCalculationResultSchema.parse(report.calculationJson);
+    const birth = birthDetailsSchema.parse(report.birthSnapshot);
 
     return new Promise((resolve, reject) => {
       const doc = new PDFDocument({ margin: 48 });
@@ -226,7 +230,7 @@ export class AstrologyService {
         userId,
         spreadType: input.spreadType,
         question: input.question,
-        cardsJson: picked as object,
+        cardsJson: picked as Prisma.InputJsonValue,
         amountPaise: 0,
         status: 'COMPLETED',
       },
@@ -239,34 +243,41 @@ export class AstrologyService {
         OR: [{ id: input.serviceId }, { slug: input.serviceId }],
         category: 'POOJA',
         isActive: true,
+        deletedAt: null,
       },
     });
     if (!service) {
       throw new NotFoundException({ code: 'POOJA_NOT_FOUND', message: 'Selected Vedic Pooja not found' });
     }
 
-    await this.walletService.debitWalletAtomic(
-      userId,
-      service.pricePaise,
-      WalletTransactionType.POOJA_DEBIT,
-      'POOJA_ORDER',
-      service.id,
-      `Vedic Anushthan: ${service.name}`,
-      `pooja_${userId}_${input.serviceId}_${input.preferredDate}`,
-    );
+    const orderRef = crypto.randomUUID();
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.poojaOrder.create({
+        data: {
+          userId,
+          serviceId: service.id,
+          sankalpName: input.sankalpName,
+          gotra: input.gotra,
+          preferredDate: input.preferredDate,
+          specialIntention: input.specialIntention,
+          amountPaise: service.pricePaise,
+          status: 'CONFIRMED',
+        },
+        include: { service: true },
+      });
 
-    return this.prisma.poojaOrder.create({
-      data: {
+      await this.walletService.debitWalletInTx(
+        tx,
         userId,
-        serviceId: service.id,
-        sankalpName: input.sankalpName,
-        gotra: input.gotra,
-        preferredDate: input.preferredDate,
-        specialIntention: input.specialIntention,
-        amountPaise: service.pricePaise,
-        status: 'CONFIRMED',
-      },
-      include: { service: true },
+        service.pricePaise,
+        WalletTransactionType.POOJA_DEBIT,
+        'POOJA_ORDER',
+        order.id,
+        `Vedic Anushthan: ${service.name}`,
+        `pooja_${orderRef}`,
+      );
+
+      return order;
     });
   }
 }

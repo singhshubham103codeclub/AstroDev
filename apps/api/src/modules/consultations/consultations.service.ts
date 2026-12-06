@@ -1,5 +1,5 @@
-import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { BookingStatus, ConsultationStatus, UserRole, WalletTransactionType } from '@astrodev/types';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BookingStatus, ConsultationStatus, UserRole } from '@astrodev/types';
 import { PrismaService } from '../../database/prisma.service';
 import {
   RTC_MEDIA_PROVIDER,
@@ -15,6 +15,21 @@ export class ConsultationsService {
     @Inject(RTC_MEDIA_PROVIDER) private readonly rtcProvider: RtcMediaProvider,
   ) {}
 
+  private assertSessionAccess(
+    actorUserId: string,
+    actorRole: UserRole,
+    bookingUserId: string,
+    astrologerUserId: string,
+  ) {
+    if (actorRole === UserRole.ADMIN) return;
+    if (actorRole === UserRole.CUSTOMER && bookingUserId !== actorUserId) {
+      throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Not your consultation session' });
+    }
+    if (actorRole === UserRole.ASTROLOGER && astrologerUserId !== actorUserId) {
+      throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Not assigned to this consultation' });
+    }
+  }
+
   async startSession(bookingId: string, actorUserId: string, actorRole: UserRole) {
     const booking = await this.prisma.booking.findUnique({
       where: { id: bookingId },
@@ -23,11 +38,17 @@ export class ConsultationsService {
     if (!booking) {
       throw new NotFoundException({ code: 'BOOKING_NOT_FOUND', message: 'Booking not found' });
     }
+    this.assertSessionAccess(actorUserId, actorRole, booking.userId, booking.astrologer.userId);
+
     if (
-      actorRole === UserRole.CUSTOMER &&
-      booking.userId !== actorUserId
+      booking.status !== BookingStatus.CONFIRMED &&
+      booking.status !== BookingStatus.RESCHEDULED &&
+      booking.status !== BookingStatus.IN_PROGRESS
     ) {
-      throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Not your consultation booking' });
+      throw new BadRequestException({
+        code: 'INVALID_BOOKING_STATUS',
+        message: `Cannot start session for booking in status ${booking.status}.`,
+      });
     }
 
     const session = booking.session;
@@ -38,24 +59,55 @@ export class ConsultationsService {
     if (session.status === ConsultationStatus.ACTIVE) {
       return session;
     }
+    if (
+      session.status === ConsultationStatus.COMPLETED ||
+      session.status === ConsultationStatus.CANCELLED
+    ) {
+      throw new BadRequestException({
+        code: 'SESSION_CLOSED',
+        message: `Session in status ${session.status} cannot be restarted.`,
+      });
+    }
 
     return this.prisma.$transaction(async (tx) => {
-      const updated = await tx.consultationSession.update({
-        where: { id: session.id },
+      const transitioned = await tx.consultationSession.updateMany({
+        where: {
+          id: session.id,
+          status: {
+            in: [
+              ConsultationStatus.SCHEDULED,
+              ConsultationStatus.WAITING,
+              ConsultationStatus.PAUSED,
+            ],
+          },
+        },
         data: {
           status: ConsultationStatus.ACTIVE,
           startedAt: session.startedAt ?? new Date(),
           lastHeartbeatAt: new Date(),
         },
+      });
+
+      if (transitioned.count > 0 && booking.status !== BookingStatus.IN_PROGRESS) {
+        await tx.booking.update({
+          where: { id: booking.id },
+          data: { status: BookingStatus.IN_PROGRESS },
+        });
+        await tx.bookingStatusHistory.create({
+          data: {
+            bookingId: booking.id,
+            fromStatus: booking.status,
+            toStatus: BookingStatus.IN_PROGRESS,
+            reason: 'Consultation session started',
+            changedBy: actorUserId,
+          },
+        });
+      }
+
+      return tx.consultationSession.findUniqueOrThrow({
+        where: { id: session.id },
         include: { messages: { orderBy: { createdAt: 'asc' } }, booking: true, astrologer: true },
       });
-
-      await tx.booking.update({
-        where: { id: booking.id },
-        data: { status: BookingStatus.IN_PROGRESS },
-      });
-
-      return updated;
     });
   }
 
@@ -63,7 +115,13 @@ export class ConsultationsService {
     const session = await this.prisma.consultationSession.findFirst({
       where: { OR: [{ id: sessionId }, { bookingId: sessionId }] },
       include: {
-        booking: { include: { service: true, birthProfile: true, user: { select: { id: true, fullName: true } } } },
+        booking: {
+          include: {
+            service: true,
+            birthProfile: true,
+            user: { select: { id: true, fullName: true } },
+          },
+        },
         astrologer: true,
         messages: { orderBy: { createdAt: 'asc' } },
       },
@@ -71,9 +129,12 @@ export class ConsultationsService {
     if (!session) {
       throw new NotFoundException({ code: 'SESSION_NOT_FOUND', message: 'Consultation session not found' });
     }
-    if (actorRole === UserRole.CUSTOMER && session.booking.userId !== actorUserId) {
-      throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Unauthorized session access' });
-    }
+    this.assertSessionAccess(
+      actorUserId,
+      actorRole,
+      session.booking.userId,
+      session.astrologer.userId,
+    );
     return session;
   }
 
@@ -86,13 +147,21 @@ export class ConsultationsService {
   ) {
     const session = await this.prisma.consultationSession.findUnique({
       where: { id: sessionId },
-      include: { booking: true },
+      include: { booking: true, astrologer: true },
     });
     if (!session) {
       throw new NotFoundException({ code: 'SESSION_NOT_FOUND', message: 'Session not found' });
     }
-    if (senderRole === UserRole.CUSTOMER && session.booking.userId !== senderId) {
-      throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Cannot post to another user session' });
+    this.assertSessionAccess(senderId, senderRole, session.booking.userId, session.astrologer.userId);
+
+    if (
+      session.status === ConsultationStatus.COMPLETED ||
+      session.status === ConsultationStatus.CANCELLED
+    ) {
+      throw new BadRequestException({
+        code: 'SESSION_CLOSED',
+        message: 'Cannot post messages to a closed consultation session.',
+      });
     }
 
     return this.prisma.consultationMessage.create({
@@ -114,61 +183,97 @@ export class ConsultationsService {
   }
 
   async endSession(sessionId: string, actorUserId: string, actorRole: UserRole, summaryNote?: string) {
-    const session = await this.prisma.consultationSession.findFirst({
+    const initialSession = await this.prisma.consultationSession.findFirst({
       where: { OR: [{ id: sessionId }, { bookingId: sessionId }] },
-      include: { booking: true },
+      include: { booking: true, astrologer: true },
     });
-    if (!session) {
+    if (!initialSession) {
       throw new NotFoundException({ code: 'SESSION_NOT_FOUND', message: 'Session not found' });
     }
-    if (actorRole === UserRole.CUSTOMER && session.booking.userId !== actorUserId) {
-      throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Unauthorized' });
-    }
-    if (session.status === ConsultationStatus.COMPLETED) {
-      return session;
-    }
+    this.assertSessionAccess(
+      actorUserId,
+      actorRole,
+      initialSession.booking.userId,
+      initialSession.astrologer.userId,
+    );
 
-    const endedAt = new Date();
-    const startedAt = session.startedAt ?? endedAt;
-    const elapsedSeconds = Math.max(0, Math.floor((endedAt.getTime() - startedAt.getTime()) / 1000));
-    const billedMinutes = elapsedSeconds === 0 ? 0 : Math.ceil(elapsedSeconds / 60);
-    const totalChargedPaise = session.booking.isFreeTrial
-      ? 0
-      : billedMinutes * session.ratePaisePerMin;
-
-    if (totalChargedPaise > 0) {
-      await this.walletService.debitWalletAtomic(
-        session.booking.userId,
-        totalChargedPaise,
-        WalletTransactionType.CONSULTATION_DEBIT,
-        'CONSULTATION_SESSION',
-        session.id,
-        `Consultation billing (${billedMinutes} min @ ₹${Math.round(session.ratePaisePerMin / 100)}/min)`,
-        `consult_bill_${session.id}`,
-      );
+    if (initialSession.status === ConsultationStatus.COMPLETED) {
+      return initialSession;
+    }
+    if (initialSession.status === ConsultationStatus.CANCELLED) {
+      throw new BadRequestException({
+        code: 'SESSION_CANCELLED',
+        message: 'Cancelled consultation sessions cannot be completed.',
+      });
     }
 
     return this.prisma.$transaction(async (tx) => {
+      const transitioned = await tx.consultationSession.updateMany({
+        where: {
+          id: initialSession.id,
+          status: {
+            notIn: [ConsultationStatus.COMPLETED, ConsultationStatus.CANCELLED],
+          },
+        },
+        data: {
+          status: ConsultationStatus.COMPLETED,
+        },
+      });
+
+      if (transitioned.count === 0) {
+        const latest = await tx.consultationSession.findUniqueOrThrow({
+          where: { id: initialSession.id },
+        });
+        if (latest.status === ConsultationStatus.COMPLETED) {
+          return latest;
+        }
+        throw new BadRequestException({
+          code: 'SESSION_CANCELLED',
+          message: 'Cancelled consultation sessions cannot be completed.',
+        });
+      }
+
+      const endedAt = new Date();
+      const startedAt = initialSession.startedAt ?? endedAt;
+      const elapsedSeconds = Math.max(0, Math.floor((endedAt.getTime() - startedAt.getTime()) / 1000));
+      const billedMinutes = elapsedSeconds === 0 ? 0 : Math.ceil(elapsedSeconds / 60);
+      const requestedChargePaise = initialSession.booking.isFreeTrial
+        ? 0
+        : billedMinutes * initialSession.ratePaisePerMin;
+      const holdPaise = initialSession.booking.isFreeTrial
+        ? 0
+        : initialSession.ratePaisePerMin * 5;
+
+      const settlement = await this.walletService.settleConsultationInTx(
+        tx,
+        initialSession.booking.userId,
+        holdPaise,
+        requestedChargePaise,
+        initialSession.id,
+        initialSession.bookingId,
+        `Consultation billing (${billedMinutes} min @ ₹${Math.round(initialSession.ratePaisePerMin / 100)}/min)`,
+      );
+
       const completed = await tx.consultationSession.update({
-        where: { id: session.id },
+        where: { id: initialSession.id },
         data: {
           status: ConsultationStatus.COMPLETED,
           endedAt,
           billedSeconds: elapsedSeconds,
-          totalChargedPaise,
+          totalChargedPaise: settlement.actualChargedPaise,
           ...(summaryNote ? { summaryNote } : {}),
         },
       });
 
       await tx.booking.update({
-        where: { id: session.bookingId },
+        where: { id: initialSession.bookingId },
         data: { status: BookingStatus.COMPLETED },
       });
 
       await tx.bookingStatusHistory.create({
         data: {
-          bookingId: session.bookingId,
-          fromStatus: session.booking.status,
+          bookingId: initialSession.bookingId,
+          fromStatus: initialSession.booking.status,
           toStatus: BookingStatus.COMPLETED,
           reason: 'Consultation session completed',
           changedBy: actorUserId,

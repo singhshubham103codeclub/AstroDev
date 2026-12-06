@@ -1,4 +1,16 @@
-import { Body, Controller, Get, Headers, Module, Param, Post, Query, Req } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Module,
+  Param,
+  Post,
+  Query,
+  type RawBodyRequest,
+  Req,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import {
@@ -58,11 +70,19 @@ export class WalletController {
   @Post('payments/webhooks/:provider')
   handleWebhook(
     @Param('provider') provider: string,
-    @Headers('x-webhook-signature') signature = '',
-    @Req() req: Request,
+    @Headers('x-webhook-signature') webhookSignature: string | undefined,
+    @Headers('x-razorpay-signature') razorpaySignature: string | undefined,
+    @Req() req: RawBodyRequest<Request>,
     @Body() body: Record<string, unknown>,
   ) {
-    const rawBody = JSON.stringify(body);
+    if (!req.rawBody || req.rawBody.length === 0) {
+      throw new BadRequestException({
+        code: 'RAW_BODY_REQUIRED',
+        message: 'Original raw request body is required for webhook signature verification.',
+      });
+    }
+    const rawBody = req.rawBody.toString('utf8');
+    const signature = webhookSignature || razorpaySignature || '';
     return this.walletService.processWebhook(provider, rawBody, signature, body as never);
   }
 }
