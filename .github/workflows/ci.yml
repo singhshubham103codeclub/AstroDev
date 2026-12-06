@@ -20,7 +20,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "pg_isready -U astrodev -d astrodev"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
@@ -69,7 +69,7 @@ jobs:
         run: bun run db:generate
 
       - name: Push Prisma schema to CI PostgreSQL
-        run: bunx --cwd apps/api prisma db push --skip-generate
+        run: cd apps/api && bunx prisma db push --skip-generate
 
       - name: Typecheck all workspaces
         run: bun run typecheck
@@ -88,7 +88,7 @@ jobs:
         run: bun run build
 
       - name: Install Playwright Chromium browser
-        run: bunx --cwd apps/web playwright install --with-deps chromium
+        run: cd apps/web && bunx playwright install --with-deps chromium
 
       - name: Run Playwright E2E smoke tests
         run: bun run test:e2e
