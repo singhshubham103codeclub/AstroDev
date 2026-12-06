@@ -1,13 +1,15 @@
 import 'reflect-metadata';
 import { Test } from '@nestjs/testing';
 import { INestApplication, ServiceUnavailableException, VersioningType } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { UserRole } from '@astrodev/types';
 import request from 'supertest';
 import * as crypto from 'crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/filters/http-exception.filter';
 import { ResponseEnvelopeInterceptor } from './common/interceptors/response.interceptor';
-import { validateEnv } from './config/env';
+import { getJwtAccessSecret, validateEnv } from './config/env';
 import { PrismaService } from './database/prisma.service';
 import { RedisService } from './database/redis.service';
 import {
@@ -46,6 +48,31 @@ describe('AstroDev API Integration', () => {
       },
       payment: {
         findUnique: vi.fn().mockResolvedValue(null),
+        aggregate: vi.fn().mockResolvedValue({ _sum: { amountPaise: 0 }, _count: { id: 0 } }),
+      },
+      wallet: {
+        upsert: vi.fn().mockResolvedValue({
+          id: 'wal_test_1',
+          userId: 'cust_1',
+          balancePaise: 5000,
+          lockedPaise: 0,
+          currency: 'INR',
+        }),
+      },
+      walletTransaction: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      user: {
+        count: vi.fn().mockResolvedValue(1),
+      },
+      booking: {
+        count: vi.fn().mockResolvedValue(0),
+      },
+      refund: {
+        aggregate: vi.fn().mockResolvedValue({ _sum: { amountPaise: 0 }, _count: { id: 0 } }),
+      },
+      adminAuditLog: {
+        findMany: vi.fn().mockResolvedValue([]),
       },
       $transaction: vi.fn().mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma)),
     };
@@ -106,6 +133,44 @@ describe('AstroDev API Integration', () => {
     const res = await request(app.getHttpServer()).get('/api/v1/wallet').expect(401);
     expect(res.body.success).toBe(false);
     expect(res.body.error.code).toBe('AUTH_REQUIRED');
+  });
+
+  it('JwtAuthGuard and RolesGuard enforce valid tokens and role-based access', async () => {
+    const jwtService = app.get(JwtService);
+    const secret = getJwtAccessSecret();
+    const customerToken = await jwtService.signAsync(
+      { sub: 'cust_1', role: UserRole.CUSTOMER },
+      { secret },
+    );
+    const adminToken = await jwtService.signAsync(
+      { sub: 'admin_1', role: UserRole.ADMIN },
+      { secret },
+    );
+
+    const invalidRes = await request(app.getHttpServer())
+      .get('/api/v1/wallet')
+      .set('Authorization', 'Bearer invalid.jwt.token')
+      .expect(401);
+    expect(invalidRes.body.error.code).toBe('INVALID_TOKEN');
+
+    const walletRes = await request(app.getHttpServer())
+      .get('/api/v1/wallet')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .expect(200);
+    expect(walletRes.body.success).toBe(true);
+    expect(walletRes.body.data.availablePaise).toBe(5000);
+
+    const forbiddenRes = await request(app.getHttpServer())
+      .get('/api/v1/admin/analytics')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .expect(403);
+    expect(forbiddenRes.body.error.code).toBe('FORBIDDEN_ROLE');
+
+    const adminRes = await request(app.getHttpServer())
+      .get('/api/v1/admin/analytics')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    expect(adminRes.body.success).toBe(true);
   });
 
   it('POST /api/v1/payments/webhooks/:provider verifies HMAC against the exact raw request body', async () => {
