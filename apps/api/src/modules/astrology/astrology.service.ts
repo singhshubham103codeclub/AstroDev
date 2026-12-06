@@ -1,0 +1,272 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import PDFDocument from 'pdfkit';
+import {
+  ZODIAC_SIGNS,
+  calculateDailyPanchang,
+  calculateJanamKundli,
+  calculateKundliMatching,
+  calculateLoveCompatibility,
+} from '@astrodev/utils';
+import type {
+  BirthDetailsInput,
+  KundliMatchingInput,
+  LoveCalculatorInput,
+  PoojaOrderInput,
+  TarotOrderInput,
+} from '@astrodev/validations';
+import { WalletTransactionType } from '@astrodev/types';
+import { PrismaService } from '../../database/prisma.service';
+import { RedisService } from '../../database/redis.service';
+import { WalletService } from '../wallet/wallet.service';
+
+const TAROT_DECK = [
+  { name: 'The Sun (Surya)', arcana: 'Major', upright: 'Vitality, radiant clarity, and leadership success.' },
+  { name: 'The Star (Nakshatra)', arcana: 'Major', upright: 'Spiritual renewal, hope, and karmic protection.' },
+  { name: 'The Empress (Shukra)', arcana: 'Major', upright: 'Abundance, creative harmony, and nurturing love.' },
+  { name: 'The Hermit (Shani)', arcana: 'Major', upright: 'Inner wisdom, patient reflection, and steady truth.' },
+  { name: 'Wheel of Fortune (Kala)', arcana: 'Major', upright: 'Favorable turning point in your Dasha cycle.' },
+  { name: 'Ace of Wands', arcana: 'Minor', upright: 'New entrepreneurial spark and bold initiative.' },
+  { name: 'Two of Cups', arcana: 'Minor', upright: 'Balanced emotional partnership and mutual respect.' },
+  { name: 'Ten of Pentacles', arcana: 'Minor', upright: 'Family stability and long-term prosperity.' },
+];
+
+@Injectable()
+export class AstrologyService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
+    private readonly walletService: WalletService,
+  ) {}
+
+  async generateKundli(input: BirthDetailsInput, userId?: string) {
+    const calc = calculateJanamKundli({
+      birthDate: input.birthDate,
+      birthTime: input.birthTime,
+      latitude: input.latitude,
+      longitude: input.longitude,
+      timezoneOffsetMinutes: input.timezoneOffsetMinutes,
+    });
+
+    const report = await this.prisma.kundliReport.create({
+      data: {
+        userId: userId ?? null,
+        subjectName: input.fullName,
+        birthSnapshot: input as object,
+        calculationJson: calc as object,
+      },
+    });
+
+    return {
+      reportId: report.id,
+      subject: input,
+      calculation: calc,
+    };
+  }
+
+  async buildKundliPdfBuffer(reportId: string): Promise<Buffer> {
+    const report = await this.prisma.kundliReport.findUnique({ where: { id: reportId } });
+    if (!report) {
+      throw new NotFoundException({ code: 'KUNDLI_NOT_FOUND', message: 'Kundli report not found' });
+    }
+
+    const calc = report.calculationJson as ReturnType<typeof calculateJanamKundli>;
+    const birth = report.birthSnapshot as BirthDetailsInput;
+
+    return new Promise((resolve, reject) => {
+      const doc = new PDFDocument({ margin: 48 });
+      const chunks: Buffer[] = [];
+      doc.on('data', (c: Buffer) => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      doc.fontSize(22).text('AstroDev Vedic Sanctuary — Janam Kundli Dossier', { align: 'center' });
+      doc.moveDown(0.5);
+      doc.fontSize(11).text(`Prepared for: ${report.subjectName}`);
+      doc.text(`Birth Details: ${birth.birthDate} at ${birth.birthTime} • ${birth.birthPlace}`);
+      doc.text(`Ayanamsa: ${calc.ayanamsaName} (${calc.ayanamsaDegrees}°)`);
+      doc.moveDown();
+
+      doc.fontSize(14).text('Key Natal Coordinates');
+      doc.fontSize(11).text(`Ascendant (Lagna): ${calc.ascendant.sign} (${calc.ascendant.degreeInSign}°)`);
+      doc.text(`Moon Sign (Rashi): ${calc.moonSign}`);
+      doc.text(`Sun Sign: ${calc.sunSign}`);
+      doc.text(`Birth Nakshatra: ${calc.nakshatra} (Pada ${calc.nakshatraPada})`);
+      doc.moveDown();
+
+      doc.fontSize(14).text('Planetary Positions (Sidereal Nirayana)');
+      calc.planets.forEach((p) => {
+        doc.fontSize(10).text(
+          `${p.planet.padEnd(10)} | ${p.sign.padEnd(22)} | ${String(p.degreeInSign).padStart(5)}° | H${p.house} | ${p.nakshatra} P${p.pada}${p.isRetrograde ? ' (R)' : ''}`,
+        );
+      });
+      doc.moveDown();
+
+      doc.fontSize(14).text('Dosha Screening');
+      doc.fontSize(10).text(`Manglik: ${calc.doshas.manglik.severity} — ${calc.doshas.manglik.reason}`);
+      doc.text(`Kaal Sarp: ${calc.doshas.kaalSarp.present ? 'Present' : 'Not Present'} — ${calc.doshas.kaalSarp.reason}`);
+      doc.text(`Sade Sati: ${calc.doshas.sadeSati.active ? calc.doshas.sadeSati.phase : 'Not Active'}`);
+      doc.moveDown();
+      doc.fontSize(9).text(calc.methodologyNote);
+      doc.end();
+    });
+  }
+
+  matchKundli(input: KundliMatchingInput) {
+    return calculateKundliMatching(
+      {
+        birthDate: input.boy.birthDate,
+        birthTime: input.boy.birthTime,
+        latitude: input.boy.latitude,
+        longitude: input.boy.longitude,
+        timezoneOffsetMinutes: input.boy.timezoneOffsetMinutes,
+      },
+      {
+        birthDate: input.girl.birthDate,
+        birthTime: input.girl.birthTime,
+        latitude: input.girl.latitude,
+        longitude: input.girl.longitude,
+        timezoneOffsetMinutes: input.girl.timezoneOffsetMinutes,
+      },
+    );
+  }
+
+  async getPanchang(dateStr?: string, location?: string) {
+    const date = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
+      ? dateStr
+      : new Date().toISOString().slice(0, 10);
+    const cacheKey = `panchang:${date}:${location ?? 'varanasi'}`;
+    const cached = await this.redis.getJson(cacheKey);
+    if (cached) return cached;
+
+    const result = calculateDailyPanchang(date, location || 'Varanasi, India');
+    await this.redis.setJson(cacheKey, result, 3600);
+    return result;
+  }
+
+  async getHoroscope(sign = 'Libra', period = 'DAILY') {
+    const validDate = new Date().toISOString().slice(0, 10);
+    const normalizedSign =
+      ZODIAC_SIGNS.find((s) => s.toLowerCase().includes(sign.toLowerCase())) ?? 'Libra (Tula)';
+
+    const existing = await this.prisma.horoscope.findUnique({
+      where: {
+        sign_periodType_validDate: {
+          sign: normalizedSign,
+          periodType: period.toUpperCase(),
+          validDate,
+        },
+      },
+    });
+    if (existing) return existing;
+
+    // Deterministic daily transit guidance anchored to current ephemeris date
+    const panchang = calculateDailyPanchang(validDate);
+    return {
+      sign: normalizedSign,
+      periodType: period.toUpperCase(),
+      validDate,
+      prediction: `With today's Moon transiting ${panchang.nakshatra.name} Nakshatra during ${panchang.tithi.paksha} ${panchang.tithi.name}, ${normalizedSign} natives benefit from calm communication, measured financial decisions before ${panchang.rahuKaal.start}, and focused evening reflection.`,
+      loveScore: 84,
+      careerScore: 88,
+      healthScore: 86,
+      luckyColor: 'Warm Saffron Gold',
+      luckyNumber: 6,
+      transitContext: panchang.nakshatra,
+    };
+  }
+
+  loveCompatibility(input: LoveCalculatorInput) {
+    return calculateLoveCompatibility(
+      input.personOneName,
+      input.personOneBirthDate,
+      input.personTwoName,
+      input.personTwoBirthDate,
+    );
+  }
+
+  runCalculator(slug: string, input: BirthDetailsInput) {
+    const kundli = calculateJanamKundli({
+      birthDate: input.birthDate,
+      birthTime: input.birthTime,
+      latitude: input.latitude,
+      longitude: input.longitude,
+      timezoneOffsetMinutes: input.timezoneOffsetMinutes,
+    });
+    const digits = input.birthDate.replace(/\D/g, '').split('').map(Number);
+    const lifePath = ((digits.reduce((a, b) => a + b, 0) - 1) % 9) + 1;
+
+    return {
+      calculator: slug,
+      subjectName: input.fullName,
+      rashi: kundli.moonSign,
+      lagna: kundli.ascendant.sign,
+      nakshatra: `${kundli.nakshatra} (Pada ${kundli.nakshatraPada})`,
+      manglik: kundli.doshas.manglik,
+      kaalSarp: kundli.doshas.kaalSarp,
+      sadeSati: kundli.doshas.sadeSati,
+      mulank: ((Number(input.birthDate.slice(8, 10)) - 1) % 9) + 1,
+      bhagyank: lifePath,
+      recommendedRudraksha: lifePath <= 3 ? '5 Mukhi Rudraksha' : lifePath <= 6 ? '6 Mukhi Rudraksha' : '7 Mukhi Rudraksha',
+      methodologyNote: kundli.methodologyNote,
+    };
+  }
+
+  async createTarotReading(userId: string, input: TarotOrderInput) {
+    const count = input.spreadType === 'CELTIC_CROSS' ? 5 : 3;
+    const picked = [...TAROT_DECK]
+      .sort((a, b) => (a.name.length + input.question.length) % 7 - (b.name.length % 5))
+      .slice(0, count)
+      .map((card, idx) => ({
+        position: idx === 0 ? 'Past / Root' : idx === 1 ? 'Present Energy' : `Guidance ${idx + 1}`,
+        ...card,
+      }));
+
+    return this.prisma.tarotOrder.create({
+      data: {
+        userId,
+        spreadType: input.spreadType,
+        question: input.question,
+        cardsJson: picked as object,
+        amountPaise: 0,
+        status: 'COMPLETED',
+      },
+    });
+  }
+
+  async createPoojaOrder(userId: string, input: PoojaOrderInput) {
+    const service = await this.prisma.service.findFirst({
+      where: {
+        OR: [{ id: input.serviceId }, { slug: input.serviceId }],
+        category: 'POOJA',
+        isActive: true,
+      },
+    });
+    if (!service) {
+      throw new NotFoundException({ code: 'POOJA_NOT_FOUND', message: 'Selected Vedic Pooja not found' });
+    }
+
+    await this.walletService.debitWalletAtomic(
+      userId,
+      service.pricePaise,
+      WalletTransactionType.POOJA_DEBIT,
+      'POOJA_ORDER',
+      service.id,
+      `Vedic Anushthan: ${service.name}`,
+      `pooja_${userId}_${input.serviceId}_${input.preferredDate}`,
+    );
+
+    return this.prisma.poojaOrder.create({
+      data: {
+        userId,
+        serviceId: service.id,
+        sankalpName: input.sankalpName,
+        gotra: input.gotra,
+        preferredDate: input.preferredDate,
+        specialIntention: input.specialIntention,
+        amountPaise: service.pricePaise,
+        status: 'CONFIRMED',
+      },
+      include: { service: true },
+    });
+  }
+}

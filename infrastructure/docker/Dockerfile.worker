@@ -1,0 +1,9 @@
+FROM node:22-alpine AS base
+WORKDIR /app
+COPY package.json ./
+COPY apps/worker/package.json ./apps/worker/
+COPY packages ./packages
+RUN npm install --workspaces --include-workspace-root
+COPY apps/worker ./apps/worker
+RUN npm --workspace=@astrodev/worker run build
+CMD ["node", "apps/worker/dist/main.js"]

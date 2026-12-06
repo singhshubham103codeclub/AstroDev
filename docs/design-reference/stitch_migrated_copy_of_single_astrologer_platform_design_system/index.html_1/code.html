@@ -1,0 +1,716 @@
+<!DOCTYPE html><html class="dark" lang="en"><head><meta charset="utf-8"><meta content="width=device-width, initial-scale=1.0" name="viewport"><meta content="web_dashboard" name="shell-type"><title>AstroDev Vedic Dashboard</title><link href="https://fonts.googleapis.com" rel="preconnect"><link href="https://fonts.gstatic.com" rel="preconnect"><link href="https://fonts.googleapis.com/css2?family=Epilogue:ital,wght@0,600;0,700;1,600&amp;family=Plus+Jakarta+Sans:ital,wght@0,400;0,600;0,700;1,400&amp;display=swap" rel="stylesheet"><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = {
+    darkMode: "class",
+    theme: {
+      extend: {
+        "colors": {
+          "inverse-primary": "#815600",
+          "surface-bright": "#433724",
+          "outline": "#9e8e7b",
+          "background": "#1b1203",
+          "on-surface-variant": "#d6c4ae",
+          "surface-container-lowest": "#150d01",
+          "surface-container": "#281e0d",
+          "surface-container-high": "#332816",
+          "on-error-container": "#ffdad6",
+          "on-background": "#f3e0c4",
+          "surface-variant": "#3f3320",
+          "secondary-container": "#d97818",
+          "on-primary": "#442b00",
+          "inverse-surface": "#f3e0c4",
+          "outline-variant": "#514535",
+          "on-tertiary": "#003915",
+          "surface-tint": "#ffba49",
+          "on-primary-fixed": "#291800",
+          "on-tertiary-fixed": "#002109",
+          "on-secondary-fixed-variant": "#6f3800",
+          "secondary-fixed": "#ffdcc4",
+          "error": "#ffb4ab",
+          "tertiary-fixed": "#7cfc97",
+          "surface": "#1b1203",
+          "on-tertiary-container": "#00431a",
+          "tertiary-container": "#34ba5e",
+          "surface-container-highest": "#3f3320",
+          "on-secondary-container": "#442000",
+          "primary": "#ffba49",
+          "on-secondary-fixed": "#2f1400",
+          "primary-fixed-dim": "#ffba49",
+          "surface-container-low": "#241a09",
+          "inverse-on-surface": "#3a2f1c",
+          "on-primary-fixed-variant": "#624000",
+          "secondary": "#ffb780",
+          "on-secondary": "#4e2600",
+          "on-tertiary-fixed-variant": "#005322",
+          "error-container": "#93000a",
+          "surface-dim": "#1b1203",
+          "primary-fixed": "#ffddb1",
+          "on-primary-container": "#503400",
+          "tertiary": "#5edf7e",
+          "on-surface": "#f3e0c4",
+          "tertiary-fixed-dim": "#5edf7e",
+          "primary-container": "#d9961a",
+          "on-error": "#690005",
+          "secondary-fixed-dim": "#ffb780"
+        },
+        "borderRadius": {
+          "DEFAULT": "0.25rem",
+          "lg": "0.5rem",
+          "xl": "0.75rem",
+          "full": "9999px"
+        },
+        "spacing": {
+          "space-xl": "2rem",
+          "margin-desktop": "2rem",
+          "margin": "1rem",
+          "space-xs": "0.25rem",
+          "space-sm": "0.5rem",
+          "space-lg": "1.25rem",
+          "space-md": "0.75rem",
+          "gutter": "1rem",
+          "gutter-desktop": "1.5rem"
+        },
+        "fontFamily": {
+          "display": ["Epilogue"],
+          "body-lg": ["Plus Jakarta Sans"],
+          "headline-lg-mobile": ["Epilogue"],
+          "title": ["Plus Jakarta Sans"],
+          "label-sm": ["Plus Jakarta Sans"],
+          "body-sm": ["Plus Jakarta Sans"],
+          "display-mobile": ["Epilogue"],
+          "headline-lg": ["Epilogue"],
+          "label-md": ["Plus Jakarta Sans"],
+          "headline-md": ["Epilogue"],
+          "body-md": ["Plus Jakarta Sans"]
+        },
+        "fontSize": {
+          "display": ["40px", {"lineHeight": "48px", "letterSpacing": "-0.02em", "fontWeight": "700"}],
+          "body-lg": ["16px", {"lineHeight": "24px", "fontWeight": "400"}],
+          "headline-lg-mobile": ["22px", {"lineHeight": "30px", "fontWeight": "600"}],
+          "title": ["17px", {"lineHeight": "24px", "fontWeight": "600"}],
+          "label-sm": ["11px", {"lineHeight": "14px", "letterSpacing": "0.04em", "fontWeight": "600"}],
+          "body-sm": ["13px", {"lineHeight": "18px", "fontWeight": "400"}],
+          "display-mobile": ["30px", {"lineHeight": "38px", "letterSpacing": "-0.01em", "fontWeight": "700"}],
+          "headline-lg": ["28px", {"lineHeight": "36px", "letterSpacing": "-0.01em", "fontWeight": "600"}],
+          "label-md": ["14px", {"lineHeight": "18px", "letterSpacing": "0.01em", "fontWeight": "600"}],
+          "headline-md": ["20px", {"lineHeight": "28px", "fontWeight": "600"}],
+          "body-md": ["14px", {"lineHeight": "21px", "fontWeight": "400"}]
+        }
+      }
+    }
+  }</script></head><body class="bg-background font-body-md text-on-surface antialiased"><aside class="fixed left-0 top-0 h-full w-64 bg-surface-container-lowest z-50 flex flex-col pt-space-lg pb-space-lg shadow-[2px_0_12px_rgba(0,0,0,0.5)]"><div class="px-space-lg mb-space-lg flex items-center gap-space-sm"><div class="w-9 h-9 rounded-xl bg-primary-container flex items-center justify-center text-on-primary-container shadow-[0_2px_10px_rgba(217,150,26,0.35)]"><span class="material-symbols-outlined text-[22px]">flare</span></div><div class="flex flex-col"><span class="font-headline-md text-headline-md text-primary leading-tight">AstroDev</span><span class="font-label-sm text-label-sm text-secondary tracking-widest uppercase">Sanctuary</span></div></div><div class="mx-space-md mb-space-lg p-space-md rounded-xl bg-surface-container-low"><div class="flex items-center justify-between mb-space-xs"><span class="font-label-sm text-label-sm text-outline">Balance</span><a class="font-label-sm text-label-sm text-primary hover:underline" data-path="wallet-recharge" href="#">+ Recharge</a></div><div class="flex items-center gap-space-xs"><span class="font-headline-md text-headline-md text-on-surface font-bold">₹499.00</span><span class="w-2 h-2 rounded-full bg-tertiary animate-pulse"></span></div></div><nav class="flex-1 px-space-sm space-y-1" data-active-classes="bg-surface-container-high text-primary font-bold"><a aria-current="page" class="flex items-center px-space-md py-space-sm rounded-lg transition-colors bg-surface-container-high text-primary font-bold" data-path="account-dashboard" href="#"><span class="material-symbols-outlined mr-space-md text-[20px]">space_dashboard</span>Dashboard</a><a class="flex items-center px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors font-label-md text-label-md" data-path="consultations" href="#"><span class="material-symbols-outlined mr-space-md text-[20px]">chat</span>Consultations</a><a class="flex items-center px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors font-label-md text-label-md" data-path="horoscope" href="#"><span class="material-symbols-outlined mr-space-md text-[20px]">auto_awesome</span>Kundli &amp; Horoscope</a><a class="flex items-center px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors font-label-md text-label-md" data-path="orders-history" href="#"><span class="material-symbols-outlined mr-space-md text-[20px]">receipt_long</span>Order History</a><a class="flex items-center px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors font-label-md text-label-md" data-path="wallet-recharge" href="#"><span class="material-symbols-outlined mr-space-md text-[20px]">account_balance_wallet</span>Wallet &amp; Passbook</a><a class="flex items-center px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors font-label-md text-label-md" data-path="saved-profiles" href="#"><span class="material-symbols-outlined mr-space-md text-[20px]">family_restroom</span>Family Profiles</a><a class="flex items-center px-space-md py-space-sm rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors font-label-md text-label-md" data-path="user-settings" href="#"><span class="material-symbols-outlined mr-space-md text-[20px]">settings</span>Account Settings</a></nav><div class="px-space-md pt-space-md"><a class="w-full flex items-center justify-center gap-space-xs py-space-sm px-space-md rounded-lg bg-tertiary-container hover:bg-tertiary text-on-tertiary font-label-md text-label-md transition-colors" data-path="consultations" href="#"><span class="material-symbols-outlined text-[18px]">bolt</span>First Chat FREE</a></div></aside><div class="pl-64"><header class="fixed top-0 left-64 right-0 h-16 bg-surface-container-lowest/80 backdrop-blur-xl z-40 flex items-center justify-between px-space-xl shadow-[0_2px_12px_rgba(0,0,0,0.35)]"><div class="flex items-center gap-space-md"><nav class="hidden lg:flex items-center gap-space-lg" data-active-classes="text-primary font-title"><a class="text-on-surface-variant hover:text-on-surface transition-colors font-label-md text-label-md" data-path="consultations" href="#">Consultations</a><a class="text-on-surface-variant hover:text-on-surface transition-colors font-label-md text-label-md" data-path="horoscope" href="#">Horoscope</a><a class="text-on-surface-variant hover:text-on-surface transition-colors font-label-md text-label-md" data-path="free-services" href="#">Free Services</a><a class="text-on-surface-variant hover:text-on-surface transition-colors font-label-md text-label-md" data-path="calculators" href="#">Calculators</a><a class="text-on-surface-variant hover:text-on-surface transition-colors font-label-md text-label-md" data-path="panchang" href="#">Panchang</a><a class="text-on-surface-variant hover:text-on-surface transition-colors font-label-md text-label-md" data-path="reviews" href="#">Reviews</a></nav></div><div class="flex items-center gap-space-md"><button class="flex items-center gap-space-xs px-space-sm py-1 rounded-full bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors"><span class="font-label-sm text-label-sm uppercase">EN</span><span class="text-outline text-label-sm">/</span><span class="font-label-sm text-label-sm">हिं</span></button><div class="flex items-center gap-space-xs bg-surface-container px-space-md py-1 rounded-full"><span class="material-symbols-outlined text-primary text-[18px]">account_balance_wallet</span><span class="font-label-md text-label-md text-on-surface font-semibold">₹499</span><a class="font-label-sm text-label-sm text-secondary hover:underline ml-space-xs" data-path="wallet-recharge" href="#">Add</a></div><div class="relative flex items-center"><div class="p-0.5 rounded-full bg-primary/50 ring-1 ring-primary"><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></div></header><main class="w-full pt-16 bg-background min-h-[1024px] px-space-xl py-space-xl" data-stitch-vh="min-h-[1024px]===min-h-screen"><div class="flex flex-col w-full">
+<!-- Top Breadcrumbs & Page Metadata Bar -->
+<div class="flex flex-wrap items-center justify-between gap-space-sm mb-space-lg pb-space-sm border-b border-outline-variant/30">
+<div class="flex items-center gap-space-xs text-on-surface-variant font-label-sm text-label-sm">
+<a class="hover:text-primary transition-colors flex items-center gap-1" href="#">
+<span class="material-symbols-outlined text-[16px]">temple_hindu</span> Home
+      </a>
+<span>/</span>
+<span class="text-on-surface-variant">My Account</span>
+<span>/</span>
+<span class="text-primary font-semibold">Dashboard &amp; Bookings</span>
+</div>
+<div class="flex items-center gap-space-md">
+<div class="flex items-center gap-space-xs px-space-md py-1 rounded-full bg-surface-container-high border border-outline-variant/40 text-on-surface-variant text-label-sm">
+<span class="material-symbols-outlined text-tertiary text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;">verified</span>
+<span>Aadhaar &amp; Horoscope Verified ID</span>
+</div>
+<div class="text-label-sm text-outline hidden sm:block">IST • GMT+5:30</div>
+</div>
+</div>
+<!-- Main Asymmetric Dashboard Grid (280px Sidebar + 2/3 Content Stream) -->
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-space-xl items-start">
+<!-- LEFT SIDEBAR: User Card & Sacred Navigation (lg:col-span-4 xl:col-span-3) -->
+<aside class="lg:col-span-4 xl:col-span-3 lg:sticky lg:top-24 space-y-space-lg">
+<!-- User Profile Snippet Card -->
+<div class="bg-surface-container-low rounded-2xl p-space-lg border border-primary/20 shadow-xl relative overflow-hidden backdrop-blur-sm">
+<!-- Ambient celestial aura behind profile -->
+<div class="absolute -top-12 -right-12 w-32 h-32 bg-primary/10 rounded-full blur-2xl pointer-events-none"></div>
+<div class="flex items-center gap-space-md mb-space-md">
+<div class="relative">
+<div class="w-14 h-14 rounded-full bg-surface-container-highest border-2 border-primary flex items-center justify-center text-primary font-headline-md shadow-[0_0_16px_rgba(217,150,26,0.25)]">
+              RV
+            </div>
+<div class="absolute -bottom-1 -right-1 bg-tertiary text-on-tertiary rounded-full p-0.5 border border-surface-container-low" title="Verified Astrological Identity">
+<span class="material-symbols-outlined text-[14px] block font-bold" style="font-variation-settings: &#39;FILL&#39; 1;">check</span>
+</div>
+</div>
+<div class="flex flex-col min-w-0">
+<div class="flex items-center gap-1.5">
+<h2 class="font-headline-md text-headline-md text-on-surface font-bold truncate">Rahul Verma</h2>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant font-mono truncate">+91 98204 18210</p>
+<span class="font-label-sm text-[10px] uppercase tracking-wider text-secondary mt-0.5">Vedic Seeker • D-1 Registered</span>
+</div>
+</div>
+<!-- Mini Wallet Widget -->
+<div class="bg-surface-container p-space-md rounded-xl border border-outline-variant/50 mb-space-lg">
+<div class="flex items-center justify-between mb-1.5">
+<div class="flex items-center gap-1.5 text-on-surface-variant text-label-sm">
+<span class="material-symbols-outlined text-primary text-[18px]">account_balance_wallet</span>
+<span>Available Dakshina</span>
+</div>
+<span class="font-label-sm text-tertiary text-[11px] font-semibold bg-tertiary-container/30 px-2 py-0.5 rounded-full">Active</span>
+</div>
+<div class="flex items-baseline justify-between">
+<div class="flex items-baseline gap-1">
+<span class="font-headline-lg text-headline-lg font-bold text-on-surface text-display-mobile sm:text-headline-lg">₹499<span class="text-label-sm text-outline">.00</span></span>
+</div>
+<a class="px-space-md py-1.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold hover:bg-primary transition-all duration-200 shadow-[0_2px_10px_rgba(217,150,26,0.3)] hover:scale-[1.02] flex items-center gap-1" href="#">
+<span>Recharge</span>
+<span class="material-symbols-outlined text-[16px]">add</span>
+</a>
+</div>
+</div>
+<!-- Sacred Menu Navigation List -->
+<nav class="space-y-1.5">
+<a class="flex items-center justify-between px-space-md py-space-sm rounded-xl bg-primary/15 text-primary font-semibold border-l-4 border-primary transition-all shadow-sm" href="#bookings-panel">
+<div class="flex items-center gap-space-md">
+<span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &#39;FILL&#39; 1;">calendar_month</span>
+<span class="font-label-md text-label-md">My Bookings</span>
+</div>
+<span class="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
+</a>
+<a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors" href="#">
+<div class="flex items-center gap-space-md">
+<span class="material-symbols-outlined text-[20px]">account_balance_wallet</span>
+<span class="font-label-md text-label-md">Wallet &amp; Passbook</span>
+</div>
+<span class="font-label-sm text-label-sm text-outline">₹499</span>
+</a>
+<a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors" href="#">
+<div class="flex items-center gap-space-md">
+<span class="material-symbols-outlined text-[20px]">auto_awesome</span>
+<span class="font-label-md text-label-md">My Kundlis &amp; Charts</span>
+</div>
+<span class="px-2 py-0.5 rounded-full bg-surface-container-highest text-secondary text-[11px] font-bold">3 charts</span>
+</a>
+<a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors" href="#">
+<div class="flex items-center gap-space-md">
+<span class="material-symbols-outlined text-[20px]">spa</span>
+<span class="font-label-md text-label-md">Saved Remedies &amp; Mantras</span>
+</div>
+<span class="px-2 py-0.5 rounded-full bg-surface-container-highest text-secondary text-[11px] font-bold">5 remedies</span>
+</a>
+<a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors" href="#">
+<div class="flex items-center gap-space-md">
+<span class="material-symbols-outlined text-[20px]">star_rate</span>
+<span class="font-label-md text-label-md">Reviews Given</span>
+</div>
+<span class="font-label-sm text-label-sm text-outline">2 ratings</span>
+</a>
+<a class="flex items-center justify-between px-space-md py-space-sm rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors" href="#settings-panel">
+<div class="flex items-center gap-space-md">
+<span class="material-symbols-outlined text-[20px]">tune</span>
+<span class="font-label-md text-label-md">Settings &amp; Birth Details</span>
+</div>
+</a>
+<div class="pt-2 border-t border-outline-variant/30 mt-2">
+<a class="flex items-center gap-space-md px-space-md py-space-sm rounded-xl text-error hover:bg-error-container/20 transition-colors font-label-md text-label-md" href="#">
+<span class="material-symbols-outlined text-[20px]">logout</span>
+<span>Disconnect &amp; Logout</span>
+</a>
+</div>
+</nav>
+</div>
+<!-- Astrological Auspicious Muhurat Quick Card -->
+<div class="bg-gradient-to-br from-surface-container-low via-surface-container to-surface-container-lowest p-space-md rounded-2xl border border-secondary/20 shadow-md">
+<div class="flex items-center gap-space-xs text-secondary font-label-sm uppercase tracking-wider mb-2">
+<span class="material-symbols-outlined text-[16px]">flare</span>
+<span>Today&#39;s Abhijit Muhurat</span>
+</div>
+<p class="font-headline-md text-headline-md text-on-surface font-bold">11:46 AM – 12:32 PM</p>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-1">Shubh time for new ventures &amp; vital planetary prayers. Rahu Kaal begins at 04:30 PM.</p>
+</div>
+</aside>
+<!-- RIGHT 2/3 COLUMN: Interactive Bookings Stream & Tabbed Operations -->
+<main class="lg:col-span-8 xl:col-span-9 space-y-space-xl" id="bookings-panel">
+<!-- Section Title & Status Filters -->
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-space-md bg-surface-container-low p-space-md rounded-2xl border border-outline-variant/30">
+<div class="flex flex-col">
+<h1 class="font-display text-headline-lg text-on-surface tracking-tight flex items-center gap-2">
+<span>Consultation Sanctuary</span>
+<span class="text-label-sm font-label-sm px-2.5 py-0.5 rounded-full bg-secondary-container/40 text-on-surface border border-secondary/40 font-mono">Total: 7</span>
+</h1>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Live calls, upcoming consultations, sacred karmic records and recordings.</p>
+</div>
+<!-- Filter Pill Controls -->
+<div class="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-surface-container-lowest border border-outline-variant/40" id="filter-pills">
+<button class="filter-tab px-space-md py-1.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold shadow-sm transition-all" data-tab="upcoming">
+            Upcoming (2)
+          </button>
+<button class="filter-tab px-space-md py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-label-md text-label-md transition-all" data-tab="completed">
+            Completed (4)
+          </button>
+<button class="filter-tab px-space-md py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-label-md text-label-md transition-all" data-tab="cancelled">
+            Cancelled &amp; Refunded (1)
+          </button>
+<button class="filter-tab px-space-md py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-label-md text-label-md transition-all" data-tab="all">
+            All Sessions
+          </button>
+</div>
+</div>
+<!-- 1. LIVE BOOKING CARD (Active Now / Urgent State) -->
+<div class="relative overflow-hidden rounded-2xl bg-gradient-to-r from-surface-container-low via-surface-container to-surface-container-low border-2 border-tertiary shadow-[0_0_30px_rgba(52,186,94,0.22)] transition-all">
+<!-- Living ambient pulse line at top -->
+<div class="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-tertiary via-primary to-tertiary animate-pulse"></div>
+<div class="p-space-lg sm:p-space-xl">
+<!-- Top Row: Beacon & Order meta -->
+<div class="flex flex-wrap items-center justify-between gap-space-sm mb-space-md pb-space-sm border-b border-outline-variant/30">
+<div class="flex items-center gap-space-xs">
+<span class="relative flex h-3 w-3">
+<span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-tertiary opacity-75"></span>
+<span class="relative inline-flex rounded-full h-3 w-3 bg-tertiary"></span>
+</span>
+<span class="font-label-md text-label-md text-tertiary font-bold tracking-wide uppercase">LIVE NOW — Astrologer is Waiting</span>
+<span class="text-on-surface-variant text-label-sm ml-2 hidden sm:inline">(Started 2 mins ago)</span>
+</div>
+<div class="flex items-center gap-space-sm">
+<span class="font-mono text-label-sm text-outline bg-surface-container-highest/60 px-2 py-0.5 rounded border border-outline-variant/30">Order #ASTRO-9482</span>
+<span class="font-label-sm text-tertiary-fixed font-semibold bg-tertiary/10 px-2 py-0.5 rounded-full">Encrypted 256-bit P2P</span>
+</div>
+</div>
+<!-- Main Booking Details Grid -->
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-space-lg">
+<div class="flex items-start gap-space-md">
+<div class="relative shrink-0">
+<div class="w-16 h-16 rounded-2xl bg-surface-variant border-2 border-primary overflow-hidden flex items-center justify-center shadow-lg">
+<span class="material-symbols-outlined text-primary text-3xl">psychology</span>
+</div>
+<div class="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-tertiary border-2 border-surface flex items-center justify-center" title="Online in Video Room">
+<span class="material-symbols-outlined text-on-tertiary text-[12px] font-bold">videocam</span>
+</div>
+</div>
+<div class="space-y-1">
+<div class="flex items-center gap-2">
+<h3 class="font-headline-md text-headline-md text-on-surface font-bold">Acharya Dev Sharma</h3>
+<span class="px-2 py-0.5 rounded bg-primary/20 text-primary text-[11px] font-semibold">Varanasi Gold Medalist</span>
+</div>
+<p class="font-title text-title text-primary-fixed">Video Consultation: 1-on-1 Vedic Kundli Review</p>
+<div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-on-surface-variant font-body-sm text-body-sm">
+<span class="flex items-center gap-1 text-on-surface"><span class="material-symbols-outlined text-[16px] text-primary">schedule</span> Today, 04:30 PM IST</span>
+<span class="flex items-center gap-1"><span class="material-symbols-outlined text-[16px] text-tertiary">hourglass_top</span> 30 Mins Allocated</span>
+<span class="flex items-center gap-1 text-secondary"><span class="material-symbols-outlined text-[16px]">topic</span> Prashna Kundli + Mahadasha</span>
+</div>
+</div>
+</div>
+<!-- Urgent Action Buttons -->
+<div class="flex flex-col sm:flex-row md:flex-col gap-2 shrink-0">
+<button class="relative group px-space-lg py-3 rounded-xl bg-gradient-to-r from-primary to-primary-container text-on-primary font-headline-md text-[16px] font-bold shadow-[0_0_20px_rgba(217,150,26,0.45)] hover:shadow-[0_0_28px_rgba(217,150,26,0.7)] transition-all flex items-center justify-center gap-2 hover:scale-[1.02] active:scale-[0.98]">
+<span class="material-symbols-outlined text-[20px] animate-bounce">videocam</span>
+<span>Join Video Room Now</span>
+<span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+</button>
+<button class="px-space-md py-2.5 rounded-xl bg-surface-container-high border border-outline-variant hover:border-primary/50 text-on-surface font-label-md text-label-md hover:bg-surface-container-highest transition-colors flex items-center justify-center gap-1.5">
+<span class="material-symbols-outlined text-[18px] text-outline">call</span>
+<span>Call Audio Fallback</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+<!-- 2. UPCOMING BOOKING CARD (Scheduled state) -->
+<div class="booking-card bg-surface-container-low rounded-2xl p-space-lg border border-outline-variant/40 shadow-md hover:border-primary/40 transition-all">
+<div class="flex flex-wrap items-center justify-between gap-space-sm mb-space-md">
+<div class="flex items-center gap-space-sm">
+<span class="px-3 py-1 rounded-full bg-tertiary/15 text-tertiary text-label-sm font-semibold flex items-center gap-1 border border-tertiary/30">
+<span class="material-symbols-outlined text-[14px]">check_circle</span> Confirmed ✓
+            </span>
+<span class="px-3 py-1 rounded-full bg-surface-container-high text-primary text-label-sm font-semibold flex items-center gap-1 border border-primary/20">
+<span class="material-symbols-outlined text-[14px]">calendar_today</span> Tomorrow, Oct 15 • 11:00 AM IST
+            </span>
+</div>
+<span class="font-mono text-label-sm text-outline">#ASTRO-9214</span>
+</div>
+<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md">
+<div class="space-y-2">
+<div class="flex items-center gap-space-sm">
+<div class="w-11 h-11 rounded-xl bg-surface-container-high flex items-center justify-center text-primary font-bold border border-primary/30">
+                DS
+              </div>
+<div>
+<h3 class="font-headline-md text-headline-md text-on-surface">1-on-1 Video Consultation (Career &amp; Dasha Analysis)</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Acharya Dev Sharma (Varanasi Gold Medalist) • 45 Mins Intensive</p>
+</div>
+</div>
+<!-- Query Notes Capsule -->
+<div class="p-space-sm px-space-md rounded-xl bg-surface-container-lowest border border-outline-variant/30 flex items-start gap-2">
+<span class="material-symbols-outlined text-secondary text-[18px] shrink-0 mt-0.5">sticky_note_2</span>
+<div>
+<span class="text-label-sm text-secondary uppercase font-bold tracking-wider">Your Submitted Query:</span>
+<p class="text-body-sm text-on-surface italic">“Promotion timing &amp; Saturn Sade Sati remedies for Rahu Antardasha transition.”</p>
+</div>
+</div>
+</div>
+<!-- Buttons & State Machine -->
+<div class="flex flex-wrap sm:flex-nowrap items-center gap-2 pt-2 lg:pt-0">
+<!-- Disabled Join Button with Tooltip / State Badge -->
+<div class="relative group">
+<button class="cursor-not-allowed opacity-60 px-space-md py-2.5 rounded-xl bg-surface-container-high border border-outline-variant text-outline font-label-md text-label-md flex items-center gap-1.5" disabled>
+<span class="material-symbols-outlined text-[18px]">lock</span>
+<span>Join Session</span>
+</button>
+<div class="absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap bg-surface-container-highest text-primary text-[11px] px-2 py-0.5 rounded shadow pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity">
+                Starts in 2h 15m
+              </div>
+</div>
+<button class="px-space-md py-2.5 rounded-xl bg-surface-container border border-primary text-primary hover:bg-primary hover:text-on-primary transition-all font-label-md text-label-md flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px]">edit_calendar</span>
+<span>Reschedule</span>
+</button>
+<button class="px-space-sm py-2.5 rounded-xl text-outline hover:text-error transition-colors font-label-md text-label-md flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px]">close</span>
+<span>Cancel</span>
+</button>
+</div>
+</div>
+</div>
+<!-- 3. COMPLETED CARDS (2 Cards: Chat & Vedic Pooja) -->
+<div class="space-y-space-md">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-primary text-[20px]">history_edu</span>
+<h2 class="font-headline-md text-headline-md text-on-surface">Sacred Session Archives</h2>
+</div>
+<span class="font-label-sm text-label-sm text-outline">Verified Astro Recordings &amp; Remedies</span>
+</div>
+<!-- Completed Card A: Chat Consultation -->
+<div class="booking-card bg-surface-container-low rounded-2xl p-space-lg border border-outline-variant/30 hover:border-primary/30 transition-all space-y-space-md">
+<div class="flex flex-wrap items-center justify-between gap-space-sm border-b border-outline-variant/20 pb-space-sm">
+<div class="flex flex-wrap items-center gap-space-sm text-body-sm">
+<span class="px-2.5 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant font-semibold flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px] text-tertiary">check</span> Completed
+              </span>
+<span class="text-outline">•</span>
+<span class="text-on-surface-variant">Chat Consultation (14 mins)</span>
+<span class="text-outline">•</span>
+<span class="text-on-surface-variant font-mono">Oct 12, 2026</span>
+<span class="text-outline">•</span>
+<span class="text-primary font-semibold font-mono">Dakshina: ₹294</span>
+</div>
+<!-- Star Rating badge -->
+<div class="flex items-center gap-1 bg-surface-container px-2.5 py-1 rounded-full border border-primary/20">
+<div class="flex text-primary text-[14px]">
+<span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;">star</span>
+<span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;">star</span>
+<span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;">star</span>
+<span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;">star</span>
+<span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;">star</span>
+</div>
+<span class="font-label-sm text-[11px] text-on-surface font-bold ml-1">5.0</span>
+</div>
+</div>
+<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md">
+<div class="space-y-1">
+<h4 class="font-title text-title text-on-surface">Career Path &amp; Surya Transit Guidance</h4>
+<p class="font-body-sm text-body-sm text-on-surface-variant max-w-2xl leading-relaxed">
+                “Acharya Dev gave Surya Gayatri mantra and detailed 10th house transit analysis. Advised wearing Ruby after Sunday sunrise purification ritual.”
+              </p>
+</div>
+<div class="flex flex-wrap items-center gap-2 shrink-0">
+<button class="px-space-md py-2 rounded-xl bg-surface-container-high border border-outline-variant text-on-surface hover:border-primary/50 font-label-md text-label-md transition-colors flex items-center gap-1.5">
+<span class="material-symbols-outlined text-primary text-[18px]">description</span>
+<span>View Summary &amp; Remedies PDF</span>
+</button>
+<button class="px-space-md py-2 rounded-xl border border-primary text-primary hover:bg-primary hover:text-on-primary font-label-md text-label-md transition-all flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px]">repeat</span>
+<span>Book Again</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Completed Card B: Personal Vedic Pooja -->
+<div class="booking-card bg-surface-container-low rounded-2xl p-space-lg border border-outline-variant/30 hover:border-primary/30 transition-all space-y-space-md">
+<div class="flex flex-wrap items-center justify-between gap-space-sm border-b border-outline-variant/20 pb-space-sm">
+<div class="flex flex-wrap items-center gap-space-sm text-body-sm">
+<span class="px-2.5 py-0.5 rounded-full bg-secondary-container/30 text-secondary font-semibold flex items-center gap-1 border border-secondary/20">
+<span class="material-symbols-outlined text-[14px]">local_fire_department</span> Sacred Ritual Performed
+              </span>
+<span class="text-outline">•</span>
+<span class="text-on-surface-variant">Personal Vedic Pooja</span>
+<span class="text-outline">•</span>
+<span class="text-on-surface-variant font-mono">Oct 08, 2026</span>
+<span class="text-outline">•</span>
+<span class="text-primary font-semibold font-mono">Dakshina: ₹5,100</span>
+</div>
+<div class="flex items-center gap-1 bg-surface-container px-2.5 py-1 rounded-full border border-primary/20">
+<div class="flex text-primary text-[14px]">
+<span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;">star</span>
+<span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;">star</span>
+<span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;">star</span>
+<span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;">star</span>
+<span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &#39;FILL&#39; 1;">star</span>
+</div>
+<span class="font-label-sm text-[11px] text-on-surface font-bold ml-1">5.0</span>
+</div>
+</div>
+<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md">
+<div class="space-y-1">
+<div class="flex items-center gap-2">
+<h4 class="font-title text-title text-on-surface">Maha Mrityunjaya Jaap (11,000 Samput Chants)</h4>
+<span class="px-2 py-0.5 rounded-full bg-tertiary-container/20 text-tertiary text-[11px] font-bold">Kashi Ghat Streamed</span>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+                Performed on behalf of Rahul Verma for longevity and Rahu-Ketu dosha shanti. Includes sacred bhasma delivery.
+              </p>
+<div class="flex items-center gap-3 pt-1 text-label-sm text-secondary">
+<span class="flex items-center gap-1"><span class="material-symbols-outlined text-[16px]">local_shipping</span> Prasad Dispatch Tracking #IN98412</span>
+<span class="text-outline">•</span>
+<span class="text-tertiary">Delivered to Lucknow Residence</span>
+</div>
+</div>
+<div class="flex flex-wrap items-center gap-2 shrink-0">
+<button class="px-space-md py-2 rounded-xl bg-surface-container-high border border-outline-variant text-on-surface hover:border-primary/50 font-label-md text-label-md transition-colors flex items-center gap-1.5">
+<span class="material-symbols-outlined text-primary text-[18px]">play_circle</span>
+<span>Watch Pooja Recording</span>
+</button>
+<button class="px-space-md py-2 rounded-xl border border-primary text-primary hover:bg-primary hover:text-on-primary font-label-md text-label-md transition-all flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px]">repeat</span>
+<span>Book Again</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+<!-- 4. CANCELLED & REFUNDED CARD VARIANT -->
+<div class="booking-card bg-surface-container-lowest/80 rounded-2xl p-space-lg border border-outline-variant/30 space-y-space-sm opacity-90 hover:opacity-100 transition-opacity">
+<div class="flex flex-wrap items-center justify-between gap-space-sm">
+<div class="flex flex-wrap items-center gap-space-sm">
+<span class="px-2.5 py-0.5 rounded-full bg-outline-variant/30 text-on-surface-variant font-label-sm text-label-sm flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">cancel</span> Cancelled by Querent
+            </span>
+<span class="text-outline text-label-sm">Reason: Schedule clash due to urgent work</span>
+</div>
+<span class="font-mono text-label-sm text-outline">#ASTRO-8902</span>
+</div>
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-space-md pt-1">
+<div>
+<h4 class="font-title text-title text-on-surface line-through opacity-70">Kundli Matchmaking &amp; Gun Milan Consultation</h4>
+<p class="font-body-sm text-body-sm text-on-surface-variant">Scheduled previously for Sep 28, 2026</p>
+</div>
+<!-- Refund Badge -->
+<div class="flex items-center gap-space-sm p-space-sm px-space-md rounded-xl bg-tertiary-container/15 border border-tertiary/30 text-tertiary">
+<span class="material-symbols-outlined text-[20px]">currency_rupee_circle</span>
+<div class="flex flex-col">
+<span class="font-label-md text-label-md font-bold">✓ Refunded to wallet ₹310</span>
+<span class="font-label-sm text-[11px] text-tertiary-fixed-dim">100% Dakshina Restored • Ref #RF-849188</span>
+</div>
+</div>
+</div>
+</div>
+<!-- 5. EMPTY STATE VARIANT DISPLAY PREVIEW -->
+<div class="p-space-xl rounded-2xl bg-gradient-to-b from-surface-container-low to-surface-container-lowest border border-dashed border-outline-variant/50 text-center relative overflow-hidden">
+<!-- Cosmic Constellation Watermark Graphic (Inline SVG) -->
+<div class="absolute inset-0 flex items-center justify-center opacity-5 pointer-events-none">
+<svg class="text-primary" fill="none" height="400" stroke="currentColor" viewBox="0 0 200 200" width="400">
+<circle cx="100" cy="100" r="80" stroke-dasharray="2 4" stroke-width="0.5"></circle>
+<circle cx="100" cy="100" r="50" stroke-width="0.5"></circle>
+<polygon points="100,20 180,100 100,180 20,100" stroke-width="0.75"></polygon>
+<polygon points="100,40 160,100 100,160 40,100" stroke-width="0.5"></polygon>
+<circle cx="100" cy="20" fill="currentColor" r="3"></circle>
+<circle cx="180" cy="100" fill="currentColor" r="3"></circle>
+<circle cx="100" cy="180" fill="currentColor" r="3"></circle>
+<circle cx="20" cy="100" fill="currentColor" r="3"></circle>
+</svg>
+</div>
+<div class="relative z-10 max-w-lg mx-auto space-y-space-md">
+<div class="w-16 h-16 rounded-2xl bg-surface-container-high border border-primary/30 mx-auto flex items-center justify-center text-primary shadow-lg">
+<span class="material-symbols-outlined text-[32px]">nights_stay</span>
+</div>
+<div class="space-y-1">
+<h3 class="font-headline-md text-headline-md text-on-surface font-bold">No other pending bookings in queue</h3>
+<p class="font-body-sm text-body-sm text-on-surface-variant leading-relaxed">
+              Have a life question or seeking muhurat clarity? Your first 5-minute discovery consultation with Acharya Dev Sharma is completely free.
+            </p>
+</div>
+<div>
+<button class="px-space-xl py-3 rounded-xl bg-primary text-on-primary font-headline-md text-[15px] font-bold shadow-[0_4px_18px_rgba(217,150,26,0.35)] hover:bg-primary-container transition-all hover:scale-105 active:scale-95 inline-flex items-center gap-2">
+<span class="material-symbols-outlined text-[18px]">star</span>
+<span>Book Your First Free Chat ✦</span>
+</button>
+</div>
+</div>
+</div>
+</main>
+</div>
+<!-- SECOND DEDICATED SECTION: "Settings & Birth Details" -->
+<section class="mt-space-xl pt-space-xl border-t border-outline-variant/30" id="settings-panel">
+<div class="bg-surface-container-low rounded-2xl p-space-lg sm:p-space-xl border border-primary/20 shadow-xl relative overflow-hidden">
+<!-- Stardust cosmic gradient background decor -->
+<div class="absolute -bottom-24 -left-24 w-72 h-72 bg-secondary-container/10 rounded-full blur-3xl pointer-events-none"></div>
+<div class="absolute -top-24 -right-24 w-72 h-72 bg-primary/10 rounded-full blur-3xl pointer-events-none"></div>
+<!-- Section Header -->
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-space-md mb-space-xl pb-space-md border-b border-outline-variant/30 relative z-10">
+<div>
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-primary text-[24px]">explore</span>
+<h2 class="font-display text-headline-lg text-on-surface">Account Settings &amp; Sacred Birth Details</h2>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant mt-1">
+            Ensure your astrological coordinates are exact for high-precision Prashna and D-1 natal predictions.
+          </p>
+</div>
+<div class="flex items-center gap-2 bg-surface-container px-3 py-1.5 rounded-xl border border-tertiary/30">
+<span class="material-symbols-outlined text-tertiary text-[18px]">verified_user</span>
+<span class="font-label-sm text-label-sm text-on-surface">Kundli Algorithm: Lahiri (Chitra Paksha) Ayanamsha</span>
+</div>
+</div>
+<!-- Settings & Birth Form -->
+<form class="space-y-space-lg relative z-10" onsubmit="event.preventDefault();">
+<div class="grid grid-cols-1 md:grid-cols-2 gap-space-lg">
+<!-- Full Name -->
+<div class="space-y-1.5">
+<label class="font-label-md text-label-md text-on-surface-variant flex items-center justify-between">
+<span>Full Name (As per Janam Kundli)</span>
+<span class="text-secondary text-[11px]">Primary Chart Holder</span>
+</label>
+<div class="relative">
+<input class="w-full px-space-md py-3 rounded-xl bg-surface-container-lowest border border-outline-variant focus:border-primary focus:outline-none text-on-surface font-title text-title transition-colors" type="text" value="Rahul Verma">
+<span class="material-symbols-outlined absolute right-3 top-3.5 text-outline text-[18px]">person</span>
+</div>
+</div>
+<!-- Date of Birth -->
+<div class="space-y-1.5">
+<label class="font-label-md text-label-md text-on-surface-variant flex items-center justify-between">
+<span>Date of Birth</span>
+<span class="text-tertiary text-[11px] font-mono">D / M / YYYY</span>
+</label>
+<div class="relative">
+<input class="w-full px-space-md py-3 rounded-xl bg-surface-container-lowest border border-outline-variant focus:border-primary focus:outline-none text-on-surface font-title text-title transition-colors" type="text" value="14 March 1998">
+<span class="material-symbols-outlined absolute right-3 top-3.5 text-outline text-[18px]">calendar_month</span>
+</div>
+</div>
+<!-- Exact Time of Birth -->
+<div class="space-y-1.5">
+<label class="font-label-md text-label-md text-on-surface-variant flex items-center justify-between">
+<span>Exact Time of Birth (24-hr or AM/PM)</span>
+<span class="text-primary text-[11px]">Affects Lagna Accuracy</span>
+</label>
+<div class="relative">
+<input class="w-full px-space-md py-3 rounded-xl bg-surface-container-lowest border border-outline-variant focus:border-primary focus:outline-none text-on-surface font-title text-title transition-colors" type="text" value="04:25 AM">
+<span class="material-symbols-outlined absolute right-3 top-3.5 text-outline text-[18px]">schedule</span>
+</div>
+<div class="flex items-center gap-2 pt-1">
+<input checked class="rounded border-outline-variant text-primary focus:ring-0 bg-surface-container cursor-pointer accent-primary" id="birth-verified" type="checkbox">
+<label class="font-label-sm text-label-sm text-on-surface-variant cursor-pointer" for="birth-verified">
+                Exact time verified via hospital birth certificate / Kundli record
+              </label>
+</div>
+</div>
+<!-- Place of Birth / City with Auto Coordinates -->
+<div class="space-y-1.5">
+<label class="font-label-md text-label-md text-on-surface-variant flex items-center justify-between">
+<span>Place of Birth / City</span>
+<span class="text-tertiary font-mono text-[11px]">26.8467° N, 80.9462° E</span>
+</label>
+<div class="relative">
+<input class="w-full px-space-md py-3 rounded-xl bg-surface-container-lowest border border-outline-variant focus:border-primary focus:outline-none text-on-surface font-title text-title transition-colors" type="text" value="Lucknow, Uttar Pradesh, India">
+<span class="material-symbols-outlined absolute right-3 top-3.5 text-tertiary text-[18px]">location_on</span>
+</div>
+<p class="font-label-sm text-[11px] text-outline">
+              Automatic coordinates calculated with DST &amp; LMT corrections applied.
+            </p>
+</div>
+<!-- Gender Selector -->
+<div class="space-y-1.5">
+<label class="font-label-md text-label-md text-on-surface-variant">Gender</label>
+<div class="grid grid-cols-3 gap-2">
+<label class="cursor-pointer border border-primary bg-primary/10 text-primary rounded-xl py-2.5 text-center font-label-md text-label-md font-semibold flex items-center justify-center gap-1">
+<input checked class="hidden" name="gender" type="radio" value="male">
+<span class="material-symbols-outlined text-[16px]">male</span> Male
+              </label>
+<label class="cursor-pointer border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:text-on-surface rounded-xl py-2.5 text-center font-label-md text-label-md font-semibold flex items-center justify-center gap-1 transition-colors">
+<input class="hidden" name="gender" type="radio" value="female">
+<span class="material-symbols-outlined text-[16px]">female</span> Female
+              </label>
+<label class="cursor-pointer border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:text-on-surface rounded-xl py-2.5 text-center font-label-md text-label-md font-semibold flex items-center justify-center gap-1 transition-colors">
+<input class="hidden" name="gender" type="radio" value="other">
+<span>Other</span>
+</label>
+</div>
+</div>
+<!-- Kundli Language Preference -->
+<div class="space-y-1.5">
+<label class="font-label-md text-label-md text-on-surface-variant">Preferred Kundli Chart Script</label>
+<div class="grid grid-cols-3 gap-2">
+<label class="cursor-pointer border border-primary bg-primary/10 text-primary rounded-xl py-2.5 text-center font-label-md text-label-md font-semibold flex items-center justify-center gap-1">
+<input checked class="hidden" name="lang" type="radio" value="hi">
+<span>हिन्दी (Hindi)</span>
+</label>
+<label class="cursor-pointer border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:text-on-surface rounded-xl py-2.5 text-center font-label-md text-label-md font-semibold flex items-center justify-center gap-1 transition-colors">
+<input class="hidden" name="lang" type="radio" value="en">
+<span>English</span>
+</label>
+<label class="cursor-pointer border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:text-on-surface rounded-xl py-2.5 text-center font-label-md text-label-md font-semibold flex items-center justify-center gap-1 transition-colors">
+<input class="hidden" name="lang" type="radio" value="sa">
+<span>संस्कृतम् (Sanskrit)</span>
+</label>
+</div>
+</div>
+</div>
+<!-- Notification Preferences Toggles -->
+<div class="pt-space-md border-t border-outline-variant/30 space-y-space-md">
+<h3 class="font-headline-md text-headline-md text-on-surface">Sacred Notification Triggers</h3>
+<div class="grid grid-cols-1 md:grid-cols-3 gap-space-md">
+<!-- WhatsApp Toggle -->
+<div class="flex items-center justify-between p-space-md rounded-xl bg-surface-container-lowest border border-outline-variant/40">
+<div class="space-y-0.5 pr-2">
+<p class="font-label-md text-label-md text-on-surface font-semibold">WhatsApp daily Panchang</p>
+<p class="font-label-sm text-[11px] text-on-surface-variant">Daily transit alerts at 06:00 AM</p>
+</div>
+<label class="relative inline-flex items-center cursor-pointer shrink-0">
+<input checked class="sr-only peer" type="checkbox">
+<div class="w-11 h-6 bg-surface-variant peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[&#39;&#39;] after:absolute after:top-[2px] after:left-[2px] after:bg-on-primary after:border-surface-variant after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+</label>
+</div>
+<!-- SMS Reminders Toggle -->
+<div class="flex items-center justify-between p-space-md rounded-xl bg-surface-container-lowest border border-outline-variant/40">
+<div class="space-y-0.5 pr-2">
+<p class="font-label-md text-label-md text-on-surface font-semibold">SMS Session Reminders</p>
+<p class="font-label-sm text-[11px] text-on-surface-variant">Alert 15 mins prior to call</p>
+</div>
+<label class="relative inline-flex items-center cursor-pointer shrink-0">
+<input checked class="sr-only peer" type="checkbox">
+<div class="w-11 h-6 bg-surface-variant peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[&#39;&#39;] after:absolute after:top-[2px] after:left-[2px] after:bg-on-primary after:border-surface-variant after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+</label>
+</div>
+<!-- Muhurat Festival Toggle -->
+<div class="flex items-center justify-between p-space-md rounded-xl bg-surface-container-lowest border border-outline-variant/40">
+<div class="space-y-0.5 pr-2">
+<p class="font-label-md text-label-md text-on-surface font-semibold">Shubh Muhurat Alerts</p>
+<p class="font-label-sm text-[11px] text-on-surface-variant">Ekadashi, Purnima &amp; Eclipse times</p>
+</div>
+<label class="relative inline-flex items-center cursor-pointer shrink-0">
+<input checked class="sr-only peer" type="checkbox">
+<div class="w-11 h-6 bg-surface-variant peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[&#39;&#39;] after:absolute after:top-[2px] after:left-[2px] after:bg-on-primary after:border-surface-variant after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+</label>
+</div>
+</div>
+</div>
+<!-- Form Actions -->
+<div class="flex flex-wrap items-center justify-end gap-space-md pt-space-md border-t border-outline-variant/30">
+<button class="px-space-lg py-2.5 rounded-xl border border-outline-variant hover:bg-surface-container text-on-surface-variant hover:text-on-surface font-label-md text-label-md transition-colors" type="button">
+            Discard Unsaved
+          </button>
+<button class="px-space-xl py-2.5 rounded-xl bg-primary-container text-on-primary font-headline-md text-[15px] font-bold shadow-[0_4px_16px_rgba(217,150,26,0.3)] hover:bg-primary transition-all hover:scale-[1.02] flex items-center gap-2" type="submit">
+<span class="material-symbols-outlined text-[18px]">save</span>
+<span>Save Sacred Changes</span>
+</button>
+</div>
+</form>
+</div>
+</section>
+<!-- Interactive Client Micro-Script -->
+<script>
+    (function initDashboardInteractions() {
+      const tabs = document.querySelectorAll('.filter-tab');
+      tabs.forEach(tab => {
+        tab.addEventListener('click', () => {
+          tabs.forEach(t => {
+            t.className = 'filter-tab px-space-md py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-label-md text-label-md transition-all';
+          });
+          tab.className = 'filter-tab px-space-md py-1.5 rounded-lg bg-primary-container text-on-primary font-label-md text-label-md font-semibold shadow-sm transition-all';
+        });
+      });
+    })();
+  </script>
+</div></main></div></body></html>

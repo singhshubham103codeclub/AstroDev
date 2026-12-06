@@ -1,0 +1,573 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  ASTROLOGER
+  ADMIN
+}
+
+enum ConsultationFormat {
+  CHAT
+  AUDIO
+  VIDEO
+}
+
+enum BookingStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  RESCHEDULED
+  NO_SHOW
+}
+
+enum ConsultationStatus {
+  SCHEDULED
+  WAITING
+  ACTIVE
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
+enum WalletTransactionType {
+  RECHARGE_CREDIT
+  PROMO_BONUS
+  CONSULTATION_DEBIT
+  BOOKING_HOLD
+  BOOKING_CAPTURE
+  POOJA_DEBIT
+  TAROT_DEBIT
+  REFUND_CREDIT
+  ADMIN_ADJUSTMENT
+}
+
+enum PaymentStatus {
+  INITIATED
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum ServiceCategory {
+  CONSULTATION
+  POOJA
+  TAROT
+  DOSSIER
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  code        UserRole @unique
+  name        String
+  description String?
+  permissions Json     @default("[]")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  users       User[]
+
+  @@map("roles")
+}
+
+model User {
+  id                  String    @id @default(cuid())
+  roleId              String    @map("role_id")
+  role                Role      @relation(fields: [roleId], references: [id])
+  fullName            String    @map("full_name")
+  email               String?   @unique
+  phone               String?   @unique
+  passwordHash        String?   @map("password_hash")
+  preferredLanguage   String    @default("en") @map("preferred_language")
+  isPhoneVerified     Boolean   @default(false) @map("is_phone_verified")
+  isEmailVerified     Boolean   @default(false) @map("is_email_verified")
+  isFirstChatFreeUsed Boolean   @default(false) @map("is_first_chat_free_used")
+  isActive            Boolean   @default(true) @map("is_active")
+  deletedAt           DateTime? @map("deleted_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  sessions           UserSession[]
+  otpVerifications   OtpVerification[]
+  astrologerProfile  Astrologer?
+  wallet             Wallet?
+  walletTransactions WalletTransaction[]
+  payments           Payment[]
+  refunds            Refund[]
+  bookings           Booking[]
+  birthProfiles      BirthProfile[]
+  kundliReports      KundliReport[]
+  tarotOrders        TarotOrder[]
+  poojaOrders        PoojaOrder[]
+  reviews            Review[]
+  notifications      Notification[]
+  auditLogs          AdminAuditLog[]
+  sentMessages       ConsultationMessage[]
+
+  @@index([roleId])
+  @@index([deletedAt])
+  @@map("users")
+}
+
+model UserSession {
+  id               String    @id @default(cuid())
+  userId           String    @map("user_id")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokenHash String    @unique @map("refresh_token_hash")
+  userAgent        String?   @map("user_agent")
+  ipAddress        String?   @map("ip_address")
+  expiresAt        DateTime  @map("expires_at")
+  revokedAt        DateTime? @map("revoked_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  @@index([userId, revokedAt])
+  @@map("user_sessions")
+}
+
+model OtpVerification {
+  id          String    @id @default(cuid())
+  userId      String?   @map("user_id")
+  user        User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  identifier  String
+  channel     String    @default("SMS")
+  codeHash    String    @map("code_hash")
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5) @map("max_attempts")
+  expiresAt   DateTime  @map("expires_at")
+  consumedAt  DateTime? @map("consumed_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  @@index([identifier, expiresAt])
+  @@map("otp_verifications")
+}
+
+model Astrologer {
+  id                  String   @id @default(cuid())
+  userId              String   @unique @map("user_id")
+  user                User     @relation(fields: [userId], references: [id])
+  displayName         String   @map("display_name")
+  slug                String   @unique
+  title               String
+  lineage             String
+  bio                 String
+  experienceYears     Int      @map("experience_years")
+  languages           String[] @default(["English", "Hindi", "Sanskrit"])
+  specializations     String[]
+  chatRatePaisePerMin Int      @map("chat_rate_paise_per_min")
+  audioRatePaisePerMin Int     @map("audio_rate_paise_per_min")
+  videoRatePaisePerMin Int     @map("video_rate_paise_per_min")
+  ratingAvg           Float    @default(4.9) @map("rating_avg")
+  totalConsultations  Int      @default(0) @map("total_consultations")
+  isOnline            Boolean  @default(true) @map("is_online")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  availability AstrologerAvailability[]
+  bookingSlots BookingSlot[]
+  bookings     Booking[]
+  sessions     ConsultationSession[]
+
+  @@map("astrologers")
+}
+
+model AstrologerAvailability {
+  id           String     @id @default(cuid())
+  astrologerId String     @map("astrologer_id")
+  astrologer   Astrologer @relation(fields: [astrologerId], references: [id], onDelete: Cascade)
+  dayOfWeek    Int        @map("day_of_week") // 0 = Sun .. 6 = Sat
+  startTimeIst String     @map("start_time_ist") // HH:MM
+  endTimeIst   String     @map("end_time_ist") // HH:MM
+  slotMinutes  Int        @default(30) @map("slot_minutes")
+  isActive     Boolean    @default(true) @map("is_active")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  @@unique([astrologerId, dayOfWeek, startTimeIst])
+  @@map("astrologer_availability")
+}
+
+model Service {
+  id              String          @id @default(cuid())
+  slug            String          @unique
+  name            String
+  category        ServiceCategory
+  description     String
+  durationMinutes Int             @default(30) @map("duration_minutes")
+  pricePaise      Int             @map("price_paise")
+  ratePerMinPaise Int?            @map("rate_per_min_paise")
+  isActive        Boolean         @default(true) @map("is_active")
+  deletedAt       DateTime?       @map("deleted_at")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  bookings    Booking[]
+  poojaOrders PoojaOrder[]
+
+  @@index([category, isActive])
+  @@map("services")
+}
+
+model BookingSlot {
+  id           String     @id @default(cuid())
+  astrologerId String     @map("astrologer_id")
+  astrologer   Astrologer @relation(fields: [astrologerId], references: [id])
+  slotStartUtc DateTime   @map("slot_start_utc")
+  slotEndUtc   DateTime   @map("slot_end_utc")
+  isReserved   Boolean    @default(true) @map("is_reserved")
+  bookingId    String?    @unique @map("booking_id")
+  booking      Booking?   @relation(fields: [bookingId], references: [id])
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  @@unique([astrologerId, slotStartUtc])
+  @@index([slotStartUtc])
+  @@map("booking_slots")
+}
+
+model Booking {
+  id               String             @id @default(cuid())
+  bookingCode      String             @unique @map("booking_code")
+  userId           String             @map("user_id")
+  user             User               @relation(fields: [userId], references: [id])
+  astrologerId     String             @map("astrologer_id")
+  astrologer       Astrologer         @relation(fields: [astrologerId], references: [id])
+  serviceId        String             @map("service_id")
+  service          Service            @relation(fields: [serviceId], references: [id])
+  birthProfileId   String?            @map("birth_profile_id")
+  birthProfile     BirthProfile?      @relation(fields: [birthProfileId], references: [id])
+  format           ConsultationFormat
+  topic            String
+  status           BookingStatus      @default(CONFIRMED)
+  scheduledStartAt DateTime           @map("scheduled_start_at")
+  scheduledEndAt   DateTime           @map("scheduled_end_at")
+  isInstant        Boolean            @default(false) @map("is_instant")
+  isFreeTrial      Boolean            @default(false) @map("is_free_trial")
+  estimatedPaise   Int                @map("estimated_paise")
+  idempotencyKey   String?            @unique @map("idempotency_key")
+  notes            String?
+  cancellationNote String?            @map("cancellation_note")
+  deletedAt        DateTime?          @map("deleted_at")
+  createdAt        DateTime           @default(now()) @map("created_at")
+  updatedAt        DateTime           @updatedAt @map("updated_at")
+
+  slot          BookingSlot?
+  statusHistory BookingStatusHistory[]
+  session       ConsultationSession?
+  reviews       Review[]
+
+  @@index([userId, status])
+  @@index([astrologerId, scheduledStartAt])
+  @@map("bookings")
+}
+
+model BookingStatusHistory {
+  id         String        @id @default(cuid())
+  bookingId  String        @map("booking_id")
+  booking    Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  fromStatus BookingStatus? @map("from_status")
+  toStatus   BookingStatus @map("to_status")
+  reason     String?
+  changedBy  String?       @map("changed_by")
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  @@index([bookingId, createdAt])
+  @@map("booking_status_history")
+}
+
+model ConsultationSession {
+  id              String             @id @default(cuid())
+  bookingId       String             @unique @map("booking_id")
+  booking         Booking            @relation(fields: [bookingId], references: [id])
+  astrologerId    String             @map("astrologer_id")
+  astrologer      Astrologer         @relation(fields: [astrologerId], references: [id])
+  format          ConsultationFormat
+  status          ConsultationStatus @default(SCHEDULED)
+  roomId          String             @unique @map("room_id")
+  ratePaisePerMin Int                @map("rate_paise_per_min")
+  startedAt       DateTime?          @map("started_at")
+  endedAt         DateTime?          @map("ended_at")
+  lastHeartbeatAt DateTime?          @map("last_heartbeat_at")
+  billedSeconds   Int                @default(0) @map("billed_seconds")
+  totalChargedPaise Int              @default(0) @map("total_charged_paise")
+  remediesJson    Json?              @map("remedies_json")
+  summaryNote     String?            @map("summary_note")
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+
+  messages ConsultationMessage[]
+
+  @@index([status])
+  @@map("consultation_sessions")
+}
+
+model ConsultationMessage {
+  id          String              @id @default(cuid())
+  sessionId   String              @map("session_id")
+  session     ConsultationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  senderId    String              @map("sender_id")
+  sender      User                @relation(fields: [senderId], references: [id])
+  senderRole  UserRole            @map("sender_role")
+  messageType String              @default("TEXT") @map("message_type")
+  content     String
+  metadata    Json?
+  createdAt   DateTime            @default(now()) @map("created_at")
+
+  @@index([sessionId, createdAt])
+  @@map("consultation_messages")
+}
+
+model Wallet {
+  id           String   @id @default(cuid())
+  userId       String   @unique @map("user_id")
+  user         User     @relation(fields: [userId], references: [id])
+  balancePaise Int      @default(0) @map("balance_paise")
+  lockedPaise  Int      @default(0) @map("locked_paise")
+  currency     String   @default("INR")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  transactions WalletTransaction[]
+
+  @@map("wallets")
+}
+
+model WalletTransaction {
+  id                String                @id @default(cuid())
+  walletId          String                @map("wallet_id")
+  wallet            Wallet                @relation(fields: [walletId], references: [id])
+  userId            String                @map("user_id")
+  user              User                  @relation(fields: [userId], references: [id])
+  type              WalletTransactionType
+  amountPaise       Int                   @map("amount_paise")
+  balanceAfterPaise Int                   @map("balance_after_paise")
+  referenceType     String?               @map("reference_type")
+  referenceId       String?               @map("reference_id")
+  description       String
+  idempotencyKey    String?               @unique @map("idempotency_key")
+  createdAt         DateTime              @default(now()) @map("created_at")
+
+  @@index([walletId, createdAt])
+  @@index([userId, createdAt])
+  @@map("wallet_transactions")
+}
+
+model Payment {
+  id               String        @id @default(cuid())
+  userId           String        @map("user_id")
+  user             User          @relation(fields: [userId], references: [id])
+  provider         String
+  gatewayOrderId   String        @unique @map("gateway_order_id")
+  gatewayPaymentId String?       @unique @map("gateway_payment_id")
+  amountPaise      Int           @map("amount_paise")
+  bonusPaise       Int           @default(0) @map("bonus_paise")
+  currency         String        @default("INR")
+  status           PaymentStatus @default(INITIATED)
+  paymentMethod    String        @default("UPI") @map("payment_method")
+  idempotencyKey   String        @unique @map("idempotency_key")
+  verifiedAt       DateTime?     @map("verified_at")
+  metadata         Json?
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  webhookEvents PaymentWebhookEvent[]
+  refunds       Refund[]
+
+  @@index([userId, status])
+  @@map("payments")
+}
+
+model PaymentWebhookEvent {
+  id            String    @id @default(cuid())
+  paymentId     String?   @map("payment_id")
+  payment       Payment?  @relation(fields: [paymentId], references: [id])
+  provider      String
+  eventId       String    @unique @map("event_id")
+  eventType     String    @map("event_type")
+  signature     String
+  payload       Json
+  processedAt   DateTime? @map("processed_at")
+  status        String    @default("RECEIVED")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([provider, eventType])
+  @@map("payment_webhook_events")
+}
+
+model Refund {
+  id              String   @id @default(cuid())
+  paymentId       String?  @map("payment_id")
+  payment         Payment? @relation(fields: [paymentId], references: [id])
+  userId          String   @map("user_id")
+  user            User     @relation(fields: [userId], references: [id])
+  amountPaise     Int      @map("amount_paise")
+  reason          String
+  status          String   @default("PROCESSED")
+  gatewayRefundId String?  @map("gateway_refund_id")
+  processedBy     String?  @map("processed_by")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([userId, createdAt])
+  @@map("refunds")
+}
+
+model BirthProfile {
+  id                    String    @id @default(cuid())
+  userId                String    @map("user_id")
+  user                  User      @relation(fields: [userId], references: [id])
+  label                 String    @default("Self")
+  fullName              String    @map("full_name")
+  gender                String    @default("MALE")
+  birthDate             String    @map("birth_date")
+  birthTime             String    @map("birth_time")
+  birthPlace            String    @map("birth_place")
+  latitude              Float
+  longitude             Float
+  timezoneOffsetMinutes Int       @default(330) @map("timezone_offset_minutes")
+  deletedAt             DateTime? @map("deleted_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  bookings      Booking[]
+  kundliReports KundliReport[]
+
+  @@index([userId, deletedAt])
+  @@map("birth_profiles")
+}
+
+model KundliReport {
+  id              String        @id @default(cuid())
+  userId          String?       @map("user_id")
+  user            User?         @relation(fields: [userId], references: [id])
+  birthProfileId  String?       @map("birth_profile_id")
+  birthProfile    BirthProfile? @relation(fields: [birthProfileId], references: [id])
+  subjectName     String        @map("subject_name")
+  birthSnapshot   Json          @map("birth_snapshot")
+  calculationJson Json          @map("calculation_json")
+  pdfStorageKey   String?       @map("pdf_storage_key")
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@map("kundli_reports")
+}
+
+model Horoscope {
+  id          String   @id @default(cuid())
+  sign        String
+  periodType  String   @default("DAILY") @map("period_type")
+  validDate   String   @map("valid_date")
+  prediction  String
+  loveScore   Int      @default(82) @map("love_score")
+  careerScore Int      @default(85) @map("career_score")
+  healthScore Int      @default(88) @map("health_score")
+  luckyColor  String   @default("Saffron Gold") @map("lucky_color")
+  luckyNumber Int      @default(7) @map("lucky_number")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([sign, periodType, validDate])
+  @@map("horoscopes")
+}
+
+model PanchangEntry {
+  id          String   @id @default(cuid())
+  panchangDate String  @map("panchang_date")
+  locationKey String   @default("varanasi") @map("location_key")
+  dataJson    Json     @map("data_json")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([panchangDate, locationKey])
+  @@map("panchang_entries")
+}
+
+model TarotOrder {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  user        User     @relation(fields: [userId], references: [id])
+  spreadType  String   @map("spread_type")
+  question    String
+  cardsJson   Json     @map("cards_json")
+  status      String   @default("COMPLETED")
+  amountPaise Int      @default(0) @map("amount_paise")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@map("tarot_orders")
+}
+
+model PoojaOrder {
+  id               String   @id @default(cuid())
+  userId           String   @map("user_id")
+  user             User     @relation(fields: [userId], references: [id])
+  serviceId        String   @map("service_id")
+  service          Service  @relation(fields: [serviceId], references: [id])
+  sankalpName      String   @map("sankalp_name")
+  gotra            String?
+  preferredDate    String   @map("preferred_date")
+  specialIntention String?  @map("special_intention")
+  amountPaise      Int      @map("amount_paise")
+  status           String   @default("CONFIRMED")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  @@index([userId, createdAt])
+  @@map("pooja_orders")
+}
+
+model Review {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  user       User     @relation(fields: [userId], references: [id])
+  bookingId  String?  @map("booking_id")
+  booking    Booking? @relation(fields: [bookingId], references: [id])
+  rating     Int
+  topic      String
+  comment    String
+  isVerified Boolean  @default(true) @map("is_verified")
+  isPublished Boolean @default(true) @map("is_published")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([isPublished, createdAt])
+  @@map("reviews")
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  channel   String    @default("IN_APP")
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+model AdminAuditLog {
+  id         String   @id @default(cuid())
+  actorId    String   @map("actor_id")
+  actor      User     @relation(fields: [actorId], references: [id])
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  beforeJson Json?    @map("before_json")
+  afterJson  Json?    @map("after_json")
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+  @@map("admin_audit_logs")
+}
