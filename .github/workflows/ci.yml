@@ -9,14 +9,94 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: astrodev
+          POSTGRES_PASSWORD: astrodev_secret
+          POSTGRES_DB: astrodev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://astrodev:astrodev_secret@localhost:5432/astrodev?schema=public
+      REDIS_URL: redis://localhost:6379
+      APP_URL: http://127.0.0.1:3000
+      ADMIN_URL: http://127.0.0.1:3001
+      API_URL: http://127.0.0.1:4000
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:4000/api/v1
+      NEXT_PUBLIC_WS_URL: http://127.0.0.1:4000
+      JWT_ACCESS_SECRET: ci-astrodev-access-secret-key-at-least-32-chars
+      JWT_REFRESH_SECRET: ci-astrodev-refresh-secret-key-at-least-32-chars
+      OTP_HASH_SECRET: ci-astrodev-otp-hash-secret-key-at-least-32-chars
+      CI: true
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.1.38'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: bun install --frozen-lockfile || npm install
-      - run: npm --workspace=@astrodev/api run db:generate
-      - run: npm run typecheck
-      - run: npm run test
-      - run: npm run build
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        run: bun run db:generate
+
+      - name: Push Prisma schema to CI PostgreSQL
+        run: bunx --cwd apps/api prisma db push --skip-generate
+
+      - name: Typecheck all workspaces
+        run: bun run typecheck
+
+      - name: Lint all workspaces
+        run: bun run lint
+
+      - name: Run unit and integration tests
+        env:
+          NODE_ENV: test
+          SKIP_DB_CONNECT: 'true'
+          SKIP_REDIS_CONNECT: 'true'
+        run: bun run test
+
+      - name: Build all apps and packages
+        run: bun run build
+
+      - name: Install Playwright Chromium browser
+        run: bunx --cwd apps/web playwright install --with-deps chromium
+
+      - name: Run Playwright E2E smoke tests
+        run: bun run test:e2e
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report/
+          retention-days: 7

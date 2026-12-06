@@ -10,3 +10,5 @@ coverage
 *.log
 .DS_Store
 apps/api/prisma/generated
+playwright-report
+test-results

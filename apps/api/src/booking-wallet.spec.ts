@@ -101,6 +101,17 @@ function createTransactionalMockPrisma() {
   let txQueue = Promise.resolve();
 
   const buildClient = () => {
+    const attachBookingIncludes = (found: any, include?: any) => {
+      if (!found) return null;
+      const session = [...state.consultationSessions.values()].find((s) => s.bookingId === found.id) ?? null;
+      return {
+        ...found,
+        ...(include?.session ? { session } : {}),
+        ...(include?.astrologer ? { astrologer: state.astrologers.get(found.astrologerId) ?? null } : {}),
+        ...(include?.service ? { service: state.services.get(found.serviceId) ?? null } : {}),
+      };
+    };
+
     const client: any = {
       user: {
         updateMany: async ({ where, data }: any) => {
@@ -232,24 +243,19 @@ function createTransactionalMockPrisma() {
         },
       },
       booking: {
-        findUnique: async ({ where }: any) => {
-          if (where.id) return state.bookings.get(where.id) ?? null;
-          if (where.idempotencyKey) {
-            return [...state.bookings.values()].find((b) => b.idempotencyKey === where.idempotencyKey) ?? null;
-          }
-          return null;
+        findUnique: async ({ where, include }: any) => {
+          const found = where.id
+            ? (state.bookings.get(where.id) ?? null)
+            : where.idempotencyKey
+              ? ([...state.bookings.values()].find((b) => b.idempotencyKey === where.idempotencyKey) ?? null)
+              : null;
+          return attachBookingIncludes(found, include);
         },
         findFirst: async ({ where, include }: any) => {
           const found = [...state.bookings.values()].find(
             (b) => b.id === where.id && (!where.userId || b.userId === where.userId),
           );
-          if (!found) return null;
-          const session = [...state.consultationSessions.values()].find((s) => s.bookingId === found.id) ?? null;
-          return {
-            ...found,
-            ...(include?.session ? { session } : {}),
-            ...(include?.service ? { service: state.services.get(found.serviceId) } : {}),
-          };
+          return attachBookingIncludes(found ?? null, include);
         },
         create: async ({ data }: any) => {
           if (data.idempotencyKey) {

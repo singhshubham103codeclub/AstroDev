@@ -13,10 +13,11 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
+    "test:e2e": "bun run --cwd apps/web test:e2e",
     "clean": "turbo run clean",
-    "db:generate": "npm --workspace=@astrodev/api run db:generate",
-    "db:migrate": "npm --workspace=@astrodev/api run db:migrate",
-    "db:seed": "npm --workspace=@astrodev/api run db:seed",
+    "db:generate": "bun run --cwd apps/api db:generate",
+    "db:migrate": "bun run --cwd apps/api db:migrate",
+    "db:seed": "bun run --cwd apps/api db:seed",
     "format": "prettier --write \"**/*.{ts,tsx,md,json}\""
   },
   "devDependencies": {
