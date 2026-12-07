@@ -1,4 +1,4 @@
-import type { ApiErrorResponse, ApiSuccessResponse } from '@astrodev/types';
+import type { ApiErrorResponse, ApiPaginationMeta, ApiSuccessResponse } from '@astrodev/types';
 
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
@@ -14,10 +14,10 @@ export class ApiClientError extends Error {
   }
 }
 
-export async function apiRequest<T>(
+export async function apiRequestWithMeta<T>(
   path: string,
   options: RequestInit & { token?: string | null } = {},
-): Promise<T> {
+): Promise<{ data: T; meta?: ApiPaginationMeta }> {
   const { token, headers, ...rest } = options;
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...rest,
@@ -44,5 +44,13 @@ export async function apiRequest<T>(
     );
   }
 
-  return payload.data;
+  return { data: payload.data, meta: payload.meta };
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestInit & { token?: string | null } = {},
+): Promise<T> {
+  const result = await apiRequestWithMeta<T>(path, options);
+  return result.data;
 }

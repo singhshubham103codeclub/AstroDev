@@ -1,0 +1,566 @@
+import { PaymentStatus, ServiceCategory, UserRole } from '@astrodev/types';
+
+export const ADMIN_API_URL =
+  process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
+
+export interface AdminUser {
+  id: string;
+  fullName: string;
+  email: string;
+  phone?: string;
+  role: UserRole;
+}
+
+export interface AdminAuditLogItem {
+  id: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  beforeJson?: unknown;
+  afterJson?: unknown;
+  ipAddress?: string | null;
+  createdAt: string;
+  actor: { fullName: string; email?: string };
+}
+
+export interface AdminAnalyticsResponse {
+  metrics: {
+    totalUsers: number;
+    totalBookings: number;
+    grossRevenuePaise: number;
+    capturedPaymentCount: number;
+    totalRefundedPaise: number;
+    refundCount: number;
+  };
+  recentLogs: AdminAuditLogItem[];
+}
+
+export interface AdminCustomerItem {
+  id: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  isActive: boolean;
+  deletedAt: string | null;
+  createdAt: string;
+  role: { code: string; name: string };
+  wallet: { id: string; balancePaise: number; lockedPaise: number } | null;
+}
+
+export interface AdminBookingItem {
+  id: string;
+  bookingCode: string;
+  format: 'CHAT' | 'AUDIO' | 'VIDEO';
+  topic: string;
+  status: string;
+  scheduledStartAt: string;
+  estimatedPaise: number;
+  isFreeTrial?: boolean;
+  user: { id: string; fullName: string; phone: string };
+  service: { id: string; name: string; slug: string };
+  astrologer: { id: string; displayName: string };
+  session?: {
+    id: string;
+    status: string;
+    billedSeconds?: number;
+    totalChargedPaise?: number;
+    remediesJson?: unknown;
+    summaryNote?: string | null;
+  } | null;
+}
+
+export interface AdminRefundRecord {
+  id: string;
+  paymentId: string;
+  amountPaise: number;
+  reason: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface AdminPaymentItem {
+  id: string;
+  userId: string;
+  provider: string;
+  gatewayOrderId: string;
+  gatewayPaymentId?: string | null;
+  amountPaise: number;
+  bonusPaise: number;
+  status: PaymentStatus | string;
+  paymentMethod?: string | null;
+  createdAt: string;
+  user: { id: string; fullName: string; email: string };
+  refunds: AdminRefundRecord[];
+}
+
+export interface AdminServiceItem {
+  id: string;
+  slug: string;
+  name: string;
+  category: ServiceCategory | string;
+  description: string;
+  durationMinutes: number;
+  pricePaise: number;
+  ratePerMinPaise?: number | null;
+  isActive: boolean;
+}
+
+export interface AdminAstrologerItem {
+  id: string;
+  slug: string;
+  displayName: string;
+  title: string;
+  lineage: string;
+  bio: string;
+  experienceYears: number;
+  languages: string[];
+  specializations: string[];
+  chatRatePaisePerMin: number;
+  audioRatePaisePerMin: number;
+  videoRatePaisePerMin: number;
+  ratingAvg: number;
+  totalConsultations: number;
+  isOnline: boolean;
+  verifiedStatus: 'VERIFIED' | 'REVIEW';
+}
+
+export interface AdminReviewItem {
+  id: string;
+  rating: number;
+  topic: string;
+  comment: string;
+  isVerified: boolean;
+  moderationStatus: 'VISIBLE' | 'HIDDEN' | 'FLAGGED';
+  createdAt: string;
+  user?: { fullName: string };
+}
+
+export interface AdminSupportTicket {
+  id: string;
+  fullName: string;
+  mobile: string;
+  category: string;
+  bookingRef?: string;
+  message: string;
+  status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
+  adminReply?: string;
+  createdAt: string;
+}
+
+export interface AdminBroadcastItem {
+  id: string;
+  title: string;
+  audience: 'ALL' | 'SEEKERS' | 'ASTROLOGER';
+  channel: 'IN_APP' | 'EMAIL' | 'PUSH';
+  body: string;
+  sentAt: string;
+  recipientCount: number;
+}
+
+export interface WalletAdjustmentEntry {
+  id: string;
+  userId: string;
+  userName: string;
+  direction: 'CREDIT' | 'DEBIT';
+  amountPaise: number;
+  reason: string;
+  createdAt: string;
+}
+
+export interface PlatformSettings {
+  platformCommissionPercent: number;
+  gstPercent: number;
+  minRechargeInr: number;
+  freeTrialEnabled: boolean;
+  maintenanceBanner: string;
+  maintenanceMode: boolean;
+}
+
+export async function adminRequest<T>(
+  path: string,
+  token?: string | null,
+  init?: RequestInit,
+): Promise<T> {
+  const res = await fetch(`${ADMIN_API_URL}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
+  const json = (await res.json().catch(() => null)) as {
+    success?: boolean;
+    data?: T;
+    error?: { message?: string };
+  } | null;
+  if (!res.ok || !json?.success) {
+    throw new Error(json?.error?.message ?? `Admin request failed (${res.status})`);
+  }
+  return json.data as T;
+}
+
+export async function adminRequestWithMeta<T, M = Record<string, unknown>>(
+  path: string,
+  token?: string | null,
+  init?: RequestInit,
+): Promise<{ data: T; meta?: M }> {
+  const res = await fetch(`${ADMIN_API_URL}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(init?.headers ?? {}),
+    },
+  });
+  const json = (await res.json().catch(() => null)) as {
+    success?: boolean;
+    data?: T;
+    meta?: M;
+    error?: { message?: string };
+  } | null;
+  if (!res.ok || !json?.success) {
+    throw new Error(json?.error?.message ?? `Admin request failed (${res.status})`);
+  }
+  return { data: json.data as T, meta: json.meta };
+}
+
+// ---------- Fallback Seed Dataset (used cleanly in Sandbox Preview or offline mode) ----------
+
+export const SEED_CUSTOMERS: AdminCustomerItem[] = [
+  {
+    id: 'cust-1',
+    fullName: 'Aarav Kulkarni',
+    email: 'aarav.k@example.in',
+    phone: '+91 98204 51209',
+    isActive: true,
+    deletedAt: null,
+    createdAt: '2026-08-14T10:15:00.000Z',
+    role: { code: 'USER', name: 'Seeker' },
+    wallet: { id: 'wal-1', balancePaise: 149800, lockedPaise: 31500 },
+  },
+  {
+    id: 'cust-2',
+    fullName: 'Meera Krishnan',
+    email: 'meera.krishnan@example.in',
+    phone: '+91 98451 22310',
+    isActive: true,
+    deletedAt: null,
+    createdAt: '2026-09-02T14:20:00.000Z',
+    role: { code: 'USER', name: 'Seeker' },
+    wallet: { id: 'wal-2', balancePaise: 84500, lockedPaise: 0 },
+  },
+  {
+    id: 'cust-3',
+    fullName: 'Rohan Joshi',
+    email: 'rohan.joshi@example.in',
+    phone: '+91 98114 78102',
+    isActive: true,
+    deletedAt: null,
+    createdAt: '2026-09-18T08:00:00.000Z',
+    role: { code: 'USER', name: 'Seeker' },
+    wallet: { id: 'wal-3', balancePaise: 245000, lockedPaise: 0 },
+  },
+  {
+    id: 'cust-4',
+    fullName: 'Acharya Dev Sharma',
+    email: 'acharya@astrodev.in',
+    phone: '+91 94152 00108',
+    isActive: true,
+    deletedAt: null,
+    createdAt: '2026-01-10T06:00:00.000Z',
+    role: { code: 'ASTROLOGER', name: 'Jyotish Acharya' },
+    wallet: { id: 'wal-4', balancePaise: 482000, lockedPaise: 0 },
+  },
+];
+
+export const SEED_BOOKINGS: AdminBookingItem[] = [
+  {
+    id: 'bk-101',
+    bookingCode: 'AST-2026-8841',
+    format: 'VIDEO',
+    topic: 'Career Growth & Foreign Relocation Timing',
+    status: 'CONFIRMED',
+    scheduledStartAt: new Date(Date.now() + 40 * 60 * 1000).toISOString(),
+    estimatedPaise: 61500,
+    user: { id: 'cust-1', fullName: 'Aarav Kulkarni', phone: '+91 98204 51209' },
+    service: { id: 'svc-3', name: '1-on-1 Video Call Consultation', slug: 'video-consultation' },
+    astrologer: { id: 'ast-1', displayName: 'Acharya Dev Sharma' },
+    session: { id: 'sess-101', status: 'WAITING' },
+  },
+  {
+    id: 'bk-102',
+    bookingCode: 'AST-2026-8839',
+    format: 'CHAT',
+    topic: 'Marriage Timing & Kundli Manglik Check',
+    status: 'LIVE',
+    scheduledStartAt: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
+    estimatedPaise: 31500,
+    user: { id: 'cust-2', fullName: 'Meera Krishnan', phone: '+91 98451 22310' },
+    service: { id: 'svc-1', name: '1-on-1 Live Chat Consultation', slug: 'chat-consultation' },
+    astrologer: { id: 'ast-1', displayName: 'Acharya Dev Sharma' },
+    session: { id: 'sess-102', status: 'ACTIVE', billedSeconds: 480 },
+  },
+  {
+    id: 'bk-103',
+    bookingCode: 'AST-2026-8812',
+    format: 'AUDIO',
+    topic: 'Business Partnership & Shani Dasha Remedies',
+    status: 'COMPLETED',
+    scheduledStartAt: new Date(Date.now() - 28 * 3600 * 1000).toISOString(),
+    estimatedPaise: 46500,
+    user: { id: 'cust-3', fullName: 'Rohan Joshi', phone: '+91 98114 78102' },
+    service: { id: 'svc-2', name: 'Private Audio Call Consultation', slug: 'audio-consultation' },
+    astrologer: { id: 'ast-1', displayName: 'Acharya Dev Sharma' },
+    session: {
+      id: 'sess-103',
+      status: 'COMPLETED',
+      billedSeconds: 1080,
+      totalChargedPaise: 55800,
+      remediesJson: ['Recite Shani Stotram every Saturday evening'],
+      summaryNote: 'Recommended Jupiter remedy prior to Q3 expansion.',
+    },
+  },
+];
+
+export const SEED_PAYMENTS: AdminPaymentItem[] = [
+  {
+    id: 'pay-9001',
+    userId: 'cust-1',
+    provider: 'RAZORPAY',
+    gatewayOrderId: 'order_QzA11094K',
+    gatewayPaymentId: 'pay_QzA12881P',
+    amountPaise: 149900,
+    bonusPaise: 20000,
+    status: 'CAPTURED',
+    paymentMethod: 'UPI (GPay)',
+    createdAt: new Date(Date.now() - 4 * 3600 * 1000).toISOString(),
+    user: { id: 'cust-1', fullName: 'Aarav Kulkarni', email: 'aarav.k@example.in' },
+    refunds: [],
+  },
+  {
+    id: 'pay-9002',
+    userId: 'cust-2',
+    provider: 'RAZORPAY',
+    gatewayOrderId: 'order_QzA10811M',
+    gatewayPaymentId: 'pay_QzA10992D',
+    amountPaise: 49900,
+    bonusPaise: 5000,
+    status: 'PARTIALLY_REFUNDED',
+    paymentMethod: 'UPI (PhonePe)',
+    createdAt: new Date(Date.now() - 32 * 3600 * 1000).toISOString(),
+    user: { id: 'cust-2', fullName: 'Meera Krishnan', email: 'meera.krishnan@example.in' },
+    refunds: [
+      {
+        id: 'ref-101',
+        paymentId: 'pay-9002',
+        amountPaise: 10000,
+        reason: 'Dropped call bandwidth credit',
+        status: 'PROCESSED',
+        createdAt: new Date(Date.now() - 28 * 3600 * 1000).toISOString(),
+      },
+    ],
+  },
+  {
+    id: 'pay-9003',
+    userId: 'cust-3',
+    provider: 'RAZORPAY',
+    gatewayOrderId: 'order_QzA10440R',
+    gatewayPaymentId: 'pay_QzA10512K',
+    amountPaise: 249900,
+    bonusPaise: 40000,
+    status: 'CAPTURED',
+    paymentMethod: 'HDFC NetBanking',
+    createdAt: new Date(Date.now() - 72 * 3600 * 1000).toISOString(),
+    user: { id: 'cust-3', fullName: 'Rohan Joshi', email: 'rohan.joshi@example.in' },
+    refunds: [],
+  },
+];
+
+export const SEED_SERVICES: AdminServiceItem[] = [
+  {
+    id: 'svc-1',
+    slug: 'chat-consultation',
+    name: '1-on-1 Live Chat Consultation',
+    category: 'CONSULTATION',
+    description: 'Real-time encrypted Vedic astrology chat with Acharya Dev Sharma.',
+    durationMinutes: 15,
+    pricePaise: 31500,
+    ratePerMinPaise: 2100,
+    isActive: true,
+  },
+  {
+    id: 'svc-2',
+    slug: 'audio-consultation',
+    name: 'Private Audio Call Consultation',
+    category: 'CONSULTATION',
+    description: 'Direct Opus HD voice consultation for marriage, career & financial guidance.',
+    durationMinutes: 15,
+    pricePaise: 46500,
+    ratePerMinPaise: 3100,
+    isActive: true,
+  },
+  {
+    id: 'svc-3',
+    slug: 'video-consultation',
+    name: '1-on-1 Video Call Consultation',
+    category: 'CONSULTATION',
+    description: 'Face-to-face video session with live Lagna & Navamsha chart walkthrough.',
+    durationMinutes: 15,
+    pricePaise: 61500,
+    ratePerMinPaise: 4100,
+    isActive: true,
+  },
+  {
+    id: 'svc-4',
+    slug: 'kashi-rudrabhishek-pooja',
+    name: 'Kashi Vishwanath Rudrabhishek Sankalp',
+    category: 'POOJA',
+    description: 'Personalized Vedic Sankalp Pooja in Varanasi with live stream & prasad dispatch.',
+    durationMinutes: 60,
+    pricePaise: 210000,
+    ratePerMinPaise: null,
+    isActive: true,
+  },
+];
+
+export const SEED_ASTROLOGER: AdminAstrologerItem = {
+  id: 'ast-1',
+  slug: 'acharya-dev-sharma',
+  displayName: 'Acharya Dev Sharma',
+  title: 'Jyotish Acharya • Kashi Vidvat Parishad Lineage',
+  lineage: 'Traditional Varanasi Parashari Jyotish & Navamsha Specialist',
+  bio: '18+ years guiding seekers across marriage matching, career transitions, and classical Vedic remedies.',
+  experienceYears: 18,
+  languages: ['English', 'Hindi', 'Sanskrit'],
+  specializations: ['Vedic Jyotish', 'Kundli Matching', 'Career & Finance', 'Vedic Pooja'],
+  chatRatePaisePerMin: 2100,
+  audioRatePaisePerMin: 3100,
+  videoRatePaisePerMin: 4100,
+  ratingAvg: 4.9,
+  totalConsultations: 12480,
+  isOnline: true,
+  verifiedStatus: 'VERIFIED',
+};
+
+export const SEED_REVIEWS: AdminReviewItem[] = [
+  {
+    id: 'rev-1',
+    rating: 5,
+    topic: 'Career & Finance',
+    comment: 'Acharya Dev Sharma pinpointed my Saturn antardasha shift down to the week. Deeply reassuring.',
+    isVerified: true,
+    moderationStatus: 'VISIBLE',
+    createdAt: '2026-10-12T09:30:00.000Z',
+    user: { fullName: 'Vikramaditya Rao' },
+  },
+  {
+    id: 'rev-2',
+    rating: 5,
+    topic: 'Kundli Matching',
+    comment: 'Explained Nadi Dosha cancellation nuances clearly instead of creating fear. Grateful!',
+    isVerified: true,
+    moderationStatus: 'VISIBLE',
+    createdAt: '2026-10-08T15:12:00.000Z',
+    user: { fullName: 'Priya Iyer' },
+  },
+  {
+    id: 'rev-3',
+    rating: 4,
+    topic: 'Vedic Pooja & Remedies',
+    comment: 'Kashi Rudrabhishek Sankalp stream was punctual and serene.',
+    isVerified: true,
+    moderationStatus: 'VISIBLE',
+    createdAt: '2026-09-29T07:45:00.000Z',
+    user: { fullName: 'S. Kulkarni' },
+  },
+];
+
+export const SEED_TICKETS: AdminSupportTicket[] = [
+  {
+    id: 'TKT-4019',
+    fullName: 'Meera Krishnan',
+    mobile: '+91 98451 22310',
+    category: 'Wallet & Recharge',
+    bookingRef: 'AST-2026-8839',
+    message: 'Checking if the ₹50 recharge promo bonus applies to Video Consultation holds as well.',
+    status: 'OPEN',
+    createdAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+  },
+  {
+    id: 'TKT-4012',
+    fullName: 'Rohan Joshi',
+    mobile: '+91 98114 78102',
+    category: 'Remedies & PDF',
+    bookingRef: 'AST-2026-8812',
+    message: 'Could not locate my post-call Shani Stotram attachment in email.',
+    status: 'IN_PROGRESS',
+    adminReply: 'Remedy PDF re-shared in Dashboard Archives.',
+    createdAt: new Date(Date.now() - 18 * 3600 * 1000).toISOString(),
+  },
+];
+
+export const SEED_AUDIT_LOGS: AdminAuditLogItem[] = [
+  {
+    id: 'log-1',
+    action: 'REFUND_ISSUED',
+    entityType: 'PAYMENT',
+    entityId: 'pay-9002',
+    beforeJson: { status: 'CAPTURED', refundedPaise: 0 },
+    afterJson: { status: 'PARTIALLY_REFUNDED', refundedPaise: 10000, reason: 'Dropped call bandwidth credit' },
+    ipAddress: '103.24.51.18',
+    createdAt: new Date(Date.now() - 28 * 3600 * 1000).toISOString(),
+    actor: { fullName: 'Sansthan Admin', email: 'admin@astrodev.in' },
+  },
+  {
+    id: 'log-2',
+    action: 'SERVICE_UPSERTED',
+    entityType: 'SERVICE',
+    entityId: 'svc-4',
+    afterJson: { slug: 'kashi-rudrabhishek-pooja', pricePaise: 210000, isActive: true },
+    ipAddress: '103.24.51.18',
+    createdAt: new Date(Date.now() - 56 * 3600 * 1000).toISOString(),
+    actor: { fullName: 'Sansthan Admin', email: 'admin@astrodev.in' },
+  },
+];
+
+export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
+  platformCommissionPercent: 20,
+  gstPercent: 18,
+  minRechargeInr: 199,
+  freeTrialEnabled: true,
+  maintenanceBanner: '',
+  maintenanceMode: false,
+};
+
+// LocalStorage adapter helpers for endpoints missing in apps/api
+export function readAdapterJson<T>(key: string, fallback: T): T {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeAdapterJson<T>(key: string, value: T): T {
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // Ignore storage error
+    }
+  }
+  return value;
+}
+
+export function appendLocalAuditLog(entry: Omit<AdminAuditLogItem, 'id' | 'createdAt'>) {
+  const current = readAdapterJson<AdminAuditLogItem[]>('astrodev_admin_local_logs', []);
+  const next: AdminAuditLogItem = {
+    ...entry,
+    id: `local-log-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+  };
+  writeAdapterJson('astrodev_admin_local_logs', [next, ...current].slice(0, 50));
+}

@@ -1,10 +1,12 @@
 import React from 'react';
 import type { Metadata } from 'next';
+import { AdminProviders } from '@/components/AdminProviders';
 import './globals.css';
 
 export const metadata: Metadata = {
   title: 'AstroDev Admin — Sansthan Operations & Audit Console',
-  description: 'Manage customers, bookings, payments, refunds, services, and audit logs.',
+  description:
+    'Manage customers, Acharya operations, bookings, payments, refunds, services, and audit logs.',
 };
 
 export default function AdminRootLayout({ children }: { children: React.ReactNode }) {
@@ -20,7 +22,9 @@ export default function AdminRootLayout({ children }: { children: React.ReactNod
           href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0"
         />
       </head>
-      <body className="min-h-screen bg-background text-on-surface antialiased">{children}</body>
+      <body className="min-h-screen bg-background font-sans text-on-surface antialiased">
+        <AdminProviders>{children}</AdminProviders>
+      </body>
     </html>
   );
 }

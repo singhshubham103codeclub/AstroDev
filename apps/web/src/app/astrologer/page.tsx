@@ -1,54 +1,241 @@
+'use client';
+
 import React from 'react';
 import Link from 'next/link';
+import { useQuery } from '@tanstack/react-query';
 import { Badge, Button, Card, MaterialIcon } from '@astrodev/ui';
+import { formatInrFromPaise } from '@astrodev/utils';
 import { PublicShell } from '@/components/layout/PublicShell';
+import {
+  FALLBACK_ASTROLOGER,
+  FALLBACK_REVIEWS,
+  fetchPrimaryAstrologer,
+  fetchReviewsPage,
+} from '@/services/astrology.service';
 
 export default function AstrologerProfilePage() {
+  const astroQuery = useQuery({
+    queryKey: ['primary-astrologer'],
+    queryFn: fetchPrimaryAstrologer,
+  });
+
+  const reviewsQuery = useQuery({
+    queryKey: ['astrologer-reviews'],
+    queryFn: () => fetchReviewsPage(1, 3),
+  });
+
+  const astro = astroQuery.data ?? FALLBACK_ASTROLOGER;
+  const reviews = (reviewsQuery.data?.items ?? FALLBACK_REVIEWS).slice(0, 3);
+
   return (
     <PublicShell>
-      <div className="max-w-6xl mx-auto px-4 md:px-8 py-8 space-y-10">
+      <div className="max-w-[1240px] mx-auto px-4 md:px-8 py-8 space-y-12">
+        {/* Compact Hero */}
+        <div className="text-center max-w-[760px] mx-auto space-y-3">
+          <Badge tone={astro.isOnline ? 'emerald' : 'gold'}>
+            {astro.isOnline ? 'Online Now • Replies in ~12 seconds' : 'Available for Scheduled IST Slots'}
+          </Badge>
+          <h1 className="font-display text-display-mobile md:text-display text-white">
+            Talk to {astro.displayName}
+          </h1>
+          <p className="text-body-lg text-[#c5b49d]">{astro.title}</p>
+        </div>
+
+        {/* Full-Width Featured Astrologer Card */}
         <Card elevated className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-          <div className="lg:col-span-4">
+          <div className="lg:col-span-4 space-y-4">
             <img
               src="/images/acharya-meditation-thumb.png"
-              alt="Acharya Dev Sharma"
-              className="w-full aspect-square rounded-2xl object-cover border border-[#f7ee7a]/30"
+              alt={astro.displayName}
+              className="w-full aspect-square rounded-2xl object-cover border-2 border-[#f7ee7a]/40 shadow-xl"
             />
+            <div className="grid grid-cols-2 gap-2.5 text-center text-xs">
+              <div className="rounded-xl bg-[#150d01] border border-[#3f301d] p-2.5">
+                <div className="font-bold text-[#f7ee7a]">{astro.experienceYears}+ Years</div>
+                <div className="text-[#c5b49d]">Experience</div>
+              </div>
+              <div className="rounded-xl bg-[#150d01] border border-[#3f301d] p-2.5">
+                <div className="font-bold text-[#5edf7e]">{astro.ratingAvg.toFixed(1)} ★</div>
+                <div className="text-[#c5b49d]">2,340+ Reviews</div>
+              </div>
+              <div className="rounded-xl bg-[#150d01] border border-[#3f301d] p-2.5">
+                <div className="font-bold text-white">
+                  {astro.totalConsultations.toLocaleString('en-IN')}+
+                </div>
+                <div className="text-[#c5b49d]">Consultations</div>
+              </div>
+              <div className="rounded-xl bg-[#150d01] border border-[#3f301d] p-2.5">
+                <div className="font-bold text-white">{astro.languages.join(', ')}</div>
+                <div className="text-[#c5b49d]">Languages</div>
+              </div>
+            </div>
           </div>
-          <div className="lg:col-span-8 space-y-4">
-            <Badge tone="emerald">Online Now • Verified Sanctuary Acharya</Badge>
-            <h1 className="font-display text-display-mobile md:text-display text-white">
-              Talk to Acharya Dev Sharma
-            </h1>
-            <p className="text-body-lg text-[#c5b49d]">
-              18+ Years Experience • Kashi Vidvat Parishad Lineage • English, Hindi & Sanskrit
-            </p>
-            <p className="text-body-md text-[#f3e0c4]">
-              Acharya Dev Sharma specializes in Parashari Jyotish, Ashtakoot marriage compatibility,
-              Navamsha (D-9) timing, and non-superstitious Vedic remedies focused on clarity and
-              karmic alignment.
-            </p>
-            <div className="flex flex-wrap gap-3 pt-2">
-              <Link href="/book?format=CHAT"><Button shimmer>Chat • ₹21/min</Button></Link>
-              <Link href="/book?format=AUDIO"><Button variant="secondary">Audio • ₹31/min</Button></Link>
-              <Link href="/book?format=VIDEO"><Button variant="outline">Video • ₹41/min</Button></Link>
+
+          <div className="lg:col-span-8 space-y-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="gold">{astro.lineage}</Badge>
+              {astro.specializations.map((sp) => (
+                <span
+                  key={sp}
+                  className="px-3 py-1 rounded-full bg-[#150d01] border border-[#3f301d] text-xs text-[#c5b49d]"
+                >
+                  {sp}
+                </span>
+              ))}
+            </div>
+            <p className="text-body-lg text-[#f3e0c4] leading-relaxed">{astro.bio}</p>
+
+            {/* 3-Column Rate Cards matching index.html_20 */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {[
+                {
+                  format: 'CHAT',
+                  label: 'Chat Now',
+                  rate: astro.chatRatePaisePerMin,
+                  mrp: 4000,
+                  tag: 'SAVE 48%',
+                  icon: 'chat',
+                },
+                {
+                  format: 'AUDIO',
+                  label: 'Voice Call',
+                  rate: astro.audioRatePaisePerMin,
+                  mrp: 6000,
+                  tag: 'POPULAR',
+                  icon: 'call',
+                },
+                {
+                  format: 'VIDEO',
+                  label: 'Video Kundli',
+                  rate: astro.videoRatePaisePerMin,
+                  mrp: 8000,
+                  tag: 'ON-SCREEN',
+                  icon: 'videocam',
+                },
+              ].map((tier) => (
+                <div
+                  key={tier.format}
+                  className="rounded-2xl bg-[#150d01] border border-[#3f301d] p-4 space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <MaterialIcon name={tier.icon} className="text-[#f7ee7a]" />
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#f08a2c]/20 text-[#ffb780]">
+                      {tier.tag}
+                    </span>
+                  </div>
+                  <div className="font-headline-md text-title text-white">{tier.label}</div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="font-display text-headline-md text-[#f7ee7a]">
+                      {formatInrFromPaise(tier.rate)}/min
+                    </span>
+                    <span className="text-xs text-[#7e6c55] line-through">
+                      {formatInrFromPaise(tier.mrp)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="rounded-xl bg-[#f7ee7a]/10 border border-[#f7ee7a]/35 px-4 py-3 text-body-sm text-[#f7ee7a] flex items-center justify-between gap-3">
+              <span>
+                <strong>First Chat FREE:</strong> First 5 minutes applied automatically • Avg wait: ~2 mins
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-3">
+              <Link href="/book?format=CHAT&instant=true">
+                <Button shimmer>Chat Now (5 Min Free)</Button>
+              </Link>
+              <Link href="/book?format=AUDIO">
+                <Button variant="secondary">
+                  Call Now @ {formatInrFromPaise(astro.audioRatePaisePerMin)}/m
+                </Button>
+              </Link>
+              <Link href="/book?format=VIDEO">
+                <Button variant="outline">Book Video Slot</Button>
+              </Link>
             </div>
           </div>
         </Card>
 
-        <section className="space-y-4">
+        {/* Three Ways to Consult */}
+        <section className="space-y-5">
           <h2 className="font-headline-lg text-headline-lg text-white">Three Ways to Consult</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {[
-              { icon: 'chat', title: 'Encrypted Chat', rate: '₹21/min', desc: 'Ideal for quick questions & written remedies.' },
-              { icon: 'call', title: 'Private Audio Call', rate: '₹31/min', desc: 'Deep conversation from anywhere in the world.' },
-              { icon: 'videocam', title: 'Video Kundli Suite', rate: '₹41/min', desc: 'Live screen-shared D-1 & D-9 divisional walkthrough.' },
+              {
+                icon: 'chat',
+                title: 'Encrypted Live Chat',
+                rate: `${formatInrFromPaise(astro.chatRatePaisePerMin)}/min`,
+                desc: 'Ideal for rapid follow-ups, written mantras, and saved remedies.',
+                bullets: ['Real-time Lagna D-1 chart overlay', 'Permanent transcript in Vault', 'First 5 minutes free for new seekers'],
+              },
+              {
+                icon: 'call',
+                title: 'Private Audio Call',
+                rate: `${formatInrFromPaise(astro.audioRatePaisePerMin)}/min`,
+                desc: 'Deep voice guidance with crystal-clear Opus 48kHz audio.',
+                bullets: ['Nuanced emotional & family clarity', 'Low-bandwidth fallback support', 'No phone number exposed'],
+              },
+              {
+                icon: 'videocam',
+                title: 'Video Kundli Suite',
+                rate: `${formatInrFromPaise(astro.videoRatePaisePerMin)}/min`,
+                desc: 'Face-to-face screen-shared D-1, D-9 & Ashtakoot walkthrough.',
+                bullets: ['Live planetary degree inspection', 'Couple or family joint session', '1080p HD encrypted sanctuary'],
+              },
             ].map((m) => (
-              <Card key={m.title} className="space-y-2">
-                <MaterialIcon name={m.icon} className="text-3xl text-[#f7ee7a]" />
+              <Card key={m.title} className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <MaterialIcon name={m.icon} className="text-3xl text-[#f7ee7a]" />
+                  <span className="text-label-md text-[#f08a2c] font-bold">{m.rate}</span>
+                </div>
                 <h3 className="font-headline-md text-title text-white">{m.title}</h3>
-                <div className="text-label-md text-[#f08a2c]">{m.rate}</div>
                 <p className="text-body-sm text-[#c5b49d]">{m.desc}</p>
+                <ul className="space-y-1.5 text-xs text-[#f3e0c4] pt-2">
+                  {m.bullets.map((b) => (
+                    <li key={b}>• {b}</li>
+                  ))}
+                </ul>
+              </Card>
+            ))}
+          </div>
+        </section>
+
+        {/* 3 Trust Cards */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          {[
+            { icon: 'lock', title: '100% Private', desc: 'Your birth chart and questions remain strictly confidential inside AstroDev.' },
+            { icon: 'verified', title: '100% Genuine', desc: 'Audited Dakshina ledger and verified post-consultation reviews.' },
+            { icon: 'auto_awesome', title: 'Vedic Authentic', desc: 'Parashari Jyotish and Kashi traditions without fear-mongering.' },
+          ].map((t) => (
+            <Card key={t.title} className="space-y-2">
+              <MaterialIcon name={t.icon} className="text-2xl text-[#5edf7e]" />
+              <h3 className="font-headline-md text-title text-white">{t.title}</h3>
+              <p className="text-body-sm text-[#c5b49d]">{t.desc}</p>
+            </Card>
+          ))}
+        </section>
+
+        {/* Recent Verified Consultations */}
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-headline-lg text-headline-lg text-white">
+              Recent Verified Consultations
+            </h2>
+            <Link href="/reviews" className="text-label-md text-[#f7ee7a] hover:underline">
+              All Reviews →
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {reviews.map((r) => (
+              <Card key={r.id} className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <Badge tone="gold">{r.topic}</Badge>
+                  <span className="text-[#f7ee7a] font-bold">{'★'.repeat(r.rating)}</span>
+                </div>
+                <p className="text-body-sm text-[#f3e0c4]">“{r.comment}”</p>
+                <div className="text-xs text-[#c5b49d]">— {r.user?.fullName ?? 'Verified Seeker'}</div>
               </Card>
             ))}
           </div>

@@ -2,9 +2,11 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { MaterialIcon } from '@astrodev/ui';
+import { usePathname, useRouter } from 'next/navigation';
+import { Drawer, MaterialIcon } from '@astrodev/ui';
+import { UserRole } from '@astrodev/types';
 import { formatInrFromPaise } from '@astrodev/utils';
+import { apiRequest } from '@/lib/api';
 import { useAuthStore } from '@/store/auth.store';
 
 const NAV_ITEMS = [
@@ -19,12 +21,20 @@ const NAV_ITEMS = [
 
 export function SiteHeader() {
   const pathname = usePathname();
+  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { user, language, toggleLanguage } = useAuthStore();
+  const { user, accessToken, language, toggleLanguage, clearSession } = useAuthStore();
+
+  async function handleLogout() {
+    await apiRequest('/auth/logout', { method: 'POST', token: accessToken }).catch(() => undefined);
+    clearSession();
+    setMobileOpen(false);
+    router.push('/');
+  }
 
   return (
     <div className="fixed top-0 left-0 right-0 z-50 flex flex-col">
-      {/* Top Announcement Bar */}
+      {/* Top Announcement Bar matching Stitch web_standard */}
       <div className="w-full bg-[#f7ee7a] py-1.5 px-4 text-center text-[#1c1304] text-xs font-bold flex items-center justify-center gap-1.5 tracking-wide shadow-md">
         <MaterialIcon name="star" className="text-sm font-bold leading-none text-[#1c1304]" />
         <span>
@@ -49,16 +59,19 @@ export function SiteHeader() {
             </span>
           </Link>
 
-          <nav className="hidden xl:flex items-center gap-6">
+          <nav aria-label="Primary Navigation" className="hidden xl:flex items-center gap-6">
             {NAV_ITEMS.map((item) => {
-              const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+              const active =
+                pathname === item.href ||
+                pathname.startsWith(`${item.href}/`) ||
+                (item.href === '/astrologer' && pathname === '/about');
               return (
                 <Link
                   key={item.href}
                   href={item.href}
                   className={
                     active
-                      ? 'transition-colors py-1 text-[#f7ee7a] font-bold font-label-md text-label-md'
+                      ? 'transition-colors py-1 text-[#f7ee7a] font-bold font-label-md text-label-md border-b-2 border-[#f7ee7a]'
                       : 'font-label-md text-label-md text-[#c5b49d] hover:text-white transition-colors py-1'
                   }
                 >
@@ -68,91 +81,161 @@ export function SiteHeader() {
             })}
           </nav>
 
-          <div className="flex items-center gap-2.5 md:gap-3.5 flex-shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 md:gap-3 flex-shrink-0">
             <button
               type="button"
               onClick={toggleLanguage}
               aria-label="Toggle language"
-              className="px-2.5 py-1.5 rounded-lg bg-[#241a09] border border-[#3f301d] text-[#f3e0c4] font-label-md text-label-md hover:bg-[#33240e] transition-colors"
+              className="px-2 sm:px-2.5 py-1.5 rounded-lg bg-[#241a09] border border-[#3f301d] text-[#f3e0c4] font-label-md text-xs sm:text-label-md hover:bg-[#33240e] transition-colors"
             >
               {language === 'en' ? 'अ/A' : 'A/अ'}
             </button>
 
             <Link
               href="/wallet"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#241a09] border border-[#3f301d] font-label-md text-label-md text-[#f3e0c4] shadow-inner hover:border-[#f08a2c]/60 transition-colors"
+              aria-label="Vedic Dakshina Wallet"
+              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#241a09] border border-[#3f301d] font-label-md text-label-md text-[#f3e0c4] shadow-inner hover:border-[#f08a2c]/60 transition-colors"
             >
               <MaterialIcon name="account_balance_wallet" className="text-base text-[#f08a2c]" />
               <span>{formatInrFromPaise(user?.walletBalancePaise ?? 0)}</span>
             </Link>
 
             {user ? (
-              <Link
-                href="/dashboard"
-                className="hidden sm:inline-flex items-center gap-2 font-label-md text-label-md text-[#f3e0c4] font-semibold px-3 py-2 rounded-lg hover:bg-[#241a09] transition-colors"
-              >
-                <MaterialIcon name="space_dashboard" className="text-[18px] text-[#f7ee7a]" />
-                <span>{user.fullName.split(' ')[0]}</span>
-              </Link>
+              <div className="hidden sm:flex items-center gap-1.5">
+                <Link
+                  href="/dashboard"
+                  className="inline-flex items-center gap-1.5 font-label-md text-label-md text-[#f3e0c4] font-semibold px-3 py-2 rounded-lg hover:bg-[#241a09] transition-colors"
+                >
+                  <MaterialIcon name="space_dashboard" className="text-[18px] text-[#f7ee7a]" />
+                  <span>{user.fullName.split(' ')[0]}</span>
+                </Link>
+                {(user.role === UserRole.ASTROLOGER || user.role === UserRole.ADMIN) ? (
+                  <Link
+                    href="/astrologer-panel"
+                    className="inline-flex items-center gap-1 font-label-md text-label-md text-[#ffba49] font-semibold px-2.5 py-2 rounded-lg hover:bg-[#241a09] transition-colors"
+                  >
+                    Acharya
+                  </Link>
+                ) : null}
+              </div>
             ) : (
               <Link
                 href="/login"
                 className="hidden sm:inline-flex font-label-md text-label-md text-[#f3e0c4] font-semibold px-3 py-2 rounded-lg hover:bg-[#241a09] transition-colors"
               >
-                Sign In
+                {language === 'hi' ? 'साइन इन' : 'Sign In'}
               </Link>
             )}
 
             <Link
               href="/book?instant=true"
-              className="h-10 md:h-11 px-4 md:px-6 rounded-full bg-[#f7ee7a] text-[#1c1304] font-label-md text-label-md font-bold inline-flex items-center justify-center hover:brightness-105 active:scale-95 transition-all shadow-[0_0_18px_rgba(247,238,122,0.35)] btn-shimmer whitespace-nowrap"
+              className="h-10 md:h-11 px-4 md:px-5 rounded-full bg-[#f7ee7a] text-[#1c1304] font-label-md text-label-md font-bold inline-flex items-center justify-center hover:brightness-105 active:scale-95 transition-all shadow-[0_0_18px_rgba(247,238,122,0.35)] btn-shimmer whitespace-nowrap"
             >
-              First Chat FREE
+              {language === 'hi' ? 'पहली चैट मुफ़्त' : 'First Chat FREE'}
             </Link>
 
             <button
               type="button"
-              onClick={() => setMobileOpen((v) => !v)}
-              aria-label="Toggle navigation menu"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Open navigation menu"
               className="xl:hidden p-2 rounded-lg bg-[#241a09] border border-[#3f301d] text-[#f3e0c4]"
             >
-              <MaterialIcon name={mobileOpen ? 'close' : 'menu'} className="text-[22px]" />
+              <MaterialIcon name="menu" className="text-[22px]" />
             </button>
           </div>
         </div>
+      </header>
 
-        {/* Mobile / Tablet Drawer */}
-        {mobileOpen ? (
-          <div className="xl:hidden border-t border-[#3f301d] bg-[#150d01] px-4 py-4 space-y-2">
-            {NAV_ITEMS.map((item) => (
+      <Drawer
+        open={mobileOpen}
+        onClose={() => setMobileOpen(false)}
+        title="AstroDev Sanctuary"
+        side="right"
+      >
+        <div className="space-y-2">
+          {NAV_ITEMS.map((item) => {
+            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+            return (
               <Link
                 key={item.href}
                 href={item.href}
                 onClick={() => setMobileOpen(false)}
-                className="block px-3 py-2.5 rounded-lg text-body-md text-[#f3e0c4] hover:bg-[#241a09]"
+                className={
+                  active
+                    ? 'block px-3.5 py-2.5 rounded-lg bg-[#281b0a] text-[#f7ee7a] font-bold text-body-md'
+                    : 'block px-3.5 py-2.5 rounded-lg text-body-md text-[#f3e0c4] hover:bg-[#241a09]'
+                }
               >
                 {language === 'hi' ? item.labelHi : item.label}
               </Link>
-            ))}
-            <div className="pt-2 border-t border-[#3f301d] flex items-center gap-3">
-              <Link
-                href={user ? '/dashboard' : '/login'}
-                onClick={() => setMobileOpen(false)}
-                className="flex-1 text-center py-2.5 rounded-lg bg-[#241a09] border border-[#3f301d] text-[#f3e0c4] font-semibold"
-              >
-                {user ? 'Dashboard' : 'Sign In'}
-              </Link>
-              <Link
-                href="/astrologer-panel"
-                onClick={() => setMobileOpen(false)}
-                className="flex-1 text-center py-2.5 rounded-lg bg-[#241a09] border border-[#3f301d] text-[#f7ee7a] font-semibold"
-              >
-                Acharya Panel
-              </Link>
-            </div>
+            );
+          })}
+
+          <div className="pt-4 mt-4 border-t border-[#3f301d] space-y-2.5">
+            <Link
+              href="/free-kundli"
+              onClick={() => setMobileOpen(false)}
+              className="block px-3.5 py-2.5 rounded-lg text-body-md text-[#c5b49d] hover:bg-[#241a09]"
+            >
+              Free Janam Kundli
+            </Link>
+            <Link
+              href="/kundli-matching"
+              onClick={() => setMobileOpen(false)}
+              className="block px-3.5 py-2.5 rounded-lg text-body-md text-[#c5b49d] hover:bg-[#241a09]"
+            >
+              Kundli Matching (36-Guna)
+            </Link>
+            <Link
+              href="/tarot"
+              onClick={() => setMobileOpen(false)}
+              className="block px-3.5 py-2.5 rounded-lg text-body-md text-[#c5b49d] hover:bg-[#241a09]"
+            >
+              Tarot Reading
+            </Link>
+            <Link
+              href="/pooja"
+              onClick={() => setMobileOpen(false)}
+              className="block px-3.5 py-2.5 rounded-lg text-body-md text-[#c5b49d] hover:bg-[#241a09]"
+            >
+              Vedic Pooja & Anushthan
+            </Link>
+            <Link
+              href="/help"
+              onClick={() => setMobileOpen(false)}
+              className="block px-3.5 py-2.5 rounded-lg text-body-md text-[#c5b49d] hover:bg-[#241a09]"
+            >
+              Help Center & Support
+            </Link>
           </div>
-        ) : null}
-      </header>
+
+          <div className="pt-4 mt-4 border-t border-[#3f301d] flex flex-col gap-2.5">
+            <Link
+              href={user ? '/dashboard' : '/login'}
+              onClick={() => setMobileOpen(false)}
+              className="w-full text-center py-2.5 rounded-lg bg-[#241a09] border border-[#3f301d] text-[#f3e0c4] font-semibold"
+            >
+              {user ? 'Customer Dashboard' : 'Sign In / OTP'}
+            </Link>
+            <Link
+              href="/astrologer-panel"
+              onClick={() => setMobileOpen(false)}
+              className="w-full text-center py-2.5 rounded-lg bg-[#241a09] border border-[#3f301d] text-[#f7ee7a] font-semibold"
+            >
+              Acharya Panel
+            </Link>
+            {user ? (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full text-center py-2.5 rounded-lg bg-error-container/50 text-on-error-container font-semibold"
+              >
+                Logout
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </Drawer>
     </div>
   );
 }

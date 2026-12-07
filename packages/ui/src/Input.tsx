@@ -71,3 +71,51 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(function 
     </div>
   );
 });
+
+export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
+  label?: string;
+  error?: string;
+  hint?: string;
+  showCount?: boolean;
+}
+
+export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(function Textarea(
+  { label, error, hint, showCount = false, className, id, value, maxLength, ...props },
+  ref,
+) {
+  const textareaId = id ?? props.name;
+  const charCount = typeof value === 'string' ? value.length : 0;
+  return (
+    <div className="flex flex-col gap-1.5 w-full">
+      {label ? (
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor={textareaId} className="text-label-md text-on-surface font-semibold">
+            {label}
+          </label>
+          {showCount && maxLength ? (
+            <span className="text-label-sm text-outline">
+              {charCount}/{maxLength}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      <textarea
+        ref={ref}
+        id={textareaId}
+        value={value}
+        maxLength={maxLength}
+        className={clsx(
+          'min-h-[96px] w-full rounded-lg bg-surface-container-lowest border px-3.5 py-2.5 text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:ring-2 focus:ring-primary/50 transition-colors',
+          error ? 'border-error' : 'border-outline-variant focus:border-primary',
+          className,
+        )}
+        {...props}
+      />
+      {error ? (
+        <p className="text-body-sm text-error">{error}</p>
+      ) : hint ? (
+        <p className="text-body-sm text-on-surface-variant">{hint}</p>
+      ) : null}
+    </div>
+  );
+});

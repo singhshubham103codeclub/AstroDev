@@ -87,6 +87,10 @@
   50% { transform: scale(1.08); opacity: 0.25; }
   100% { transform: scale(0.95); opacity: 0.7; }
 }
+@keyframes spinRing {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
 
 .animate-mandala-spin { animation: cosmicRotate 75s linear infinite; }
 .animate-mandala-reverse { animation: cosmicRotate 50s linear infinite reverse; }
@@ -96,6 +100,7 @@
 .wave-bar { animation: waveBar 1.2s ease-in-out infinite; }
 .pulse-ring-1 { animation: pulseRing 3.2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
 .pulse-ring-2 { animation: pulseRing 3.2s cubic-bezier(0.4, 0, 0.6, 1) infinite 0.8s; }
+.spin-ring { animation: spinRing 18s linear infinite; }
 
 .btn-shimmer {
   position: relative;

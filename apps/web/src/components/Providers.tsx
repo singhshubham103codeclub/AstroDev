@@ -1,7 +1,38 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ToastProvider } from '@astrodev/ui';
+import { fetchMe } from '@/services/sanctuary.service';
+import { useAuthStore } from '@/store/auth.store';
+
+function SessionHydrator() {
+  const { hydrated, setSession, setHydrated, readStoredToken } = useAuthStore();
+
+  useEffect(() => {
+    if (hydrated) return;
+    let cancelled = false;
+    const token = readStoredToken();
+
+    fetchMe(token)
+      .then((user) => {
+        if (!cancelled) {
+          setSession(user, token ?? '');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHydrated(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, setSession, setHydrated, readStoredToken]);
+
+  return null;
+}
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
@@ -17,5 +48,12 @@ export function Providers({ children }: { children: React.ReactNode }) {
       }),
   );
 
-  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>
+        <SessionHydrator />
+        {children}
+      </ToastProvider>
+    </QueryClientProvider>
+  );
 }

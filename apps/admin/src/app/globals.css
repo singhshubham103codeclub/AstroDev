@@ -6,20 +6,37 @@
   --color-background: #1b1203;
   --color-on-background: #f3e0c4;
   --color-surface: #1b1203;
+  --color-surface-dim: #1b1203;
+  --color-surface-bright: #433724;
+  --color-surface-variant: #3f3320;
   --color-surface-container-lowest: #150d01;
   --color-surface-container-low: #241a09;
   --color-surface-container: #281e0d;
   --color-surface-container-high: #332816;
+  --color-surface-container-highest: #3f3320;
+  --color-surface-tint: #ffba49;
   --color-on-surface: #f3e0c4;
   --color-on-surface-variant: #d6c4ae;
   --color-primary: #ffba49;
   --color-on-primary: #442b00;
+  --color-on-primary-container: #503400;
   --color-secondary-container: #d97818;
+  --color-on-secondary-container: #442000;
   --color-outline: #9e8e7b;
   --color-outline-variant: #514535;
 }
 
-body {
-  background-color: var(--color-background);
-  color: var(--color-on-surface);
+@layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--color-background);
+    color: var(--color-on-surface);
+    overscroll-behavior: none;
+  }
+}
+
+.material-symbols-outlined {
+  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
 }

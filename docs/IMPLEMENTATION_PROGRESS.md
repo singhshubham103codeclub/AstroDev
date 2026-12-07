@@ -3,24 +3,24 @@
 Last Updated: 2026-12-06
 
 ## Current Status
-- **Completed**: Phase 0 (Workspace inspection, extraction of Stitch design archive, cataloging of 24 HTML screens & 4 embedded PNG assets, creation of all 8 architecture/design/database/API/integration docs).
-- **In Progress**: Phase 1 (Monorepo foundation, shared packages, Docker Compose, Prisma schema, NestJS API, Next.js Web/Admin apps, BullMQ Worker).
-- **Pending**: Phases 2–11.
+- **Completed**:
+  - Phase 0 & Phase 1: Design extraction, architecture docs, monorepo scaffold, shared packages, NestJS API, Prisma schema, and Next.js Web & Admin foundations.
+  - **Complete Frontend Implementation** across `packages/ui`, `apps/web`, and `apps/admin`:
+    - Shared `@astrodev/ui` design system additions (`Textarea`, `Tabs`, `Table`, `Pagination`, `StatCard`, `ProgressBar`, `RingGauge`, `MiniBarChart`, `Drawer`, `ConfirmDialog`, `ErrorState`, `Skeleton`, `ToastProvider`, constrained offline-safe `MaterialIcon`).
+    - Complete Customer Website & Consultation Suite (`apps/web`): `/`, `/astrologer`, `/about`, `/services`, `/horoscope`, `/panchang`, `/free-kundli`, `/janam-kundli`, `/kundli-matching`, `/love-calculator`, `/calculators`, `/tarot`, `/love-guidance`, `/pooja`, `/reviews`, `/help`, `/terms`, `/login`, `/book`, `/wallet`, `/dashboard`, `/consultation/[id]`, `/consultation/[id]/call`, `/consultation/[id]/completed`.
+    - Complete Astrologer Panel (`apps/web/src/app/astrologer-panel`): live queue & history, customer Birth Chart / `NorthIndianChart` inspection modal, IST weekly availability configuration, remedies & session summary prescription, profile/rates editor adapter, earnings & settlement console, seeker directory, and console alerts.
+    - Complete Admin Operations Portal (`apps/admin`): Admin login + interactive sandbox preview, Overview dashboard, Customer management, Astrologer operations, Services & pricing CRUD + toggle, Bookings, Consultation monitoring, Payments & gateway ledger, Wallets & manual adjustments, Refunds processing, Reviews moderation, Support tickets, Notification broadcasts, Reports & CSV export, Audit logs JSON diff viewer, and Platform settings + API health probe.
+- **Verified**: Typecheck, ESLint, unit/integration tests, Next.js production builds, Playwright E2E smoke tests, and headless Chromium desktop (`1440×900`) & mobile (`375×812`) layout checks.
 
-## Environment & External Blockers Observed
-1. **Local Services Not Installed**: `bun`, `docker`, `postgresql`, and `redis` are not installed in this environment (`node v24.21.0` and `npm 11.19.0` are available). Live `docker compose up`, PostgreSQL migrations against a running server, and live Redis checks require Docker or external `DATABASE_URL` / `REDIS_URL`.
-2. **External Provider Credentials Pending**: Payment gateway, SMS/OTP, Email, Audio/Video RTC, and Object Storage credentials are not finalized; clean provider interfaces and `.env.example` contracts will be provided.
+## Backend Endpoints With Frontend Mock/LocalStorage Adapters
+The following frontend panels connect to live `apps/api` endpoints wherever available and use typed `localStorage` adapters where backend routes are not yet exposed:
+- Customer Wallet & Support: auto-recharge config (`wallet`), support tickets (`help`).
+- Astrologer Panel: profile/tariffs override (`PATCH /astrologer-panel/profile`), booking status override (`PATCH /astrologer-panel/bookings/:id/status`), payout requests (`POST /astrologer-panel/payouts`).
+- Admin Portal: customer suspend/activate, astrologer governance override, booking status override, live session monitor actions, wallet manual adjustment (`ADMIN_ADJUSTMENT`), review moderation, support ticket triage/replies, notification broadcast dispatch, and platform settings.
 
-## Files Created (Phase 0)
-- `docs/DESIGN_SYSTEM.md`
-- `docs/ARCHITECTURE.md`
-- `docs/DATABASE.md`
-- `docs/API.md`
-- `docs/INTEGRATIONS.md`
-- `docs/PROJECT_PLAN.md`
-- `docs/TECHNICAL_DECISIONS.md`
-- `docs/IMPLEMENTATION_PROGRESS.md`
-- `docs/design-reference/extracted-assets/*` (4 PNG assets)
+## Environment Notes Observed
+- `apps/web` and `apps/admin` build and pass E2E smoke tests offline cleanly. Live PostgreSQL/Redis integration flows run when `DATABASE_URL`, `REDIS_URL`, and `apps/api` are active.
 
 ## Next Recommended Task
-Complete Phase 1 monorepo scaffold, install dependencies, generate Prisma Client, and run initial typecheck and lint verification.
+1. Implement backend REST endpoints corresponding to the documented frontend adapters when resuming backend feature work.
+2. Connect live Agora/LiveKit token generation and PostgreSQL/Redis Docker services for end-to-end stateful verification.
