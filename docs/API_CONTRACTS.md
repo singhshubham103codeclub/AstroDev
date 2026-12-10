@@ -1,13 +1,14 @@
 # AstroDev — Proposed & Remediation API Contracts
 
-> **Phase 2 Specification** | Base URL: `/api/v1` | WebSocket Namespace: `/consultations`  
+> **Last Verified**: `2026-12-11` | **Base URL**: `/api/v1` | **WebSocket Namespace**: `/consultations`
 > All endpoints must conform to `ResponseEnvelopeInterceptor` (`{ success: true, data, meta?, timestamp }`) and `GlobalExceptionFilter` (`{ success: false, error: { code, message, details? }, timestamp }`), validated via `ZodValidationPipe` with shared schemas in `packages/validations` and shared interfaces/enums in `packages/types`.
+> **Synchronization Summary (`2026-12-11`)**: `0 / 42` new REST contracts and `0 / 2` new WS events are implemented in controllers/services (`NOT_IMPLEMENTED`). Uncommitted Phase 2A.1 changes locally added all `7` backing Prisma models (`PlatformSetting`, `AutoRechargeConfig`, `SupportTicket`, `AstrologerPayout`, `NotificationBroadcast`, `DossierOrder`, `PromoCode`), `10` new Prisma enums, and `WalletTransactionType.BOOKING_RELEASE` / `DOSSIER_DEBIT` in `packages/types/src/index.ts`, **pending** live PG migration verification, remaining shared TypeScript enum exports (`packages/types`), shared Zod schemas (`packages/validations`), and controller/service implementation.
 
 ---
 
 ## 1. Standard Conventions & Envelopes
 
-### Success Envelope
+### Success Envelope (Implemented)
 ```json
 {
   "success": true,
@@ -17,9 +18,9 @@
 }
 ```
 - `meta` is attached automatically when a controller returns `{ items, meta }`.
-- Standard pagination query params: `page` (int >= 1, default `1`), `limit` (int 1..100, default `20`).
+- Standard pagination query params: `page` (int >= 1, default `1`), `limit` (int 1..100, default `20`; `12` on `GET /reviews`).
 
-### Error Envelope
+### Error Envelope (Implemented)
 ```json
 {
   "success": false,
@@ -33,8 +34,14 @@
 ```
 
 ### Rate-Limiting Baseline
-- Global default: `120 req / 60s` backed by Redis (`ThrottlerStorageRedisService` instead of in-memory).
-- Tightened overrides specified per endpoint (`@Throttle(...)`).
+- **Current Implementation**: Global `120 req / 60s` using NestJS default **in-memory** storage (`ThrottlerModule.forRoot([{ ttl: 60000, limit: 120 }])`). No Redis-backed rate limiting or endpoint-specific `@Throttle` overrides exist yet.
+- **Approved Target**: `120 req / 60s` backed by Redis (`ThrottlerStorageRedisService`) with tightened per-route overrides (`@Throttle(...)`).
+
+---
+
+## 1.5 Implemented Core Contracts Summary (`56` Existing REST + `4` WS Handlers)
+
+For full request/response contracts of the `56` already-implemented REST routes (`14` Fully Implemented, `36` Partially Implemented, `2` Implemented Not Connected, `4` External Provider Dependent) and `4` implemented WebSocket handlers, see **[API.md](./API.md)** and **[API_INVENTORY.md](./API_INVENTORY.md)**. Contract deviations and required remediations for partially implemented routes are documented in **Section 3** below without rewriting original requirements.
 
 ---
 
@@ -43,8 +50,11 @@
 ### 2.1 Platform Configuration (`PlatformController`)
 
 #### 1. `GET /api/v1/platform/config`
+- **Implementation Status**: `NOT_IMPLEMENTED` (Backbone models `PlatformSetting` (`id = 'global'`) and `PromoCode` + seed data added locally in uncommitted Phase 2A.1 `schema.prisma`/`seed.ts`; no controller, shared types, or Zod/config endpoint exists yet).
 - **Business Purpose**: Expose public runtime configuration (maintenance banner, free-trial eligibility flag, minimum recharge threshold, active recharge packs & promo rules) so `apps/web` stays synchronized with Admin Settings without reading `localStorage`.
-- **Auth & RBAC**: `@Public()`.
+- **Auth & RBAC**: `@Public()` (public read).
+- **Resource Ownership & Idempotency**: Public singleton read (`id = 'global'`); safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Planned `PlatformConfigResponse` in `@astrodev/types` (not yet added); no input Zod schema needed.
 - **Request**: None.
 - **Response (`data`)**:
   ```json
@@ -77,8 +87,11 @@
 ### 2.2 Users & Notifications (`UsersController`)
 
 #### 2. `PATCH /api/v1/users/me/notifications/read-all`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: Mark all unread notifications for the authenticated user as read in one operation.
 - **Auth & RBAC**: Authenticated (`JwtAuthGuard` — any role).
+- **Resource Ownership & Idempotency**: Scoped strictly via `where: { userId: user.sub }` (`@CurrentUser()`); naturally idempotent (`updateMany` where `readAt: null`).
+- **Shared TypeScript Types & Zod Validation**: No request body; response matches `{ updatedCount: number; readAt: string }` in `@astrodev/types` (pending).
 - **Request**: Empty body.
 - **Response (`data`)**: `{ "updatedCount": 5, "readAt": "2026-12-07T07:00:00.000Z" }`.
 - **Validation**: None.
@@ -94,8 +107,11 @@
 ### 2.3 Wallet Auto-Recharge (`WalletController`)
 
 #### 3. `GET /api/v1/wallet/auto-recharge`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`AutoRechargeConfig` model added locally in uncommitted Phase 2A.1 `schema.prisma`; endpoint & shared types/schemas not added).
 - **Business Purpose**: Retrieve authenticated customer's persisted low-balance auto-recharge preferences.
 - **Auth & RBAC**: Authenticated (`CUSTOMER`, `ASTROLOGER`, `ADMIN`).
+- **Resource Ownership & Idempotency**: Strictly owner-scoped (`where: { userId: user.sub }`); safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Planned `AutoRechargeConfigSummary` in `@astrodev/types`; no request validation needed.
 - **Request**: None.
 - **Response (`data`)**:
   ```json
@@ -115,8 +131,11 @@
 - **Required Tests**: Integration test for default fallback and persisted read.
 
 #### 4. `PUT /api/v1/wallet/auto-recharge`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`AutoRechargeConfig` model added locally in Phase 2A.1 `schema.prisma`; `autoRechargeConfigSchema` not yet added to `packages/validations`).
 - **Business Purpose**: Persist customer's low-balance auto-recharge configuration (replaces `astrodev_wallet_autorecharge` `localStorage` mock).
 - **Auth & RBAC**: Authenticated (`JwtAuthGuard`).
+- **Resource Ownership & Idempotency**: Strictly owner-scoped (`where: { userId: user.sub }`); idempotent `PUT` state replacement via `upsert`.
+- **Shared TypeScript Types & Zod Validation**: Planned `AutoRechargeConfigInput` in `@astrodev/types` and `autoRechargeConfigSchema` in `@astrodev/validations`.
 - **Request Body (`autoRechargeConfigSchema`)**:
   ```json
   {
@@ -140,8 +159,11 @@
 ### 2.4 Customer Support Tickets (`SupportController`)
 
 #### 5. `POST /api/v1/support/tickets`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`SupportTicket` model with `ticketCode`, `userId?`, `bookingId?`, and `TicketStatus` enum added locally in Phase 2A.1 `schema.prisma`; controller, service, shared enum export, and `createSupportTicketSchema` not implemented).
 - **Business Purpose**: Create a persisted customer support ticket from `/help` (replaces `astrodev_support_tickets` `localStorage` mock).
 - **Auth & RBAC**: `@Public()` with optional JWT attachment (if authenticated, attaches `userId: user.sub`; if guest, `userId: null`).
+- **Resource Ownership & Idempotency**: Links optional `bookingRef -> bookingId` only when owned by authenticated `user.sub`; rate-limited (`5 req / 10min`) with collision-free `TKT-...` code generation.
+- **Shared TypeScript Types & Zod Validation**: Planned `TicketStatus` / `SupportTicketItem` in `@astrodev/types` (missing today) and `createSupportTicketSchema` in `@astrodev/validations` (missing today).
 - **Request Body (`createSupportTicketSchema`)**:
   ```json
   {
@@ -162,8 +184,11 @@
 - **Required Tests**: Integration test for authenticated & guest submission, rate limiting, and XSS/length validation.
 
 #### 6. `GET /api/v1/support/tickets`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`SupportTicket` model added locally in Phase 2A.1 `schema.prisma`; endpoint not implemented).
 - **Business Purpose**: List support tickets submitted by the authenticated customer.
 - **Auth & RBAC**: Authenticated (`JwtAuthGuard`).
+- **Resource Ownership & Idempotency**: Strictly owner-scoped (`where: { userId: user.sub }`); safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Planned `supportTicketQuerySchema` in `@astrodev/validations` and `TicketStatus` in `@astrodev/types` (missing today).
 - **Query Params**: `page?` (default 1), `limit?` (default 20), `status?` (`OPEN | IN_PROGRESS | RESOLVED`).
 - **Response (`data` + `meta`)**: Array of `SupportTicket` items (including `adminReply`, `resolvedAt`).
 - **Validation Rules**: `supportTicketQuerySchema`.
@@ -175,8 +200,11 @@
 - **Required Tests**: Integration test verifying cross-user isolation.
 
 #### 7. `GET /api/v1/admin/tickets`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: List and filter all customer support tickets in Admin Desk (`/tickets`).
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin-global read across all tickets (`@Roles(UserRole.ADMIN)`); safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Planned `adminTicketFilterSchema` (`@astrodev/validations`, missing) and `TicketStatus` (`@astrodev/types`, missing).
 - **Query Params**: `page?`, `limit?`, `status?` (`OPEN | IN_PROGRESS | RESOLVED`), `category?`, `search?`.
 - **Response (`data` + `meta`)**: Paginated `SupportTicket[]` with linked `user?: { id, fullName, email }`.
 - **Validation Rules**: `adminTicketFilterSchema`.
@@ -188,8 +216,11 @@
 - **Required Tests**: RBAC + search/filter integration test.
 
 #### 8. `PATCH /api/v1/admin/tickets/:id`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: Update support ticket status, post official reply, notify customer, and log admin action.
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin RBAC (`@Roles(UserRole.ADMIN)`); state update inside `$transaction` with immutable `AdminAuditLog` diff.
+- **Shared TypeScript Types & Zod Validation**: Planned `updateSupportTicketSchema` in `@astrodev/validations` (missing today).
 - **Request Params & Body (`updateSupportTicketSchema`)**: Param `id`; Body `{ status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED', adminReply?: string }`.
 - **Validation Rules**: `adminReply` max 2000 chars; required when transitioning to `RESOLVED` (min 3 chars).
 - **Response (`data`)**: Updated `SupportTicket`.
@@ -205,8 +236,11 @@
 ### 2.5 Astrology, Orders & Dossiers (`AstrologyController`)
 
 #### 9. `GET /api/v1/astrology/kundli/:id`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: Retrieve JSON details for a generated or saved Kundli report.
 - **Auth & RBAC**: Authenticated for user-owned reports (`report.userId !== null` requires `report.userId === user.sub || user.role === ADMIN`); `@Public()` optional only for short-lived anonymous reports (`report.userId === null`).
+- **Resource Ownership & Idempotency**: Verifies `report.userId === user.sub || ADMIN` whenever `userId !== null`; safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Reuses existing `KundliCalculationResult` in `@astrodev/types` and `kundliCalculationResultSchema` in `@astrodev/validations`.
 - **Request Params**: `id` (CUID).
 - **Response (`data`)**: `{ reportId, subjectName, birthSnapshot, calculation, createdAt }`.
 - **Validation Rules**: Valid non-empty `id`.
@@ -218,8 +252,11 @@
 - **Required Tests**: Owner vs non-owner access test.
 
 #### 10. `GET /api/v1/astrology/tarot`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: Fetch authenticated user's persisted Tarot spread history (replaces `astrodev_mock_tarot_history`).
 - **Auth & RBAC**: Authenticated (`JwtAuthGuard`).
+- **Resource Ownership & Idempotency**: Owner-scoped (`where: { userId: user.sub }`); safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Uses `ApiPaginationMeta` in `@astrodev/types`; planned shared `paginationSchema` (`@astrodev/validations`, currently controller uses inline `normalizePagination`).
 - **Query Params**: `page?` (default 1), `limit?` (default 10).
 - **Response (`data` + `meta`)**: Paginated `TarotOrder[]`.
 - **Validation Rules**: `paginationSchema`.
@@ -231,8 +268,11 @@
 - **Required Tests**: Integration ownership & pagination test.
 
 #### 11. `GET /api/v1/astrology/pooja`
+- **Implementation Status**: `NOT_IMPLEMENTED` (Backbone `PoojaOrder` table gained `livestreamUrl`, `prasadTrackingId`, `idempotencyKey`, and `deliveryAddress` in local Phase 2A.1 `schema.prisma`, **pending** endpoint implementation & shared types).
 - **Business Purpose**: Fetch authenticated user's Pooja Sankalp orders with livestream URL & Prasad tracking (replaces `astrodev_mock_pooja_orders`).
 - **Auth & RBAC**: Authenticated (`JwtAuthGuard`).
+- **Resource Ownership & Idempotency**: Owner-scoped (`where: { userId: user.sub }`); safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Planned `PoojaOrderItem` in `@astrodev/types` (missing today; `PoojaOrder.status` is a string column) and `paginationSchema` in `@astrodev/validations`.
 - **Query Params**: `page?`, `limit?`, `status?`.
 - **Response (`data` + `meta`)**: Paginated `PoojaOrder[]` including `service: { id, name, slug }`.
 - **Validation Rules**: `paginationSchema`.
@@ -244,8 +284,11 @@
 - **Required Tests**: Integration ownership test.
 
 #### 12. `POST /api/v1/astrology/dossiers`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`DossierOrder` model, `DossierOrderStatus` enum, seeded `3` `DOSSIER` services in `seed.ts`, and `WalletTransactionType.DOSSIER_DEBIT` in `packages/types/src/index.ts` exist locally from Phase 2A.1; controller, service, and `createDossierOrderSchema` are not implemented).
 - **Business Purpose**: Place a paid personalized Vedic Dossier order (`janam-kundli-dossier`, `yearly-2026-forecast`, `gemstone-advisory`) from `/services` with atomic wallet debit.
 - **Auth & RBAC**: Authenticated (`JwtAuthGuard`).
+- **Resource Ownership & Idempotency**: Enforces ownership on optional `birthProfileId` (`birthProfile.userId === user.sub`) and wallet debit; enforces strict idempotency via required `idempotencyKey` (`DossierOrder.idempotencyKey @unique`).
+- **Shared TypeScript Types & Zod Validation**: `WalletTransactionType.DOSSIER_DEBIT` exists in `@astrodev/types`; `DossierOrderStatus` (`@astrodev/types`) and `createDossierOrderSchema` (`@astrodev/validations`) pending.
 - **Request Body (`createDossierOrderSchema`)**:
   ```json
   {
@@ -265,8 +308,11 @@
 - **Required Tests**: Concurrency + insufficient balance + idempotency unit/integration tests.
 
 #### 13. `GET /api/v1/astrology/dossiers`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: List authenticated user's ordered Vedic Dossiers and download status.
 - **Auth & RBAC**: Authenticated (`JwtAuthGuard`).
+- **Resource Ownership & Idempotency**: Owner-scoped (`where: { userId: user.sub }`); safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Planned `DossierOrderStatus` in `@astrodev/types` (missing today).
 - **Query Params**: `page?`, `limit?`.
 - **Response (`data` + `meta`)**: Paginated `DossierOrder[]` including `service`.
 - **Validation Rules**: `paginationSchema`.
@@ -282,8 +328,11 @@
 ### 2.6 Consultations Lifecycle (`ConsultationsController` & `ConsultationsGateway`)
 
 #### 14. `POST /api/v1/consultations/:id/pause`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`ConsultationSession.pausedAt` added locally in Phase 2A.1 `schema.prisma`; pause controller/service route not implemented).
 - **Business Purpose**: Pause active consultation billing timer on network interruption or participant pause request (fulfills `call/page.tsx` disconnect protection claim).
 - **Auth & RBAC**: Authenticated (`CUSTOMER`, `ASTROLOGER`, `ADMIN` participant check).
+- **Resource Ownership & Idempotency**: Verified via `assertSessionAccess` (booking customer, assigned astrologer, or `ADMIN`); conditional update `status = 'ACTIVE'` guarantees atomic single pause transition.
+- **Shared TypeScript Types & Zod Validation**: Reuses `ConsultationStatus.PAUSED` in `@astrodev/types`; planned `pauseConsultationSchema` in `@astrodev/validations`.
 - **Request Params & Body**: Param `id` (`sessionId` or `bookingId`); Body `{ reason?: string }`.
 - **Response (`data`)**: Updated `ConsultationSession` (`status: "PAUSED"`, `pausedAt`).
 - **Validation Rules**: Optional `reason` string max 200.
@@ -295,8 +344,11 @@
 - **Required Tests**: Pause/resume duration accounting test.
 
 #### 15. `POST /api/v1/consultations/:id/resume`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`ConsultationSession.totalPausedSeconds` added locally in Phase 2A.1 `schema.prisma`; resume controller/service route not implemented).
 - **Business Purpose**: Resume a `PAUSED` consultation session and accumulate `totalPausedSeconds`.
 - **Auth & RBAC**: Authenticated (participant or `ADMIN`).
+- **Resource Ownership & Idempotency**: Verified via `assertSessionAccess`; atomic conditional transition from `status = 'PAUSED'` prevents duplicate pause accumulation on retries.
+- **Shared TypeScript Types & Zod Validation**: Reuses `ConsultationStatus.ACTIVE` in `@astrodev/types`; empty request body.
 - **Request Params**: Param `id`.
 - **Response (`data`)**: Updated `ConsultationSession` (`status: "ACTIVE"`, `totalPausedSeconds`).
 - **Validation Rules**: None.
@@ -308,6 +360,8 @@
 - **Required Tests**: Concurrent pause/resume & net billed-seconds verification test.
 
 #### Missing WebSocket Events (`/consultations` Gateway)
+- **Implementation Status**: `NOT_IMPLEMENTED` (`0 / 2` implemented in `apps/api/src/websocket/consultations.gateway.ts`; gateway currently implements `session:join`, `session:message`, `session:typing`, `session:reconnect`).
+- **Authorization & Room Binding**: Handshake JWT verifies `sub` + `role`; both `session:tick` and `session:end` target canonical room `ConsultationSession.id` after participant verification.
 - **`session:tick` (Server -> Room)**: Emitted every 10s/30s by an active-session billing ticker (or worker/scheduler) to room `session.id`:
   - Payload: `{ sessionId, status, activeSeconds, billedMinutes, runningChargePaise, remainingBalancePaise, lowBalanceWarning: boolean }`.
   - When `remainingBalancePaise < ratePaisePerMin` (and free trial 300s exhausted), automatically triggers `endSession(..., 'INSUFFICIENT_BALANCE_AUTO_END')` and emits `session:end`.
@@ -320,8 +374,11 @@
 ### 2.7 Astrologer Panel (`AstrologerPanelController`)
 
 #### 16. `GET /api/v1/astrologer-panel/bookings`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: Paginated, searchable, filterable booking queue for Acharya Console (removes 30-item cap in `overview`).
 - **Auth & RBAC**: `ASTROLOGER`, `ADMIN`.
+- **Resource Ownership & Idempotency**: Scoped to resolved `astrologer.id` via `user.sub`; safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Planned `astrologerQueueQuerySchema` (`@astrodev/validations`) and `BookingStatus` / `ConsultationFormat` (`@astrodev/types`).
 - **Query Params**: `page?` (1), `limit?` (10), `statusGroup?` (`ALL | UPCOMING_LIVE | COMPLETED | CANCELLED`), `format?` (`CHAT | AUDIO | VIDEO`), `search?`.
 - **Response (`data` + `meta`)**: Paginated `Booking[]` with `user`, `service`, `birthProfile`, `session`.
 - **Validation Rules**: `astrologerQueueQuerySchema`.
@@ -333,8 +390,11 @@
 - **Required Tests**: Filter & pagination integration test.
 
 #### 17. `PATCH /api/v1/astrologer-panel/profile`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: Persist Acharya profile fields and per-minute consultation rates (replaces `astrodev_mock_astrologer_profile`).
 - **Auth & RBAC**: `ASTROLOGER`, `ADMIN`.
+- **Resource Ownership & Idempotency**: Resolved `astrologer.id` (`where: { userId: user.sub }` — tighten fallback for non-primary astrologers); idempotent `PATCH` field update.
+- **Shared TypeScript Types & Zod Validation**: Planned `updateAstrologerProfileSchema` (`@astrodev/validations`, missing today).
 - **Request Body (`updateAstrologerProfileSchema`)**:
   ```json
   {
@@ -360,8 +420,11 @@
 - **Required Tests**: Validation + DB persistence + cache invalidation test.
 
 #### 18. `PATCH /api/v1/astrologer-panel/bookings/:id/status`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: Allow Acharya to mark a confirmed/live booking `IN_PROGRESS`, `COMPLETED`, or `NO_SHOW` (replaces `astrodev_mock_astrologer_booking_statuses`).
 - **Auth & RBAC**: `ASTROLOGER`, `ADMIN`.
+- **Resource Ownership & Idempotency**: Must assert `booking.astrologerId === astrologer.id`; conditional transition guards repeat settlement or duplicate hold release.
+- **Shared TypeScript Types & Zod Validation**: Reuses `BookingStatus` (`@astrodev/types`); planned `astrologerUpdateBookingStatusSchema` (`@astrodev/validations`).
 - **Request Params & Body (`astrologerUpdateBookingStatusSchema`)**: Param `id`; Body `{ status: 'IN_PROGRESS' | 'COMPLETED' | 'NO_SHOW', reason?: string }`.
 - **Validation Rules**: Cannot transition from `CANCELLED` or `COMPLETED`; `reason` max 300.
 - **Response (`data`)**: Updated `Booking` + `session`.
@@ -373,8 +436,11 @@
 - **Required Tests**: `COMPLETED` settlement vs `NO_SHOW` hold-release test + ownership test.
 
 #### 19. `GET /api/v1/astrologer-panel/payouts`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`AstrologerPayout` model & `PayoutStatus` enum added locally in Phase 2A.1 `schema.prisma`; endpoint & `PayoutStatus` shared export missing).
 - **Business Purpose**: Retrieve Acharya's payout settlement request history and current withdrawable balance.
 - **Auth & RBAC**: `ASTROLOGER`, `ADMIN`.
+- **Resource Ownership & Idempotency**: Scoped to resolved `astrologer.id`; safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Planned `PayoutStatus` in `@astrodev/types` (missing today) and `paginationSchema` (`@astrodev/validations`).
 - **Query Params**: `page?`, `limit?`, `status?` (`PROCESSING | SETTLED | REJECTED`).
 - **Response (`data` + `meta`)**: `{ summary: { totalEarnedPaise, platformCommissionPaise, totalRequestedOrSettledPaise, availableForPayoutPaise }, items: AstrologerPayout[], meta }`.
 - **Validation Rules**: `paginationSchema`.
@@ -386,8 +452,11 @@
 - **Required Tests**: Balance computation & pagination test.
 
 #### 20. `POST /api/v1/astrologer-panel/payouts`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`AstrologerPayout.idempotencyKey` added locally in Phase 2A.1 `schema.prisma`; endpoint not implemented).
 - **Business Purpose**: Create a persisted payout settlement request (replaces `astrodev_astrologer_payout_requests`).
 - **Auth & RBAC**: `ASTROLOGER`, `ADMIN`.
+- **Resource Ownership & Idempotency**: Scoped to caller's `astrologer.id` with row/advisory lock against earnings overdraw; idempotent when `idempotencyKey` supplied.
+- **Shared TypeScript Types & Zod Validation**: Planned `createPayoutRequestSchema` (`@astrodev/validations`) and `PayoutStatus` (`@astrodev/types`).
 - **Request Body (`createPayoutRequestSchema`)**: `{ amountPaise: number, bankLabel: string, idempotencyKey?: string }`.
 - **Validation Rules**: `amountPaise` int `>= 50000` (₹500 min); `bankLabel` string 4..160.
 - **Response (`data`)**: `AstrologerPayout` (`status: 'PROCESSING'`).
@@ -403,8 +472,11 @@
 ### 2.8 Admin Operations Portal (`AdminController`)
 
 #### 21. `PATCH /api/v1/admin/customers/:id/status`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: Suspend or reactivate a customer account (replaces `astrodev_admin_customer_status_overrides`).
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin governance across customer `User` rows (blocks self-suspension); state-setting `PATCH`.
+- **Shared TypeScript Types & Zod Validation**: Planned `updateCustomerStatusSchema` (`@astrodev/validations`).
 - **Request Params & Body (`updateCustomerStatusSchema`)**: Param `id`; Body `{ isActive: boolean, reason?: string }`.
 - **Validation Rules**: Prevent admin from suspending their own `admin.sub` account (`400 CANNOT_SUSPEND_SELF`).
 - **Response (`data`)**: Safe `User` summary (`passwordHash` omitted).
@@ -416,8 +488,11 @@
 - **Required Tests**: Session revocation + Redis immediate-block integration test.
 
 #### 22. `PATCH /api/v1/admin/astrologers/:id`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`Astrologer.verifiedStatus` & `AstrologerVerificationStatus` enum added locally in Phase 2A.1 `schema.prisma`; endpoint & shared enum export missing).
 - **Business Purpose**: Admin override of astrologer online presence, verification status, bio, and tariffs (replaces `astrodev_admin_astrologer_override`).
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin-only mutation on `Astrologer`; idempotent field update.
+- **Shared TypeScript Types & Zod Validation**: Planned `AstrologerVerificationStatus` (`@astrodev/types`) and `adminUpdateAstrologerSchema` (`@astrodev/validations`).
 - **Request Params & Body (`adminUpdateAstrologerSchema`)**: Param `id` (supports CUID or `'primary'` / slug); Body partial of `{ displayName, title, lineage, bio, experienceYears, languages, specializations, chatRatePaisePerMin, audioRatePaisePerMin, videoRatePaisePerMin, isOnline, verifiedStatus }`.
 - **Validation Rules**: Same bounds as `updateAstrologerProfileSchema`; `verifiedStatus` `'VERIFIED' | 'REVIEW'`.
 - **Response (`data`)**: Updated `Astrologer`.
@@ -429,8 +504,11 @@
 - **Required Tests**: Audit diff + DB persistence test.
 
 #### 23. `GET /api/v1/admin/services`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: List ALL catalog services (including `isActive: false`) so disabled services stay visible and re-enableable in Admin `/services`.
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin-only read; safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Reuses `ServiceCategory` in `@astrodev/types`; planned `adminServicesQuerySchema` in `@astrodev/validations`.
 - **Query Params**: `category?`, `isActive?`, `search?`, `page?`, `limit?`.
 - **Response (`data` + `meta`)**: Paginated `Service[]` (`deletedAt: null`).
 - **Validation Rules**: `adminServicesQuerySchema`.
@@ -442,8 +520,11 @@
 - **Required Tests**: Disabled-service visibility integration test.
 
 #### 24. `PATCH /api/v1/admin/bookings/:id/status`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: Transition booking status from Admin `/bookings` with slot/hold cleanup (replaces `astrodev_admin_booking_status_overrides`).
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin RBAC; conditional transition guards duplicate hold releases or settlements.
+- **Shared TypeScript Types & Zod Validation**: Reuses `BookingStatus` (`@astrodev/types`); planned `adminBookingStatusSchema` (`@astrodev/validations`).
 - **Request Params & Body (`adminBookingStatusSchema`)**: Param `id`; Body `{ status: BookingStatus, reason: string }`.
 - **Validation Rules**: `status` valid `BookingStatus` enum (`CONFIRMED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, `NO_SHOW`); `reason` min 3 max 300.
 - **Response (`data`)**: Updated `Booking`.
@@ -455,8 +536,11 @@
 - **Required Tests**: Transition matrix + wallet/slot release test.
 
 #### 25. `GET /api/v1/admin/consultations`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`ConsultationSession.isFlagged` & `moderatorNote` exist locally in `schema.prisma`; list endpoint missing).
 - **Business Purpose**: List consultation sessions with telemetry, participant details, and moderation flags for `/consultations`.
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin-global read; safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Reuses `ConsultationStatus` (`@astrodev/types`); planned `adminConsultationsQuerySchema` (`@astrodev/validations`).
 - **Query Params**: `page?`, `limit?`, `status?` (`ConsultationStatus`), `flaggedOnly?` (`boolean`), `search?`.
 - **Response (`data` + `meta`)**: Paginated `ConsultationSession[]` + `booking`, `astrologer`, `user`.
 - **Validation Rules**: `adminConsultationsQuerySchema`.
@@ -468,8 +552,11 @@
 - **Required Tests**: Status filter & stats accuracy test.
 
 #### 26. `POST /api/v1/admin/consultations/:id/force-end`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: Admin trust-and-safety force termination of a stuck or flagged session (replaces `SESSION_OVERRIDE_KEY`).
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin RBAC; delegates to idempotent conditional settlement in `ConsultationsService.endSession`.
+- **Shared TypeScript Types & Zod Validation**: Reuses `UserRole.ADMIN` (`@astrodev/types`); planned body `{ reason: string }` validation schema.
 - **Request Params & Body**: Param `id`; Body `{ reason: string }`.
 - **Validation Rules**: `reason` min 3 max 500.
 - **Response (`data`)**: Settled `ConsultationSession`.
@@ -481,8 +568,11 @@
 - **Required Tests**: Idempotency & WS emit verification test.
 
 #### 27. `PATCH /api/v1/admin/consultations/:id/moderation`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`isFlagged` & `moderatorNote` columns already exist on `ConsultationSession` in `schema.prisma`; route missing).
 - **Business Purpose**: Attach moderator observation notes and safety flags to a consultation session.
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin RBAC; idempotent `PATCH` field update + `AdminAuditLog`.
+- **Shared TypeScript Types & Zod Validation**: Planned `moderateConsultationSchema` (`@astrodev/validations`).
 - **Request Params & Body (`moderateConsultationSchema`)**: Param `id`; Body `{ moderatorNote: string, isFlagged: boolean }`.
 - **Validation Rules**: `moderatorNote` max 1000; `isFlagged` boolean.
 - **Response (`data`)**: Updated `ConsultationSession`.
@@ -494,8 +584,11 @@
 - **Required Tests**: Integration persistence & audit log test.
 
 #### 28. `POST /api/v1/admin/wallets/:userId/adjust`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: Apply guarded manual `ADMIN_ADJUSTMENT` wallet credit or debit (replaces `astrodev_admin_wallet_adjustments`).
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin mutation scoped to target `:userId` wallet; strict `idempotencyKey` uniqueness in `WalletTransaction`.
+- **Shared TypeScript Types & Zod Validation**: Reuses `WalletTransactionType.ADMIN_ADJUSTMENT` (`@astrodev/types`); planned `adminWalletAdjustSchema` (`@astrodev/validations`).
 - **Request Params & Body (`adminWalletAdjustSchema`)**:
   ```json
   {
@@ -515,8 +608,11 @@
 - **Required Tests**: Concurrency + negative-balance rejection + idempotency replay test.
 
 #### 29. `GET /api/v1/admin/wallets/adjustments`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: Fetch audited history of `ADMIN_ADJUSTMENT` wallet transactions for `/wallets`.
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin read across `WalletTransaction`; safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Reuses `WalletTransactionType.ADMIN_ADJUSTMENT` & `ApiPaginationMeta` (`@astrodev/types`).
 - **Query Params**: `page?`, `limit?`, `userId?`.
 - **Response (`data` + `meta`)**: Paginated `WalletTransaction[]` (`type: 'ADMIN_ADJUSTMENT'`) + `user: { id, fullName, email }`.
 - **Validation Rules**: `paginationSchema`.
@@ -528,8 +624,11 @@
 - **Required Tests**: Integration filter & pagination test.
 
 #### 30. `GET /api/v1/admin/refunds`
+- **Implementation Status**: `NOT_IMPLEMENTED` *(Note: refund issuance lives at `POST /api/v1/admin/refunds`, whereas `/api/v1/admin/refunds` GET ledger is still missing)*.
 - **Business Purpose**: Paginated refund history across all payments (avoids missing older refunds beyond top 50 payments).
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin-global read across `Refund`; safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Planned `RefundTarget` (`@astrodev/types`, missing) and `paginationSchema` (`@astrodev/validations`).
 - **Query Params**: `page?`, `limit?`, `status?`, `paymentId?`.
 - **Response (`data` + `meta`)**: Paginated `Refund[]` with `payment: { id, gatewayOrderId, amountPaise }` and `user: { id, fullName, email }`.
 - **Validation Rules**: `paginationSchema`.
@@ -541,8 +640,11 @@
 - **Required Tests**: Pagination & filter test.
 
 #### 31. `GET /api/v1/admin/reviews`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`Review.moderationStatus` & `ReviewModerationStatus` enum added locally in Phase 2A.1 `schema.prisma`; admin list endpoint & shared enum export missing).
 - **Business Purpose**: List all seeker reviews across `VISIBLE`, `FLAGGED`, and `HIDDEN` states for `/reviews` moderation (public `/reviews` hides non-published reviews).
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin-global read; safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Planned `ReviewModerationStatus` (`@astrodev/types`) and `adminReviewsQuerySchema` (`@astrodev/validations`).
 - **Query Params**: `page?`, `limit?`, `rating?` (`1..5`), `moderationStatus?` (`VISIBLE | FLAGGED | HIDDEN`).
 - **Response (`data` + `meta`)**: `{ summary: { averageRating, totalCount, visibleCount, flaggedOrHiddenCount }, items: Review[], meta }`.
 - **Validation Rules**: `adminReviewsQuerySchema`.
@@ -554,8 +656,11 @@
 - **Required Tests**: Hidden review visibility + summary stats test.
 
 #### 32. `PATCH /api/v1/admin/reviews/:id/moderation`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`Review.moderationStatus`, `moderatedBy`, `moderatedAt` added locally in Phase 2A.1 `schema.prisma`; moderation route not implemented).
 - **Business Purpose**: Approve, flag, or hide a review (replaces `astrodev_admin_review_moderation`).
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin RBAC; idempotent state update + recalculates `Astrologer.ratingAvg` cleanly.
+- **Shared TypeScript Types & Zod Validation**: Planned `ReviewModerationStatus` (`@astrodev/types`) and `moderateReviewSchema` (`@astrodev/validations`).
 - **Request Params & Body (`moderateReviewSchema`)**: Param `id`; Body `{ moderationStatus: 'VISIBLE' | 'FLAGGED' | 'HIDDEN', reason?: string }`.
 - **Validation Rules**: Valid enum; `reason` optional max 300.
 - **Response (`data`)**: Updated `Review`.
@@ -567,8 +672,11 @@
 - **Required Tests**: Public visibility toggle & `ratingAvg` recalculation test.
 
 #### 33. `GET /api/v1/admin/notifications/broadcasts`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`NotificationBroadcast` model added locally in Phase 2A.1 `schema.prisma`; endpoint missing).
 - **Business Purpose**: List historical notification broadcast campaigns in `/notifications`.
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin-global read; safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Planned `BroadcastAudience`, `BroadcastChannel`, `BroadcastStatus` (`@astrodev/types`).
 - **Query Params**: `page?`, `limit?`.
 - **Response (`data` + `meta`)**: Paginated `NotificationBroadcast[]`.
 - **Validation Rules**: `paginationSchema`.
@@ -580,8 +688,11 @@
 - **Required Tests**: Pagination test.
 
 #### 34. `POST /api/v1/admin/notifications/broadcast`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`NotificationBroadcast`, `Notification.broadcastId` FK, and broadcast enums added locally in Phase 2A.1 `schema.prisma`; endpoint missing).
 - **Business Purpose**: Dispatch a real announcement to `ALL`, `SEEKERS`, or `ASTROLOGER` across `IN_APP`, `EMAIL`, or `PUSH` (replaces `astrodev_admin_broadcasts`).
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin-only broadcast dispatch creating recipient `Notification` rows; recommend `broadcastCode` / request idempotency protection.
+- **Shared TypeScript Types & Zod Validation**: Planned `createBroadcastSchema` (`@astrodev/validations`) and broadcast enums (`@astrodev/types`).
 - **Request Body (`createBroadcastSchema`)**: `{ title, audience: 'ALL' | 'SEEKERS' | 'ASTROLOGER', channel: 'IN_APP' | 'EMAIL' | 'PUSH', body }`.
 - **Validation Rules**: `title` 3..120; `body` 5..1000; valid enums.
 - **Response (`data`)**: `NotificationBroadcast` (`recipientCount`, `status`).
@@ -593,8 +704,11 @@
 - **Required Tests**: Audience filtering (`SEEKERS` vs `ASTROLOGER` vs `ALL`) + BullMQ enqueue test.
 
 #### 35. `GET /api/v1/admin/audit-logs`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: Paginated and searchable immutable `AdminAuditLog` explorer for `/audit-logs`.
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin-global read across immutable `AdminAuditLog`; safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Planned `adminAuditLogQuerySchema` (`@astrodev/validations`) and `ApiPaginationMeta` (`@astrodev/types`).
 - **Query Params**: `page?`, `limit?`, `search?`, `entityType?`, `action?`, `actorId?`.
 - **Response (`data` + `meta`)**: Paginated `AdminAuditLog[]` with `actor: { id, fullName, email }`.
 - **Validation Rules**: `adminAuditLogQuerySchema`.
@@ -606,8 +720,11 @@
 - **Required Tests**: Search & entityType filtering test.
 
 #### 36. `GET /api/v1/admin/settings`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`PlatformSetting` model with `id = 'global'` seeded locally in Phase 2A.1 `schema.prisma`/`seed.ts`; endpoint missing).
 - **Business Purpose**: Fetch persisted global platform governance settings for `/settings`.
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Global platform config singleton (`id = 'global'`); safe/idempotent `GET` with `upsert` fallback.
+- **Shared TypeScript Types & Zod Validation**: Planned `PlatformSettingSummary` (`@astrodev/types`).
 - **Request**: None.
 - **Response (`data`)**: `PlatformSetting` (`platformCommissionPercent`, `gstPercent`, `minRechargeInr`, `freeTrialEnabled`, `maintenanceBanner`, `maintenanceMode`, `updatedAt`).
 - **Validation Rules**: None.
@@ -619,8 +736,11 @@
 - **Required Tests**: Default initialization test.
 
 #### 37. `PATCH /api/v1/admin/settings`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`PlatformSetting` model added locally in Phase 2A.1; endpoint & Redis cache invalidation not implemented).
 - **Business Purpose**: Persist platform settings changes, invalidate Redis public config cache, and emit `AdminAuditLog` (replaces `astrodev_admin_platform_settings`).
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin RBAC on global singleton (`id = 'global'`); idempotent `PATCH` inside `$transaction` with audit log diff.
+- **Shared TypeScript Types & Zod Validation**: Planned `updatePlatformSettingsSchema` (`@astrodev/validations`).
 - **Request Body (`updatePlatformSettingsSchema`)**:
   ```json
   {
@@ -642,8 +762,11 @@
 - **Required Tests**: Validation + audit diff + cache invalidation test.
 
 #### 38. `GET /api/v1/admin/reports/export`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: Stream full server-side CSV reconciliation report across all matching bookings/payments (fixes 50-row cap in `admin/reports/page.tsx`).
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin-global read-only export; safe/idempotent `GET` with CWE-1236 formula injection escaping.
+- **Shared TypeScript Types & Zod Validation**: Planned `exportReportQuerySchema` (`@astrodev/validations`).
 - **Query Params**: `from?` (`YYYY-MM-DD`), `to?` (`YYYY-MM-DD`), `type?` (`bookings | payments | refunds`, default `bookings`).
 - **Response**: `text/csv` attachment (`Content-Disposition: attachment; filename="astrodev-report-YYYY-MM-DD.csv"`), bypassing `ResponseEnvelopeInterceptor` (or using `@Res()` streaming).
 - **Validation Rules**: `exportReportQuerySchema` (valid ISO dates, max 365-day span).
@@ -655,8 +778,11 @@
 - **Required Tests**: CSV format & formula-injection escaping unit test.
 
 #### 39. `GET /api/v1/admin/payouts`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`AstrologerPayout` model & `PayoutStatus` enum added locally in Phase 2A.1 `schema.prisma`; endpoint missing).
 - **Business Purpose**: List all Acharya payout settlement requests for Admin approval/disbursement.
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin-global read across `AstrologerPayout`; safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Planned `PayoutStatus` (`@astrodev/types`) and `paginationSchema` (`@astrodev/validations`).
 - **Query Params**: `page?`, `limit?`, `status?` (`PROCESSING | SETTLED | REJECTED`).
 - **Response (`data` + `meta`)**: Paginated `AstrologerPayout[]` with `astrologer: { id, displayName }`.
 - **Validation Rules**: `paginationSchema`.
@@ -668,8 +794,11 @@
 - **Required Tests**: RBAC + status filter test.
 
 #### 40. `PATCH /api/v1/admin/payouts/:id`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`AstrologerPayout` added locally in Phase 2A.1 `schema.prisma`; endpoint missing).
 - **Business Purpose**: Mark an Acharya payout request `SETTLED` (with UTR/bank ref) or `REJECTED` (with reason).
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin RBAC; conditional SQL/ORM update `where: { id, status: 'PROCESSING' }` guarantees single settlement transition.
+- **Shared TypeScript Types & Zod Validation**: Planned `PayoutStatus` (`@astrodev/types`) and `updatePayoutStatusSchema` (`@astrodev/validations`).
 - **Request Params & Body (`updatePayoutStatusSchema`)**: Param `id`; Body `{ status: 'SETTLED' | 'REJECTED', gatewayReference?: string, failureReason?: string }`.
 - **Validation Rules**: `gatewayReference` required if `SETTLED`; `failureReason` required if `REJECTED`.
 - **Response (`data`)**: Updated `AstrologerPayout`.
@@ -681,8 +810,11 @@
 - **Required Tests**: Concurrent settlement guard test.
 
 #### 41. `GET /api/v1/admin/pooja-orders`
+- **Implementation Status**: `NOT_IMPLEMENTED`.
 - **Business Purpose**: List customer Pooja Sankalp orders for Kashi operations & Prasad tracking.
-- **Auth & RBAC**: `ADMIN` (or `ASTROLOGER`? Keep under `/admin` for `ADMIN` operations portal).
+- **Auth & RBAC**: `ADMIN` *(keep under `/admin` for operations portal oversight)*.
+- **Resource Ownership & Idempotency**: Admin-global read across `PoojaOrder`; safe/idempotent `GET`.
+- **Shared TypeScript Types & Zod Validation**: Planned `paginationSchema` (`@astrodev/validations`).
 - **Query Params**: `page?`, `limit?`, `status?` (`CONFIRMED | STREAM_SCHEDULED | COMPLETED | CANCELLED`), `search?`.
 - **Response (`data` + `meta`)**: Paginated `PoojaOrder[]` with `user` and `service`.
 - **Validation Rules**: `paginationSchema`.
@@ -694,8 +826,11 @@
 - **Required Tests**: Filter & pagination test.
 
 #### 42. `PATCH /api/v1/admin/pooja-orders/:id`
+- **Implementation Status**: `NOT_IMPLEMENTED` (`PoojaOrder.livestreamUrl`, `prasadTrackingId`, and `deliveryAddress` added locally in Phase 2A.1 `schema.prisma`; endpoint missing).
 - **Business Purpose**: Update Pooja ritual status, attach 1080p Sankalp livestream URL, and record Prasad courier tracking ID.
 - **Auth & RBAC**: `ADMIN`.
+- **Resource Ownership & Idempotency**: Admin RBAC; idempotent state/tracking field update inside `$transaction` + `AdminAuditLog`.
+- **Shared TypeScript Types & Zod Validation**: Planned `updatePoojaOrderSchema` (`@astrodev/validations`).
 - **Request Params & Body (`updatePoojaOrderSchema`)**: Param `id`; Body `{ status?, livestreamUrl?, prasadTrackingId? }`.
 - **Validation Rules**: `livestreamUrl` valid HTTPS URL if supplied; `prasadTrackingId` trimmed 3..100.
 - **Response (`data`)**: Updated `PoojaOrder`.
@@ -708,25 +843,25 @@
 
 ---
 
-## 3. Remediation Contracts for Partially Implemented Endpoints
+## 3. Remediation Contracts for Partially Implemented Endpoints (`36` Routes) & Current Differences
 
-The following existing endpoints require targeted contract/implementation fixes without creating duplicate routes:
+The following existing endpoints remain `PARTIALLY_IMPLEMENTED` or `EXTERNAL_PROVIDER_DEPENDENT` and require targeted security, contract, and database-wiring fixes without creating duplicate routes. **Original approved target contracts are preserved below alongside explicit notes on how the current implementation differs:**
 
-| Endpoint | Required Contract / Behavior Fixes | Rate Limit / Security |
-|---|---|---|
-| `POST /api/v1/auth/otp/request` | Enforce per-identifier & per-IP throttle (`3 req / 5min`); wire real MSG91 (`template_id` DLT) / Twilio & Resend / SES transports; never emit `devOtpPreview` when `NODE_ENV === 'production'`. | `3 req / 5min` per IP+identifier |
-| `POST /api/v1/auth/otp/verify` & `POST /auth/refresh` & `POST /auth/logout` | Make `POST /auth/logout` `@Public()` (accept cookie or body token so expired access tokens still revoke session & clear cookies); store revoked session IDs / suspended user IDs in Redis (`revoked:session:<id>`, `suspended:user:<id>`) checked by `JwtAuthGuard`; on refresh token replay after revocation, revoke entire user session family (`REUSE_DETECTED`). | `10 req / 5min` on verify/login |
-| `DELETE /api/v1/users/me/birth-profiles/:id` & `PATCH /notifications/:id/read` | Check `updateMany.count === 0` and throw `404` (`BIRTH_PROFILE_NOT_FOUND` / `NOTIFICATION_NOT_FOUND`) instead of silent `{ deleted: true }` / `{ read: true }`. | Existing auth |
-| `GET /api/v1/users/me/notifications` | Add optional `page`, `limit`, and map computed `isRead: Boolean(readAt)` alongside `readAt` so `astrologer-panel/page.tsx` renders unread badges accurately. | Existing auth |
-| `GET /api/v1/users/me/kundli-reports` | Add `page`, `limit` pagination; omit heavy `calculationJson` from list response (fetch via `GET /astrology/kundli/:id`). | Existing auth |
-| `GET /api/v1/astrologers/:id/slots` | **Fix critical day-off bug**: distinguish "day has `isActive: false` rule" (return `slots: []`) vs "no rule row configured"; mark any slot overlapping an existing `BookingSlot` (`slotStartUtc < slotEnd && slotEndUtc > slotStart`) as `available: false`; guard `slotMinutes >= 15`. | `120 req / 60s` |
-| `POST /api/v1/bookings` & `PATCH /bookings/:id/reschedule` & `/cancel` | (1) Verify `birthProfileId` belongs to `userId` (`403` / `404` otherwise); (2) Validate requested slot against active `AstrologerAvailability` shift hours & slot boundary; (3) Reject `isInstant: true` if `!astrologer.isOnline`; (4) Check `PlatformSetting.freeTrialEnabled` and store `holdPaise` on `Booking`; (5) Enforce DB exclusion constraint / `pg_advisory_xact_lock` on `(astrologerId, slotRange)`; (6) Replace timestamp-only `bookingCode` with collision-proof random/sequence code. | `20 req / 60s` |
-| `GET /api/v1/bookings` & `GET /api/v1/wallet/transactions` | Add query filters: `status?` & `search?` on `GET /bookings`; `filter?` (`ALL | CREDIT | DEBIT | REFUND`) on `GET /wallet/transactions`. | Existing auth |
-| `POST /api/v1/payments/recharge/initiate` & `/verify` | Validate `amountInr >= PlatformSetting.minRechargeInr`; resolve promos from DB `PromoCode` / pack rules; return consistent `checkoutConfig` (and only include `devSignatureHint` when `ALLOW_DEV_SANDBOX_GATEWAY=true && NODE_ENV !== 'production'`); in `/verify`, query gateway API (`GET /v1/payments/:id`) when in `'real'` mode to confirm status `'captured'` and matching amount before crediting wallet. | `20 req / 60s` |
-| `POST /api/v1/payments/webhooks/:provider` | Parse native Razorpay (`x-razorpay-event-id`, `event`, `payload.payment.entity`) and Stripe payloads in adapter layer; handle `payment.captured`, `payment.failed`, `refund.processed`; verify raw body HMAC strictly per provider. | Public + HMAC |
-| `POST /api/v1/consultations/:id/messages` & `/end` & `/start` | (1) `saveMessage` resolves `OR: [{ id }, { bookingId }]` and validates `status === 'ACTIVE'`, restricts `REMEDY`/`SYSTEM` to `ASTROLOGER`/`ADMIN`, and emits WS `session:message`; (2) `endSession` subtracts `totalPausedSeconds`, caps free trial at `300` seconds (billing remaining minutes at `ratePaisePerMin` or ending via `session:tick`), increments `Astrologer.totalConsultations`, validates `summaryNote` via Zod, and emits WS `session:end`; (3) `startSession` enforces reasonable join window (`>= scheduledStartAt - 15m` for scheduled slots). | Existing participant auth |
-| `POST /api/v1/astrology/kundli` & `GET /kundli/:id/pdf` | Stop inserting permanent orphan `KundliReport` rows for anonymous preview calculations (or set TTL / return ephemeral signed or client-stateless result unless authenticated); persist PDFs via `ObjectStorageProvider` (`pdfStorageKey`); enforce ownership check on `/kundli/:id/pdf` when `report.userId !== null`. | `30 req / 60s` for PDF/Kundli |
-| `GET /api/v1/astrology/panchang`, `/horoscope`, `/calculators/:slug`, `/tarot`, `/pooja` | (1) `panchang`: resolve city coordinates/timezone + read/cache `PanchangEntry` + compute real Night Choghadiya; (2) `horoscope`: differentiate `DAILY`/`WEEKLY`/`MONTHLY`/`YEARLY` & per-sign scores, return `transitContext` as `string`; (3) `calculators/:slug`: validate slug whitelist and return tailored payload (including Gemstone/Ratna); (4) `tarot`: crypto-random draw from full deck, 6 cards for `CELTIC_CROSS` (matching UI); (5) `pooja`: require `idempotencyKey` (`poojaOrderSchema`) and seed all 6 UI poojas + 3 dossiers. | `60 req / 60s` |
-| `GET /api/v1/reviews` & `POST /api/v1/reviews` | `GET /reviews`: add `rating`, `topic`, `format`, `sort` filters + rating histogram summary; `POST /reviews`: verify `bookingId` ownership + `COMPLETED` status + uniqueness (`409` duplicate), set `isVerified: Boolean(validBooking)`, update `Astrologer.ratingAvg`, enqueue admin alert on 1–2★ ratings. | `5 req / 10min` on POST |
-| `PATCH /api/v1/astrologer-panel/status`, `/availability`, `/sessions/:sessionId/remedies` | Add Zod pipes (`updateAstrologerStatusSchema`, `updateAvailabilitySchema` with `0 <= dayOfWeek <= 6`, `HH:MM`, `start < end`, `slotMinutes >= 15 && <= 120`, `prescribeRemediesSchema`); verify `session.astrologerId === astrologer.id` on `/remedies`; notify seeker + broadcast WS update on remedies. | `30 req / 60s` |
-| `GET /api/v1/admin/analytics`, `/customers`, `/bookings`, `/payments`, `POST /refunds`, `POST /services`, `PATCH /services/:id/toggle` | Add pagination + filters on `/customers`, `/bookings`, `/payments`; return 7-day & 6-month revenue series + format mix + open tickets + active sessions in `/analytics`; invalidate Redis `services:list:*` on `/services` mutations; wire gateway refund transport in `POST /admin/refunds` + require `idempotencyKey`; record `beforeJson` and `ipAddress` in all `AdminAuditLog` entries. | `ADMIN` role |
+| Endpoint | Current Implementation / Contract Diff (`2026-12-11`) | Required Contract / Behavior Fixes | Rate Limit / Security / Shared Types |
+|---|---|---|---|
+| `POST /api/v1/auth/otp/request` | Uses dev console OTP fallback (`devOtpPreview` returned when `NODE_ENV !== 'production'`); `msg91` transport lacks DLT `template_id`; only global `120 req / 60s` in-memory throttle; email supports Resend only (no SMTP). | Enforce per-identifier & per-IP throttle (`3 req / 5min`); wire real MSG91 (`template_id` DLT) / Twilio & Resend / SES transports; never emit `devOtpPreview` when `NODE_ENV === 'production'`. | `3 req / 5min` per IP+identifier; uses `requestOtpSchema` (`@astrodev/validations`) |
+| `POST /api/v1/auth/otp/verify` & `POST /auth/refresh` & `POST /auth/logout` | `POST /auth/logout` requires `JwtAuthGuard` (fails `401` on expired JWT); `JwtAuthGuard` skips checking `UserSession.revokedAt` / `User.isActive` / Redis revocation keys; `/auth/refresh` has no reuse-family revocation and is unused by frontends. | Make `POST /auth/logout` `@Public()` (accept cookie or body token so expired access tokens still revoke session & clear cookies); store revoked session IDs / suspended user IDs in Redis (`revoked:session:<id>`, `suspended:user:<id>`) checked by `JwtAuthGuard`; on refresh token replay after revocation, revoke entire user session family (`REUSE_DETECTED`). | `10 req / 5min` on verify/login; uses `verifyOtpSchema` |
+| `DELETE /api/v1/users/me/birth-profiles/:id` & `PATCH /notifications/:id/read` | `updateMany` returns HTTP `200` `{ deleted: true }` / `{ read: true }` silently even when `count === 0` (missing or unowned ID). | Check `updateMany.count === 0` and throw `404` (`BIRTH_PROFILE_NOT_FOUND` / `NOTIFICATION_NOT_FOUND`) instead of silent `{ deleted: true }` / `{ read: true }`. | Existing `JwtAuthGuard` + `user.sub` ownership |
+| `GET /api/v1/users/me/notifications` | Hardcodes `take: 30` with no pagination and omits `isRead` boolean expected by `astrologer-panel/page.tsx` (`readAt` only). | Add optional `page`, `limit`, and map computed `isRead: Boolean(readAt)` alongside `readAt` so `astrologer-panel/page.tsx` renders unread badges accurately. | Existing auth |
+| `GET /api/v1/users/me/kundli-reports` | Hardcodes `take: 20` and returns full `calculationJson` + `birthSnapshot` blobs per list item. | Add `page`, `limit` pagination; omit heavy `calculationJson` from list response (fetch via `GET /astrology/kundli/:id`). | Existing auth |
+| `GET /api/v1/astrologers/:id/slots` | **Bug**: Empty `rules` when weekday has `isActive: false` causes fallback to default `09:00–21:00` slots; exact timestamp lookup misses duration overlaps; only checks `rules[0]`; `slotMinutes <= 0` loops infinitely. | **Fix critical day-off bug**: distinguish "day has `isActive: false` rule" (return `slots: []`) vs "no rule row configured"; mark any slot overlapping an existing `BookingSlot` (`slotStartUtc < slotEnd && slotEndUtc > slotStart`) as `available: false`; guard `slotMinutes >= 15`. | `120 req / 60s` (`@Public()`) |
+| `POST /api/v1/bookings` & `PATCH /bookings/:id/reschedule` & `/cancel` | (1) No `birthProfileId` ownership check (IDOR); (2) Ignores `AstrologerAvailability` shifts and `astrologer.isOnline`; (3) Grants unlimited free trial (`₹0`); (4) Service does not write/read `Booking.holdPaise` yet (column added locally in Phase 2A.1 schema only) and computes cancel hold dynamically via `ratePaisePerMin * 5`; (5) Phase 2A.1 SQL exclusion constraint `booking_slots_no_overlap_excl` exists locally in `migration.sql` **pending** live PostgreSQL apply/CI verification. | (1) Verify `birthProfileId` belongs to `userId` (`403` / `404` otherwise); (2) Validate requested slot against active `AstrologerAvailability` shift hours & slot boundary; (3) Reject `isInstant: true` if `!astrologer.isOnline`; (4) Check `PlatformSetting.freeTrialEnabled` and store `holdPaise` on `Booking`; (5) Verify & rely on PostgreSQL exclusion constraint / `pg_advisory_xact_lock` on `(astrologerId, slotRange)`; (6) Replace timestamp-only `bookingCode` with collision-proof random/sequence code. | `20 req / 60s`; `createBookingSchema`, `rescheduleBookingSchema`, `cancelBookingSchema` |
+| `GET /api/v1/bookings` & `GET /api/v1/wallet/transactions` | Only support `page` & `limit` (`normalizePagination`); omit `status`, `search`, and transaction `type`/direction filters. | Add query filters: `status?` & `search?` on `GET /bookings`; `filter?` (`ALL | CREDIT | DEBIT | REFUND`) on `GET /wallet/transactions`. | Existing auth |
+| `POST /api/v1/payments/recharge/initiate` & `/verify` | Hardcodes `VEDIC150`/`WELCOME100` instead of querying seeded `PromoCode` table; returns Razorpay `checkoutConfig` without sandbox `devSignatureHint`/`sampleGatewayPaymentId` expected by web UI fallback; `/verify` performs local HMAC verification without gateway capture API confirmation. | Validate `amountInr >= PlatformSetting.minRechargeInr`; resolve promos from DB `PromoCode` / pack rules; return consistent `checkoutConfig` (and only include `devSignatureHint` when `ALLOW_DEV_SANDBOX_GATEWAY=true && NODE_ENV !== 'production'`); in `/verify`, query gateway API (`GET /v1/payments/:id`) when in `'real'` mode to confirm status `'captured'` and matching amount before crediting wallet. | `20 req / 60s`; `initiateRechargeSchema`, `verifyPaymentSchema` |
+| `POST /api/v1/payments/webhooks/:provider` | Expects custom `{ eventId, eventType, gatewayOrderId, gatewayPaymentId }` payload rather than native Razorpay/Stripe event shapes; ignores `payment.failed` and refund events. | Parse native Razorpay (`x-razorpay-event-id`, `event`, `payload.payment.entity`) and Stripe payloads in adapter layer; handle `payment.captured`, `payment.failed`, `refund.processed`; verify raw body HMAC strictly per provider. | `@Public()` + raw-body HMAC |
+| `POST /api/v1/consultations/:id/messages`, `/end`, `/start` | (1) `saveMessage` queries `id` only (`404` on `bookingId`), doesn't emit WS event, allows messages when `SCHEDULED`/`WAITING`, and lets `CUSTOMER` submit `REMEDY`/`SYSTEM`; (2) `endSession` waives debt above `availablePaise`, ignores Phase 2A.1 `totalPausedSeconds` & `freeTrialSeconds`, ignores free-trial 300s cap, lacks Zod pipe on `summaryNote`, doesn't increment `totalConsultations`, and doesn't emit `session:end`; (3) `startSession` has no scheduled time window guard. | (1) `saveMessage` resolves `OR: [{ id }, { bookingId }]`, validates `status === 'ACTIVE'`, restricts `REMEDY`/`SYSTEM` to `ASTROLOGER`/`ADMIN`, and emits WS `session:message`; (2) `endSession` subtracts `totalPausedSeconds`, caps free trial at `300` seconds (billing remaining minutes at `ratePaisePerMin` or ending via `session:tick`), increments `Astrologer.totalConsultations`, validates `summaryNote` via Zod, and emits WS `session:end`; (3) `startSession` enforces reasonable join window (`>= scheduledStartAt - 15m` for scheduled slots). | Existing participant auth + `postMessageSchema` |
+| `POST /api/v1/astrology/kundli` & `GET /kundli/:id/pdf` | Anonymous `POST /astrology/kundli` inserts permanent orphan `KundliReport` (`userId: null`); `/kundli/:id/pdf` is `@Public()` (IDOR on saved user reports) and generates PDFKit stream inline bypassing `ObjectStorageProvider` and `pdfStorageKey`. | Stop inserting permanent orphan `KundliReport` rows for anonymous preview calculations (or set TTL / return ephemeral signed or client-stateless result unless authenticated); persist PDFs via `ObjectStorageProvider` (`pdfStorageKey`); enforce ownership check on `/kundli/:id/pdf` when `report.userId !== null`. | `30 req / 60s` for PDF/Kundli; `birthDetailsSchema` |
+| `GET /api/v1/astrology/panchang`, `/horoscope`, `/calculators/:slug`, `/tarot`, `/pooja` | (1) `panchang` uses Varanasi coordinates for all cities & skips `PanchangEntry` table; (2) `horoscope` fallback ignores `period`, returns fixed `84/88/86` scores and object `transitContext`; (3) `calculators/:slug` ignores `:slug`; (4) `tarot` draws 5 cards on `CELTIC_CROSS` (UI draws 6) using string-length sort; (5) **Update**: uncommitted `seed.ts` now seeds all 6 Poojas (`navagraha-shanti-pooja` seeded at `310000` vs web fallback `710000`) & 3 Dossiers, and `schema.prisma` added `PoojaOrder.idempotencyKey`, **but** `poojaOrderSchema`/`AstrologyService.createPoojaOrder` still lack `idempotencyKey` enforcement. | (1) `panchang`: resolve city coordinates/timezone + read/cache `PanchangEntry` + compute real Night Choghadiya; (2) `horoscope`: differentiate `DAILY`/`WEEKLY`/`MONTHLY`/`YEARLY` & per-sign scores, return `transitContext` as `string`; (3) `calculators/:slug`: validate slug whitelist and return tailored payload (including Gemstone/Ratna); (4) `tarot`: crypto-random draw from full deck, 6 cards for `CELTIC_CROSS` (matching UI); (5) `pooja`: require `idempotencyKey` (`poojaOrderSchema`) and reconcile service pricing with storefront constants. | `60 req / 60s` |
+| `GET /api/v1/reviews` & `POST /api/v1/reviews` | `GET /reviews` omits filters (`rating`/`topic`/`format`/`sort`) and histogram summary; `POST /reviews` skips `bookingId` ownership/status checks, hardcodes `isVerified: true, isPublished: true`, and never updates `Astrologer.ratingAvg` (Phase 2A.1 added `@@unique([userId, bookingId])` & `moderationStatus` in schema only). | `GET /reviews`: add `rating`, `topic`, `format`, `sort` filters + rating histogram summary; `POST /reviews`: verify `bookingId` ownership + `COMPLETED` status + handle uniqueness (`409` duplicate), set `isVerified: Boolean(validBooking)`, update `Astrologer.ratingAvg`, enqueue admin alert on 1–2★ ratings. | `5 req / 10min` on POST; `createReviewSchema` |
+| `PATCH /api/v1/astrologer-panel/status`, `/availability`, `/sessions/:sessionId/remedies` | All 3 mutation handlers lack Zod validation pipes (leaving `availability` vulnerable to `slotMinutes <= 0` infinite-loop DoS); `/remedies` lacks ownership check (`astrologerId`) and throws `500` on missing session. | Add Zod pipes (`updateAstrologerStatusSchema`, `updateAvailabilitySchema` with `0 <= dayOfWeek <= 6`, `HH:MM`, `start < end`, `slotMinutes >= 15 && <= 120`, `prescribeRemediesSchema`); verify `session.astrologerId === astrologer.id` on `/remedies`; notify seeker + broadcast WS update on remedies. | `30 req / 60s` + `@Roles(ASTROLOGER, ADMIN)` |
+| `GET /api/v1/admin/analytics`, `/customers`, `/bookings`, `/payments`, `POST /refunds`, `POST /services`, `PATCH /services/:id/toggle` | `/bookings` & `/payments` capped at `take: 50` without pagination/filters; `/customers` lacks `search`/`status`; `/analytics` omits chart time-series, format mix, active sessions, open tickets; `/services` mutations skip Redis invalidation; `POST /admin/refunds` skips external gateway refund (`Refund.refundTarget` / `Refund.idempotencyKey` schema fields unwired); audit logs miss `beforeJson` & `ipAddress`. | Add pagination + filters on `/customers`, `/bookings`, `/payments`; return 7-day & 6-month revenue series + format mix + open tickets + active sessions in `/analytics`; invalidate Redis `services:list:*` on `/services` mutations; wire gateway refund option (`RefundTarget`) + `Refund.idempotencyKey` in `POST /admin/refunds`; record `beforeJson` and `ipAddress` in all `AdminAuditLog` entries. | `ADMIN` role (`@Roles(UserRole.ADMIN)`) |

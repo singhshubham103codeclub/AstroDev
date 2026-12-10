@@ -1,225 +1,248 @@
 # AstroDev — Complete Backend API Inventory
 
-> **Phase 2 Backend Audit** | Audited Date: 2026-12-07 | Base URL: `/api/v1` | WebSocket Namespace: `/consultations`  
-> Every endpoint below was inspected directly across `apps/api/src/modules/`, `apps/api/src/websocket/`, `apps/api/src/integrations/`, `apps/web/src/`, and `apps/admin/src/`.
+> **Last Verified**: `2026-12-11` | **Commit**: `bad373dbb7d161c8eebf09e6ac65fe0ef7e57bb4` (+ uncommitted local Phase 2A.1 schema/migration/test additions)
+> **Base Path**: `/api/v1` | **WebSocket Namespace**: `/consultations`
+> Audited directly against `apps/api/src/modules/`, `apps/api/src/websocket/`, `apps/api/src/integrations/`, `apps/web/src/`, `apps/admin/src/`, `packages/validations/`, and `apps/api/src/*.spec.ts`.
+> *(Framework-generated Swagger documentation routes at `/api/docs` are excluded from all counts.)*
 
 ---
 
 ## 1. Executive Summary & Classification Counts
 
-### Classification Definitions
-- **Fully implemented**: End-to-end controller, service logic, validation, authorization, database persistence, error handling, and frontend integration are complete and production-aligned (aside from optional P2 enhancements).
-- **Partially implemented**: Controller and route exist, but have significant gaps in validation, security/IDOR checks, concurrency safety, business rules, caching, pagination/filtering, or DB persistence.
-- **Mock implementation**: Endpoint returns fabricated/static data without real persistence or calculation. *(0 backend REST controllers are pure mocks; frontend holds `localStorage` mock adapters for missing endpoints.)*
-- **Implemented but not connected to frontend**: Backend endpoint works, but no page or service in `apps/web` or `apps/admin` invokes it.
-- **Requires external provider integration**: Endpoint's primary function depends on an unconfigured or incomplete third-party provider transport (Razorpay/Stripe/MSG91/Resend/LiveKit/Agora/S3) or client SDK integration.
-- **Missing**: Required by frontend workflows, `localStorage` adapters, or documented platform specifications, but no NestJS route exists.
+### Classification Definitions (Mutually Exclusive)
+- **Fully implemented**: End-to-end controller, service logic, validation, authorization, database persistence, error handling, and frontend consumer integration are complete aside from optional P2 enhancements.
+- **Partially implemented**: Route and handler exist, but contain material security, validation, concurrency, business-rule, pagination, caching, or schema-wiring gaps.
+- **Mock implementation**: Endpoint returns fabricated/static data without real persistence or calculation (`0` backend endpoints fall here; mock behavior currently lives in frontend `localStorage` adapters for missing endpoints).
+- **Implemented but not connected**: Backend endpoint functions end-to-end, but no page or client service in `apps/web` or `apps/admin` invokes it.
+- **External provider dependent**: Endpoint's primary operation relies on third-party provider credentials/APIs or client media SDKs that are unconfigured, partial, or unverified live.
+- **Missing**: Required by frontend workflows, `localStorage` adapters, or approved platform specifications, with no NestJS route implemented yet.
 
-### Inventory Counts
+### Inventory Totals
 
-| Category | Count | Notes |
+| Category | Count | Notes & Reconciliation |
 |---|---:|---|
-| **Total Existing REST Endpoints** | **56** | Across 11 NestJS modules under `/api/v1` |
-| **Fully Implemented** | **14** | Production-aligned logic + connected to frontend |
-| **Partially Implemented** | **36** | Have security, validation, logic, caching, or contract gaps |
-| **Mock Implementation (Backend)** | **0** | Pure mocks live in frontend `localStorage` adapters instead |
-| **Implemented but Not Connected to Frontend** | **2** | `POST /auth/refresh`, `GET /bookings/:id` |
-| **Requires External Provider Integration (Primary)** | **4** | `POST /auth/otp/request`, `POST /payments/recharge/initiate`, `POST /payments/recharge/verify`, `POST /consultations/:id/media-token` *(plus 3 secondary dependencies: webhooks, refunds, PDF storage)* |
-| **Total Missing REST Endpoints** | **42** | Required by `apps/web`, `apps/admin`, and operational workflows |
-| **WebSocket Gateway Events (`/consultations`)** | **4 existing / 2 missing** | Existing: `session:join`, `session:message`, `session:typing`, `session:reconnect`; Missing: `session:tick`, `session:end` |
+| **Total Existing REST Endpoints** | **56** | `14 + 36 + 0 + 2 + 4 = 56` across 11 active NestJS modules |
+| **Fully implemented** | **14** | Production-aligned logic + connected to frontend |
+| **Partially implemented** | **36** | Remaining functional, validation, IDOR, concurrency, caching, or contract gaps |
+| **Mock implementation** | **0** | Backend REST controllers contain 0 pure mock routes |
+| **Implemented but not connected** | **2** | `POST /api/v1/auth/refresh`, `GET /api/v1/bookings/:id` |
+| **External provider dependent** | **4** | `POST /api/v1/auth/otp/request`, `POST /api/v1/payments/recharge/initiate`, `POST /api/v1/payments/recharge/verify`, `POST /api/v1/consultations/:id/media-token` *(plus secondary gateway/storage dependencies on webhooks, refunds, and PDF storage)* |
+| **Missing REST Endpoints** | **42** | Required across customer web, astrologer panel, and admin portal |
+| **Implemented WebSocket Events (`/consultations`)** | **4** | Client handlers: `session:join`, `session:message`, `session:typing`, `session:reconnect` *(emitting 5 server payloads)* |
+| **Missing WebSocket Events** | **2** | `session:tick`, `session:end` |
 
 ---
 
-## 2. Existing REST Endpoints Inventory (56 Endpoints)
+## 2. Existing REST Endpoints Inventory (`56` Endpoints)
 
-### 2.1 Health (`apps/api/src/modules/health/health.module.ts`)
+### 2.1 Health (`1` Endpoint)
 
-| Method & Path | Controller / Service | Request DTO / Schema | Response Structure | Required Role | DB / Cache Dependencies | Frontend Consumer | Status | Test Coverage | Production Readiness & Gaps |
-|---|---|---|---|---|---|---|---|---|---|
-| `GET /api/v1/health` | `HealthController.check` (no separate service) | None | `{ status: 'ok' \| 'degraded', service: 'astrodev-api', uptimeSeconds, dependencies: { database, redis } }` | `@Public()` | `PrismaService.checkHealth()` (`SELECT 1`), `RedisService.checkHealth()` (`PING`) | `apps/admin/src/app/settings/page.tsx` | **Fully implemented** | `api.spec.ts` (mocked DB/Redis) | Ready. Note: returns HTTP 200 even when `status === 'degraded'` (acceptable for UI probe; load balancers expecting 503 should use status body or add readiness code if needed). |
-
----
-
-### 2.2 Authentication (`apps/api/src/modules/auth/auth.controller.ts`, `auth.service.ts`)
-
-| Method & Path | Controller / Service | Request DTO / Schema | Response Structure | Required Role | DB / Cache Dependencies | Frontend Consumer | Status | Test Coverage | Production Readiness & Gaps |
-|---|---|---|---|---|---|---|---|---|---|
-| `POST /api/v1/auth/otp/request` | `AuthController.requestOtp` / `AuthService.requestOtp` | `requestOtpSchema`: `{ identifier, channel?: 'SMS' \| 'EMAIL' }` | `{ sent: true, identifier, expiresInSeconds: 300, devOtpPreview? }` | `@Public()` | `User`, `OtpVerification` (tx invalidates prior unconsumed OTPs) | `apps/web/src/app/login/page.tsx` | **Requires external provider integration** | `booking-wallet.spec.ts` (unit-level mock DB, console adapter) | Dev-only `ConsoleSmsOtpAdapter` / `ConsoleEmailAdapter`; MSG91 transport lacks `DLT_TEMPLATE_ID`; Resend only for email; lacks per-identifier / per-IP `@Throttle` protection against OTP bombing. |
-| `POST /api/v1/auth/otp/verify` | `AuthController.verifyOtp` / `AuthService.verifyOtp` | `verifyOtpSchema`: `{ identifier, code, fullName? }` | `{ accessToken, refreshToken, user: AuthUserSummary }` + HTTP-only cookies | `@Public()` | `OtpVerification`, `User`, `Role`, `Wallet`, `UserSession` | `apps/web/src/app/login/page.tsx` | **Partially implemented** | `booking-wallet.spec.ts` (attempts, lockout, replay) | Attempt lockout & single-use atomic consumption work, but `JwtAuthGuard` does not check `UserSession.revokedAt` or `User.isActive` (tokens survive suspension/logout up to 15m TTL); `fullName` not sanitized; no frontend refresh handling. |
-| `POST /api/v1/auth/register` | `AuthController.register` / `AuthService.register` | `registerSchema`: `{ fullName, email, phone?, password }` | `{ accessToken, refreshToken, user: AuthUserSummary }` + HTTP-only cookies | `@Public()` | `User`, `Role`, `Wallet`, `UserSession` | `apps/web/src/app/login/page.tsx` | **Fully implemented** | None (missing controller/integration test) | Atomic role + wallet creation + bcrypt hash works. Minor gap: no email verification trigger after password signup. |
-| `POST /api/v1/auth/login` | `AuthController.login` / `AuthService.login` | `loginSchema`: `{ identifier, password }` | `{ accessToken, refreshToken, user: AuthUserSummary }` + HTTP-only cookies | `@Public()` | `User` (`isActive: true, deletedAt: null`), `Role`, `Wallet`, `UserSession` | `apps/web/src/app/login/page.tsx`, `apps/admin/src/components/AdminProviders.tsx` | **Fully implemented** | None (missing controller/integration test) | Functional. Gaps: no per-account brute-force lockout/throttling; `apps/admin` omits `credentials: 'include'` so HTTP-only cookies are ignored in admin portal. |
-| `POST /api/v1/auth/refresh` | `AuthController.refresh` / `AuthService.refresh` | Body `refreshToken?` or cookie `astrodev_refresh_token` | `{ accessToken, refreshToken, user: AuthUserSummary }` + rotated cookies | `@Public()` | `UserSession` (atomic conditional revoke + create), `User` | **None** | **Implemented but not connected to frontend** | None | Atomic rotation works, but neither `apps/web` nor `apps/admin` calls `/auth/refresh` on 401; missing token-reuse family revocation if an already-revoked refresh token is replayed. |
-| `POST /api/v1/auth/logout` | `AuthController.logout` / `AuthService.logout` | Body `refreshToken?` or cookie `astrodev_refresh_token` | `{ loggedOut: true }` (clears cookies) | Authenticated (`JwtAuthGuard`) | `UserSession` (`revokedAt = now`) | `SiteHeader.tsx`, `dashboard/page.tsx`, `AdminProviders.tsx` | **Partially implemented** | None | Not `@Public()`, so expired access tokens get `401` and fail to revoke refresh session/cookies; `apps/admin` omits `credentials: 'include'` & body token so admin sessions stay active in DB; JWT access token remains valid until expiry. |
-| `GET /api/v1/auth/me` | `AuthController.me` / `AuthService.getMe` | Bearer JWT or `astrodev_access_token` cookie | `AuthUserSummary` | Authenticated | `User`, `Role`, `Wallet` | `apps/web/src/components/Providers.tsx`, `apps/admin/src/components/AdminProviders.tsx` | **Fully implemented** | None | Works cleanly. Note: `Providers.tsx` calls `/auth/me` unconditionally on initial mount even for guests, causing a 401 in browser network logs when not logged in. |
+| Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `GET` | `/api/v1/health` | `modules/health/health.module.ts` (`HealthController.check`) | Inline (`PrismaService`, `RedisService`) | `@Public()` | Public | None | `PrismaService.checkHealth()`, `RedisService.checkHealth()` | `apps/admin/src/app/settings/page.tsx` | `api.spec.ts` (mocked DB/Redis) | **Fully implemented** | Returns HTTP `200` even when `status === 'degraded'`; consider dedicated readiness probe if HTTP `503` is needed by orchestrators. |
 
 ---
 
-### 2.3 Users & Birth Profiles (`apps/api/src/modules/users/users.module.ts`)
+### 2.2 Authentication (`7` Endpoints)
 
-| Method & Path | Controller / Service | Request DTO / Schema | Response Structure | Required Role | DB / Cache Dependencies | Frontend Consumer | Status | Test Coverage | Production Readiness & Gaps |
-|---|---|---|---|---|---|---|---|---|---|
-| `PATCH /api/v1/users/me` | `UsersController.updateProfile` (inline Prisma) | `updateProfileSchema`: `{ fullName?, preferredLanguage? }` | `{ id, fullName, email, phone, preferredLanguage }` | Authenticated | `User` | `apps/web/src/app/dashboard/page.tsx` | **Partially implemented** | None | Uses `prisma.user.update` without `deletedAt: null` check (throws unhandled P2025 -> 500 if missing); cannot update email/phone with verification. |
-| `GET /api/v1/users/me/birth-profiles` | `UsersController.listBirthProfiles` (inline Prisma) | None | `BirthProfile[]` | Authenticated | `BirthProfile` (`deletedAt: null`) | `book/page.tsx`, `dashboard/page.tsx`, `free-kundli/page.tsx` | **Fully implemented** | None | Cleanly scoped to `user.sub` and `deletedAt: null`. |
-| `POST /api/v1/users/me/birth-profiles` | `UsersController.createBirthProfile` (inline Prisma) | `birthDetailsSchema` | `BirthProfile` | Authenticated | `BirthProfile` | `dashboard/page.tsx` | **Fully implemented** | None | Validated via Zod and scoped to `user.sub`. Minor: no per-user profile count cap. |
-| `DELETE /api/v1/users/me/birth-profiles/:id` | `UsersController.deleteBirthProfile` (inline Prisma) | Param `id` | `{ deleted: true, id }` | Authenticated | `BirthProfile` (`deletedAt = now`) | `dashboard/page.tsx` | **Partially implemented** | None | `updateMany` returns `{ deleted: true }` silently even when `count === 0` (non-existent ID or owned by another user) instead of 404. |
-| `GET /api/v1/users/me/notifications` | `UsersController.listNotifications` (inline Prisma) | None | `Notification[]` (max 30) | Authenticated | `Notification` | `dashboard/page.tsx`, `astrologer-panel/page.tsx` | **Partially implemented** | None | No pagination (`take: 30` hardcoded); schema has `readAt` while `astrologer-panel/page.tsx` expects `isRead: boolean` (causes all alerts to show `"New"` badge). |
-| `PATCH /api/v1/users/me/notifications/:id/read` | `UsersController.markRead` (inline Prisma) | Param `id` | `{ read: true, id }` | Authenticated | `Notification` (`readAt = now`) | `dashboard/page.tsx` | **Partially implemented** | None | `updateMany` returns `{ read: true }` even if ID not found or owned by another user (`count === 0`). |
-| `GET /api/v1/users/me/kundli-reports` | `UsersController.listKundliReports` (inline Prisma) | None | `KundliReport[]` (max 20) | Authenticated | `KundliReport` | `dashboard/page.tsx` | **Partially implemented** | None | No pagination (`take: 20`), returns full `calculationJson` & `birthSnapshot` JSON blobs in list view instead of lightweight summary metadata. |
+Controller: `apps/api/src/modules/auth/auth.controller.ts` | Service: `apps/api/src/modules/auth/auth.service.ts`
 
----
-
-### 2.4 Services & Astrologer Discovery (`apps/api/src/modules/services/services.module.ts`)
-
-| Method & Path | Controller / Service | Request DTO / Schema | Response Structure | Required Role | DB / Cache Dependencies | Frontend Consumer | Status | Test Coverage | Production Readiness & Gaps |
-|---|---|---|---|---|---|---|---|---|---|
-| `GET /api/v1/services` | `ServicesController.listServices` (inline Prisma + Redis) | Query `category?` (`ServiceCategory`) | `Service[]` (`isActive: true, deletedAt: null`) | `@Public()` | `Service`, `RedisService` (`services:list:<cat>`, 120s TTL) | `services/page.tsx`, `pooja/page.tsx`, `admin/services/page.tsx` | **Fully implemented** | None | Validated & Redis-cached. Note: Admin mutations fail to invalidate its Redis cache, and `admin/services/page.tsx` wrongly calls this public endpoint (hiding disabled services). |
-| `GET /api/v1/astrologers/primary` | `ServicesController.getPrimaryAstrologer` (inline Prisma) | None | `Astrologer` + active `availability[]` | `@Public()` | `Astrologer`, `AstrologerAvailability` | `page.tsx`, `astrologer/page.tsx`, `book/page.tsx`, `admin/astrologers/page.tsx` | **Fully implemented** | None | Works cleanly. Note: no Redis caching; `AdminAstrologerItem` in `apps/admin` also expects `verifiedStatus` not present on `Astrologer` model. |
-| `GET /api/v1/astrologers/:id/slots` | `ServicesController.getAvailableSlots` (inline Prisma) | Param `id`, Query `date?` (`YYYY-MM-DD`) | `{ astrologerId, date, slots: [{ slotStartIso, labelIst, available }] }` | `@Public()` | `Astrologer`, `AstrologerAvailability`, `BookingSlot` | `book/page.tsx`, `dashboard/page.tsx` (reschedule modal) | **Partially implemented** | None | **Critical bugs**: (1) If a weekday is paused (`isActive: false`), `rules` is `[]` and falls back to `09:00-21:00` open slots; (2) Only checks exact `slotStartUtc` match, missing overlapping bookings >30m; (3) `slotMinutes <= 0` would infinite-loop; (4) Ignores multiple shifts per day. |
+| Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `POST` | `/api/v1/auth/otp/request` | `auth.controller.ts` (`requestOtp`) | `auth.service.ts` (`requestOtp`) | `@Public()` | Public | `requestOtpSchema` (`ZodValidationPipe`) | `User`, `OtpVerification` | `apps/web/src/app/login/page.tsx` | `booking-wallet.spec.ts` (unit mock DB) | **External provider dependent** | Uses dev console SMS/Email fallback; `msg91` lacks DLT `template_id`; Email uses Resend only (no SMTP); lacks per-identifier/IP OTP rate throttling. |
+| `POST` | `/api/v1/auth/otp/verify` | `auth.controller.ts` (`verifyOtp`) | `auth.service.ts` (`verifyOtp`) | `@Public()` | Public | `verifyOtpSchema` (`ZodValidationPipe`) | `OtpVerification`, `User`, `Role`, `Wallet`, `UserSession` | `apps/web/src/app/login/page.tsx` | `booking-wallet.spec.ts` (attempts, lockout, single-use) | **Partially implemented** | `JwtAuthGuard` does not check `UserSession.revokedAt` or `User.isActive` during requests; `fullName` not sanitized; no frontend refresh handling. |
+| `POST` | `/api/v1/auth/register` | `auth.controller.ts` (`register`) | `auth.service.ts` (`register`) | `@Public()` | Public | `registerSchema` (`ZodValidationPipe`) | `User`, `Role`, `Wallet`, `UserSession` | `apps/web/src/app/login/page.tsx` | None | **Fully implemented** | Functional bcrypt + role + wallet tx creation; minor gap: no post-signup email verification trigger. |
+| `POST` | `/api/v1/auth/login` | `auth.controller.ts` (`login`) | `auth.service.ts` (`login`) | `@Public()` | Public | `loginSchema` (`ZodValidationPipe`) | `User` (`isActive`, `deletedAt: null`), `Role`, `Wallet`, `UserSession` | `apps/web/src/app/login/page.tsx`, `apps/admin/src/components/AdminProviders.tsx` | None | **Fully implemented** | Works cleanly; minor gaps: no per-account brute-force lockout, and `apps/admin` omits `credentials: 'include'` so HTTP-only cookies are ignored there. |
+| `POST` | `/api/v1/auth/refresh` | `auth.controller.ts` (`refresh`) | `auth.service.ts` (`refresh`) | `@Public()` | Public (body or `astrodev_refresh_token` cookie) | None (manual check `REFRESH_REQUIRED`) | `UserSession`, `User` | **None** | None | **Implemented but not connected** | Neither `apps/web` nor `apps/admin` invokes `/auth/refresh` on `401`; missing refresh-token reuse detection to revoke token family. |
+| `POST` | `/api/v1/auth/logout` | `auth.controller.ts` (`logout`) | `auth.service.ts` (`logout`) | `JwtAuthGuard` | Any authenticated role | None | `UserSession` (`revokedAt = now`) | `SiteHeader.tsx`, `dashboard/page.tsx`, `AdminProviders.tsx` | None | **Partially implemented** | Route is guarded rather than `@Public()`, so expired access tokens get `401` and fail to clear cookies/DB sessions; `apps/admin` omits `credentials: 'include'` & body token so admin sessions remain active. |
+| `GET` | `/api/v1/auth/me` | `auth.controller.ts` (`me`) | `auth.service.ts` (`getMe`) | `JwtAuthGuard` | Any authenticated role | None | `User`, `Role`, `Wallet` | `apps/web/src/components/Providers.tsx`, `apps/admin/src/components/AdminProviders.tsx` | None | **Fully implemented** | Clean profile hydration; note `Providers.tsx` fetches `/auth/me` on mount even for guests (logged as expected `401`). |
 
 ---
 
-### 2.5 Bookings (`apps/api/src/modules/bookings/bookings.module.ts`, `bookings.service.ts`)
+### 2.3 Users & Birth Profiles (`7` Endpoints)
 
-| Method & Path | Controller / Service | Request DTO / Schema | Response Structure | Required Role | DB / Cache Dependencies | Frontend Consumer | Status | Test Coverage | Production Readiness & Gaps |
-|---|---|---|---|---|---|---|---|---|---|
-| `POST /api/v1/bookings` | `BookingsController.create` / `BookingsService.createBooking` | `createBookingSchema` | `Booking` + `service`, `astrologer`, `session` | Authenticated | `Booking`, `BookingSlot`, `BookingStatusHistory`, `ConsultationSession`, `BirthProfile`, `Wallet`, `WalletTransaction`, `Notification`, `User`, BullMQ `notificationQueue` | `apps/web/src/app/book/page.tsx` | **Partially implemented** | `booking-wallet.spec.ts` (concurrency, overlap, free trial claim) | **Critical gaps**: (1) **IDOR**: does not verify `birthProfileId` belongs to `userId`; (2) Does not validate `slotStartIso` against `AstrologerAvailability` shifts/days off; (3) Does not check `astrologer.isOnline` for `isInstant`; (4) Grants unlimited ₹0 free trial instead of 5-min cap; (5) Overlapping-slot `findFirst` vulnerable under `READ COMMITTED`; (6) `bookingCode` ms timestamp collision risk. |
-| `GET /api/v1/bookings` | `BookingsController.list` / `BookingsService.listUserBookings` | Query `page?`, `limit?` | Paginated `Booking[]` + `meta` (`ResponseEnvelopeInterceptor`) | Authenticated | `Booking` (`deletedAt: null`), `Service`, `Astrologer`, `ConsultationSession` | `apps/web/src/app/dashboard/page.tsx` | **Fully implemented** | None | Paginated & ownership-scoped. Enhancement: add `status` and `search` query params so dashboard filters work across all pages. |
-| `GET /api/v1/bookings/:id` | `BookingsController.get` / `BookingsService.getBooking` | Param `id` | `Booking` + `service`, `astrologer`, `session`, `birthProfile`, `statusHistory` | Authenticated | `Booking`, `Service`, `Astrologer`, `ConsultationSession`, `BirthProfile`, `BookingStatusHistory` | **None** | **Implemented but not connected to frontend** | None | Ownership-scoped (`userId`). Not called by any frontend page yet. |
-| `PATCH /api/v1/bookings/:id/reschedule` | `BookingsController.reschedule` / `BookingsService.rescheduleBooking` | Param `id`, `rescheduleBookingSchema`: `{ newSlotStartIso, reason? }` | Updated `Booking` | Authenticated | `Booking`, `BookingSlot`, `BookingStatusHistory` | `apps/web/src/app/dashboard/page.tsx` | **Partially implemented** | None | Does not validate new slot against `AstrologerAvailability` shifts/paused days or send notification; uses `READ COMMITTED` overlap query. |
-| `PATCH /api/v1/bookings/:id/cancel` | `BookingsController.cancel` / `BookingsService.cancelBooking` | Param `id`, `cancelBookingSchema`: `{ reason }` | Updated `Booking` | Authenticated | `Booking`, `BookingSlot`, `Wallet`, `WalletTransaction`, `ConsultationSession`, `BookingStatusHistory` | `apps/web/src/app/dashboard/page.tsx` | **Partially implemented** | `booking-wallet.spec.ts` (hold release + completed-cancel rejection) | Recomputes hold via `session.ratePaisePerMin * 5` instead of persisted `Booking.holdPaise`; missing cancellation cutoff window & notification dispatch. |
+Controller: `apps/api/src/modules/users/users.module.ts` (`UsersController`, inline PrismaService queries)
 
----
-
-### 2.6 Wallet & Payments (`apps/api/src/modules/wallet/wallet.module.ts`, `wallet.service.ts`)
-
-| Method & Path | Controller / Service | Request DTO / Schema | Response Structure | Required Role | DB / Cache Dependencies | Frontend Consumer | Status | Test Coverage | Production Readiness & Gaps |
-|---|---|---|---|---|---|---|---|---|---|
-| `GET /api/v1/wallet` | `WalletController.getSummary` / `WalletService.getWalletSummary` | None | `Wallet` + `availablePaise`, `recentTransactions[15]` | Authenticated | `Wallet`, `WalletTransaction` | `wallet/page.tsx`, `dashboard/page.tsx` | **Fully implemented** | `api.spec.ts` (401/200 auth guard) | Atomic upsert + available balance calculation works cleanly. |
-| `GET /api/v1/wallet/transactions` | `WalletController.listTransactions` / `WalletService.listTransactions` | Query `page?`, `limit?` | Paginated `WalletTransaction[]` + `meta` | Authenticated | `WalletTransaction` | `wallet/page.tsx` | **Partially implemented** | None | Missing `type` / `direction` (`CREDIT`, `DEBIT`, `REFUND`) query filter; frontend passbook tabs filter only the current 10-row page client-side. |
-| `POST /api/v1/payments/recharge/initiate` | `WalletController.initiateRecharge` / `WalletService.initiateRecharge` | `initiateRechargeSchema`: `{ amountInr, promoCode?, paymentMethod, idempotencyKey }` | `Payment` (`INITIATED`, `gatewayOrderId`, `metadata`) | Authenticated | `Payment` | `wallet/page.tsx`, `consultation/[id]/page.tsx` | **Requires external provider integration** | None (mocked payment seeded directly in `booking-wallet.spec.ts`) | Only Razorpay HTTP order creation implemented (Stripe/Cashfree unsupported); **metadata shape mismatch** with frontend (`checkoutConfig.devSignatureHint` / `sampleGatewayPaymentId` don't exist); promos hardcoded (`VEDIC150`, `WELCOME100`), ignoring UI pack bonuses & `minRechargeInr`. |
-| `POST /api/v1/payments/recharge/verify` | `WalletController.verifyRecharge` / `WalletService.verifyAndCaptureRecharge` | `verifyPaymentSchema`: `{ paymentId, gatewayOrderId, gatewayPaymentId, gatewaySignature }` | `{ payment, wallet, idempotentReplay }` | Authenticated | `Payment`, `Wallet`, `WalletTransaction`, BullMQ `reconciliationQueue` | `wallet/page.tsx`, `consultation/[id]/page.tsx` | **Requires external provider integration** | `booking-wallet.spec.ts` (concurrency with webhook) | HMAC signature check + double-entry ledger atomicity work, but does not call Razorpay Payment API to verify captured status/amount on gateway; reconciliation worker only logs to console. |
-| `POST /api/v1/payments/webhooks/:provider` | `WalletController.handleWebhook` / `WalletService.processWebhook` | Raw body + `x-webhook-signature` / `x-razorpay-signature` header | `{ processed: true, idempotentReplay: boolean }` | `@Public()` (HMAC verified) | `PaymentWebhookEvent`, `Payment`, `Wallet`, `WalletTransaction` | External gateway webhook | **Partially implemented** | `api.spec.ts` (rawBody HMAC), `booking-wallet.spec.ts` (concurrent race + replay) | **Critical mismatch**: expects custom top-level `{ eventId, eventType, gatewayOrderId, gatewayPaymentId }` rather than real Razorpay (`x-razorpay-event-id`, `event`, `payload.payment.entity`) or Stripe payloads; ignores `payment.failed` and `refund.*` events. |
+| Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `PATCH` | `/api/v1/users/me` | `users.module.ts` (`updateProfile`) | Inline Prisma | `JwtAuthGuard` | Owner (`user.sub`) | `updateProfileSchema` | `User` | `apps/web/src/app/dashboard/page.tsx` | None | **Partially implemented** | `prisma.user.update` omits `deletedAt: null` check (unhandled `P2025` -> `500` if missing); cannot change email/phone with verification. |
+| `GET` | `/api/v1/users/me/birth-profiles` | `users.module.ts` (`listBirthProfiles`) | Inline Prisma | `JwtAuthGuard` | Owner (`user.sub`) | None | `BirthProfile` | `book/page.tsx`, `dashboard/page.tsx`, `free-kundli/page.tsx` | None | **Fully implemented** | Scoped to `userId: user.sub, deletedAt: null`. Minor: unbounded list (no limit/cap). |
+| `POST` | `/api/v1/users/me/birth-profiles` | `users.module.ts` (`createBirthProfile`) | Inline Prisma | `JwtAuthGuard` | Owner (`user.sub`) | `birthDetailsSchema` | `BirthProfile` | `apps/web/src/app/dashboard/page.tsx` | None | **Fully implemented** | Scoped & Zod-validated; minor gap: no max profile count per user. |
+| `DELETE` | `/api/v1/users/me/birth-profiles/:id` | `users.module.ts` (`deleteBirthProfile`) | Inline Prisma | `JwtAuthGuard` | Owner (`user.sub`) | None | `BirthProfile` | `apps/web/src/app/dashboard/page.tsx` | None | **Partially implemented** | `updateMany` returns `{ deleted: true }` even when `count === 0` (missing/unowned ID) instead of `404`. |
+| `GET` | `/api/v1/users/me/notifications` | `users.module.ts` (`listNotifications`) | Inline Prisma | `JwtAuthGuard` | Owner (`user.sub`) | None | `Notification` | `dashboard/page.tsx`, `astrologer-panel/page.tsx` | None | **Partially implemented** | Hardcoded `take: 30` with no pagination/unread count; returns `readAt` while `astrologer-panel` checks `isRead`. |
+| `PATCH` | `/api/v1/users/me/notifications/:id/read` | `users.module.ts` (`markRead`) | Inline Prisma | `JwtAuthGuard` | Owner (`user.sub`) | None | `Notification` | `apps/web/src/app/dashboard/page.tsx` | None | **Partially implemented** | Returns `{ read: true }` silently when `count === 0`; lacks bulk read-all route. |
+| `GET` | `/api/v1/users/me/kundli-reports` | `users.module.ts` (`listKundliReports`) | Inline Prisma | `JwtAuthGuard` | Owner (`user.sub`) | None | `KundliReport` | `apps/web/src/app/dashboard/page.tsx` | None | **Partially implemented** | Hardcoded `take: 20` without pagination; returns heavy `calculationJson` & `birthSnapshot` JSON blobs per row. |
 
 ---
 
-### 2.7 Consultations (`apps/api/src/modules/consultations/consultations.module.ts`, `consultations.service.ts`)
+### 2.4 Services & Astrologers (`3` Endpoints)
 
-| Method & Path | Controller / Service | Request DTO / Schema | Response Structure | Required Role | DB / Cache Dependencies | Frontend Consumer | Status | Test Coverage | Production Readiness & Gaps |
-|---|---|---|---|---|---|---|---|---|---|
-| `POST /api/v1/consultations/:bookingId/start` | `ConsultationsController.start` / `ConsultationsService.startSession` | Param `bookingId` | `ConsultationSession` + `messages`, `booking`, `astrologer` | Authenticated (participant or `ADMIN`) | `Booking`, `ConsultationSession`, `BookingStatusHistory` | `consultation/[id]/page.tsx`, `consultation/[id]/call/page.tsx` | **Partially implemented** | `booking-wallet.spec.ts` | Allows starting scheduled sessions days early (no join-window check); no wallet re-verification; no WebSocket broadcast on activation. |
-| `GET /api/v1/consultations/:id` | `ConsultationsController.get` / `ConsultationsService.getSession` | Param `id` (`sessionId` or `bookingId`) | `ConsultationSession` + `booking` (`service`, `birthProfile`, `user`), `astrologer`, `messages` | Authenticated (participant or `ADMIN`) | `ConsultationSession`, `Booking`, `BirthProfile`, `ConsultationMessage` | `consultation/[id]/page.tsx`, `call/page.tsx`, `completed/page.tsx` | **Fully implemented** | None | Properly checks participant access and supports both IDs. Minor: no remaining-balance / max-duration calculation returned. |
-| `POST /api/v1/consultations/:id/messages` | `ConsultationsController.postMessage` / `ConsultationsService.saveMessage` | Param `id`, `postMessageSchema`: `{ content, messageType }` | `ConsultationMessage` | Authenticated (participant or `ADMIN`) | `ConsultationSession`, `ConsultationMessage` | `consultation/[id]/page.tsx` (REST fallback) | **Partially implemented** | None | Only queries `where: { id: sessionId }` (404 if `bookingId` passed); doesn't broadcast via `ConsultationsGateway`; allows messages while `SCHEDULED`/`WAITING`; allows `CUSTOMER` to post `REMEDY`/`SYSTEM` `messageType`. |
-| `POST /api/v1/consultations/:id/end` | `ConsultationsController.end` / `ConsultationsService.endSession` | Param `id`, Body `{ summaryNote? }` (unvalidated) | `ConsultationSession` (`COMPLETED`) | Authenticated (participant or `ADMIN`) | `ConsultationSession`, `Booking`, `BookingStatusHistory`, `Wallet`, `WalletTransaction` | `consultation/[id]/page.tsx`, `call/page.tsx` | **Partially implemented** | `booking-wallet.spec.ts` (idempotent concurrent settle) | **Critical billing gaps**: (1) `settleConsultationInTx` silently caps charge at `available` balance, waiving overruns; (2) No paused/disconnected time subtraction; (3) Free trial gives unlimited ₹0 session instead of 5-min cap; (4) No Zod pipe on `summaryNote`; (5) Doesn't increment `Astrologer.totalConsultations`. |
-| `POST /api/v1/consultations/:id/media-token` | `ConsultationsController.mediaToken` / `ConsultationsService.issueMediaToken` | Param `id` | `{ provider, mode, roomId, wsUrl, token, isConfigured }` | Authenticated (participant or `ADMIN`) | `ConsultationSession` | `consultation/[id]/call/page.tsx` | **Requires external provider integration** | `api.spec.ts` (unconfigured prod check) | Returns `isConfigured: false, token: null` without RTC env vars; custom HS256 JWT not backed by LiveKit/Agora server SDK; frontend `call/page.tsx` has no WebRTC/LiveKit media client (shows static image). |
+Controller: `apps/api/src/modules/services/services.module.ts` (`ServicesController`, inline Prisma + Redis)
 
----
-
-### 2.8 Astrology Modules (`apps/api/src/modules/astrology/astrology.module.ts`, `astrology.service.ts`)
-
-| Method & Path | Controller / Service | Request DTO / Schema | Response Structure | Required Role | DB / Cache Dependencies | Frontend Consumer | Status | Test Coverage | Production Readiness & Gaps |
-|---|---|---|---|---|---|---|---|---|---|
-| `POST /api/v1/astrology/kundli` | `AstrologyController.generateKundli` / `AstrologyService.generateKundli` | `birthDetailsSchema` | `{ reportId, subject, calculation: KundliCalculationResult }` | `@Public()` | `KundliReport` (creates `userId: null` row) | `free-kundli/page.tsx`, `astrologer-panel/page.tsx` | **Partially implemented** | `api.spec.ts`, `vedic-engine.test.ts` | Ephemeris math is real (`astronomy-engine` + Lahiri), but every anonymous call inserts a permanent orphan `KundliReport` row (`userId: null`), creating DB bloat / DoS risk. |
-| `POST /api/v1/astrology/kundli/saved` | `AstrologyController.generateSavedKundli` / `AstrologyService.generateKundli` | `birthDetailsSchema` | `{ reportId, subject, calculation: KundliCalculationResult }` | Authenticated | `KundliReport` (`userId: user.sub`) | `free-kundli/page.tsx` | **Fully implemented** | None | Real ephemeris calculation + user-scoped persistence. Minor: ignores `birthProfileId` relation. |
-| `GET /api/v1/astrology/kundli/:id/pdf` | `AstrologyController.downloadPdf` / `AstrologyService.buildKundliPdfBuffer` | Param `id` | Binary `application/pdf` stream | `@Public()` | `KundliReport` | `free-kundli/page.tsx`, `dashboard/page.tsx` | **Partially implemented** | None | Generates PDFKit buffer on every request; ignores `ObjectStorageProvider` and `pdfStorageKey`; `@Public()` lacks ownership check for user-owned reports (`IDOR` if ID known). |
-| `POST /api/v1/astrology/kundli-matching` | `AstrologyController.matchKundli` / `AstrologyService.matchKundli` | `kundliMatchingSchema`: `{ boy, girl }` | `KundliMatchingResult` (36-Guna Ashtakoot) | `@Public()` | None (stateless ephemeris) | `kundli-matching/page.tsx` | **Fully implemented** | `vedic-engine.test.ts` | Real Moon Rashi/Nakshatra computation. Enhancement: refine 5×5 Graha Maitri & Yoni tables and optional saved match history. |
-| `GET /api/v1/astrology/panchang` | `AstrologyController.getPanchang` / `AstrologyService.getPanchang` | Query `date?`, `location?` | `PanchangResult` | `@Public()` | `RedisService` (`panchang:<date>:<loc>`, 3600s) | `panchang/page.tsx` | **Partially implemented** | `vedic-engine.test.ts` | **Bug**: Ignores `location` coordinates/timezone (always computes Varanasi lat/lon even when Delhi/Mumbai/London/NY selected); never reads/writes `PanchangEntry` table; missing Night Choghadiya & festival calendar. |
-| `GET /api/v1/astrology/horoscope` | `AstrologyController.getHoroscope` / `AstrologyService.getHoroscope` | Query `sign?`, `period?` | `{ sign, periodType, validDate, prediction, loveScore, careerScore, healthScore, luckyColor, luckyNumber, transitContext }` | `@Public()` | `Horoscope` | `page.tsx`, `horoscope/page.tsx` | **Partially implemented** | None | Ignores `period` (`WEEKLY`/`MONTHLY`/`YEARLY`) in fallback; returns identical static scores (`84/88/86`) for all 12 signs; `transitContext` returns an object `{ name, lord, pada }` whereas frontend expects `string`. |
-| `POST /api/v1/astrology/love-compatibility` | `AstrologyController.loveCompatibility` / `AstrologyService.loveCompatibility` | `loveCalculatorSchema` | `{ overallScore, emotionalHarmony, communicationScore, longTermStability, lifePathOne, lifePathTwo, methodologyNote }` | `@Public()` | None | `love-calculator/page.tsx` | **Fully implemented** | `vedic-engine.test.ts` | Deterministic computation + Zod validation + frontend integration match cleanly. |
-| `POST /api/v1/astrology/calculators/:slug` | `AstrologyController.calculator` / `AstrologyService.runCalculator` | Param `slug`, `birthDetailsSchema` | `{ calculator, subjectName, rashi, lagna, nakshatra, manglik, kaalSarp, sadeSati, mulank, bhagyank, recommendedRudraksha, methodologyNote }` | `@Public()` | None | `calculators/page.tsx` | **Partially implemented** | None | Completely ignores `:slug` parameter (returns same generic blob for all 9 calculators; missing dedicated Gemstone/Ratna logic). |
-| `POST /api/v1/astrology/tarot` | `AstrologyController.createTarot` / `AstrologyService.createTarotReading` | `tarotOrderSchema`: `{ spreadType, question }` | `TarotOrder` (`cardsJson`, `amountPaise: 0`) | Authenticated | `TarotOrder` | `tarot/page.tsx` | **Partially implemented** | None | Non-random string-length sort over 8 cards; `CELTIC_CROSS` returns 5 cards while UI draws 6; hardcodes `amountPaise: 0`; no `GET /astrology/tarot` history endpoint (`tarot/page.tsx` uses `localStorage`). |
-| `POST /api/v1/astrology/pooja` | `AstrologyController.createPooja` / `AstrologyService.createPoojaOrder` | `poojaOrderSchema`: `{ serviceId, sankalpName, gotra?, preferredDate, specialIntention? }` | `PoojaOrder` + `service` | Authenticated | `Service`, `PoojaOrder`, `Wallet`, `WalletTransaction` | `pooja/page.tsx` | **Partially implemented** | None | **Missing `idempotencyKey`** (double-click creates duplicate orders & double-debits); no `GET /astrology/pooja` history route (`pooja/page.tsx` uses `localStorage`); `seed.ts` omits 4 of 6 pooja slugs shown in UI (`404 POOJA_NOT_FOUND`). |
+| Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `GET` | `/api/v1/services` | `services.module.ts` (`listServices`) | Inline Prisma + Redis | `@Public()` | Public | Query `category` checked against `ServiceCategory` | `Service`, Redis (`services:list:<cat>`, 120s) | `services/page.tsx`, `pooja/page.tsx`, `admin/services/page.tsx` | None | **Fully implemented** | Admin service mutations fail to invalidate `services:list:*`; `admin/services` queries this public route, hiding disabled services. |
+| `GET` | `/api/v1/astrologers/primary` | `services.module.ts` (`getPrimaryAstrologer`) | Inline Prisma | `@Public()` | Public | None | `Astrologer`, `AstrologerAvailability` | `page.tsx`, `astrologer/page.tsx`, `book/page.tsx`, `admin/astrologers/page.tsx` | None | **Fully implemented** | Works cleanly; Phase 2A.1 locally added `verifiedStatus` to `Astrologer` in `schema.prisma`; lacks Redis cache and multi-astrologer discovery endpoints. |
+| `GET` | `/api/v1/astrologers/:id/slots` | `services.module.ts` (`getAvailableSlots`) | Inline Prisma | `@Public()` | Public | Regex fallback on `date` query | `Astrologer`, `AstrologerAvailability`, `BookingSlot` | `book/page.tsx`, `dashboard/page.tsx` | None | **Partially implemented** | **Bugs**: falls back to `09:00–21:00` if weekday `isActive: false`; only checks exact `slotStartUtc` (`reservedSet.has(iso)`), missing duration overlap; `slotMinutes <= 0` loops infinitely; ignores multiple shifts per day. |
 
 ---
 
-### 2.9 Reviews (`apps/api/src/modules/reviews/reviews.module.ts`)
+### 2.5 Bookings (`5` Endpoints)
 
-| Method & Path | Controller / Service | Request DTO / Schema | Response Structure | Required Role | DB / Cache Dependencies | Frontend Consumer | Status | Test Coverage | Production Readiness & Gaps |
-|---|---|---|---|---|---|---|---|---|---|
-| `GET /api/v1/reviews` | `ReviewsController.listReviews` (inline Prisma) | Query `page?`, `limit?` | Paginated `Review[]` (`isPublished: true`) + `user: { fullName }`, `meta` | `@Public()` | `Review`, `User` | `page.tsx`, `astrologer/page.tsx`, `reviews/page.tsx`, `admin/reviews/page.tsx` | **Partially implemented** | None | Missing `rating`, `topic`, `format`, `sort` query filters and rating histogram aggregation (`reviews/page.tsx` hardcodes 4.9★ & histogram); Admin needs `/admin/reviews` to view hidden/flagged reviews. |
-| `POST /api/v1/reviews` | `ReviewsController.createReview` (inline Prisma) | `createReviewSchema`: `{ bookingId?, rating, topic, comment }` | `Review` | Authenticated | `Review` | `reviews/page.tsx`, `consultation/[id]/completed/page.tsx` | **Partially implemented** | None | **IDOR & Integrity flaws**: does not verify `bookingId` ownership or `COMPLETED` status; allows duplicate reviews for same booking; hardcodes `isVerified: true`; never updates `Astrologer.ratingAvg`; lacks 1–2★ audit alert trigger. |
+Controller: `apps/api/src/modules/bookings/bookings.module.ts` (`BookingsController`) | Service: `apps/api/src/modules/bookings/bookings.service.ts`
 
----
-
-### 2.10 Astrologer Panel (`apps/api/src/modules/astrologer-panel/astrologer-panel.module.ts`)
-
-| Method & Path | Controller / Service | Request DTO / Schema | Response Structure | Required Role | DB / Cache Dependencies | Frontend Consumer | Status | Test Coverage | Production Readiness & Gaps |
-|---|---|---|---|---|---|---|---|---|---|
-| `GET /api/v1/astrologer-panel/overview` | `AstrologerPanelController.overview` (inline Prisma) | None | `{ astrologer, earningsPaise, completedSessions, totalBilledMinutes, bookings[30], availability[] }` | `ASTROLOGER`, `ADMIN` | `Astrologer`, `Booking`, `ConsultationSession`, `AstrologerAvailability` | `apps/web/src/app/astrologer-panel/page.tsx` | **Partially implemented** | None | Capped at 30 bookings without pagination/filters; no payout summary or 7-day trend data; UI links to `/consultation/${booking.id}` causing WS room mismatch with customer `/consultation/${session.id}`. |
-| `PATCH /api/v1/astrologer-panel/status` | `AstrologerPanelController.toggleOnline` (inline Prisma) | Body `{ isOnline: boolean }` (unvalidated) | `Astrologer` | `ASTROLOGER`, `ADMIN` | `Astrologer` | `astrologer-panel/page.tsx` | **Partially implemented** | None | No Zod validation pipe; no audit event or Redis cache invalidation. |
-| `PATCH /api/v1/astrologer-panel/availability` | `AstrologerPanelController.updateAvailability` (inline Prisma) | Body `{ dayOfWeek, startTimeIst, endTimeIst, slotMinutes?, isActive? }` (unvalidated) | `AstrologerAvailability` | `ASTROLOGER`, `ADMIN` | `Astrologer`, `AstrologerAvailability` | `astrologer-panel/page.tsx` | **Partially implemented** | None | **DoS Vulnerability**: no Zod validation (`slotMinutes <= 0` causes infinite loop in `/astrologers/:id/slots`); doesn't validate `HH:MM`, `start < end`, or `dayOfWeek` 0–6. |
-| `POST /api/v1/astrologer-panel/sessions/:sessionId/remedies` | `AstrologerPanelController.prescribeRemedies` (inline Prisma) | Param `sessionId`, Body `{ remedies: string[], summaryNote? }` (unvalidated) | `ConsultationSession` | `ASTROLOGER`, `ADMIN` | `ConsultationSession` | `astrologer-panel/page.tsx` | **Partially implemented** | None | **IDOR & Validation flaws**: no Zod validation pipe; does not verify `:sessionId` belongs to the authenticated astrologer; does not notify seeker or emit WebSocket update. |
+| Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `POST` | `/api/v1/bookings` | `bookings.module.ts` (`create`) | `bookings.service.ts` (`createBooking`) | `JwtAuthGuard` | Owner (`user.sub`) | `createBookingSchema` | `Booking`, `BookingSlot`, `BookingStatusHistory`, `ConsultationSession`, `BirthProfile`, `Wallet`, `WalletTransaction`, `Notification`, `User`, BullMQ | `apps/web/src/app/book/page.tsx` | `booking-wallet.spec.ts` (concurrency, overlap, free trial claim) | **Partially implemented** | **IDOR**: omits ownership check on `birthProfileId`; skips `AstrologerAvailability` & `isOnline` checks; free trial un-capped; service omits persisting `Booking.holdPaise` & relies on `READ COMMITTED` overlap query until live PG migration (`20261207180000_init`) exclusion constraint is active. |
+| `GET` | `/api/v1/bookings` | `bookings.module.ts` (`list`) | `bookings.service.ts` (`listUserBookings`) | `JwtAuthGuard` | Owner (`user.sub`) | Query `page`, `limit` (`normalizePagination`) | `Booking`, `Service`, `Astrologer`, `ConsultationSession` | `apps/web/src/app/dashboard/page.tsx` | None | **Fully implemented** | Paginated & ownership-scoped. Enhancement: add server-side `status` & `search` filters. |
+| `GET` | `/api/v1/bookings/:id` | `bookings.module.ts` (`get`) | `bookings.service.ts` (`getBooking`) | `JwtAuthGuard` | Owner (`user.sub`) | None | `Booking`, `Service`, `Astrologer`, `ConsultationSession`, `BirthProfile`, `BookingStatusHistory` | **None** | None | **Implemented but not connected** | Properly ownership-scoped; not consumed by any frontend page yet. |
+| `PATCH` | `/api/v1/bookings/:id/reschedule` | `bookings.module.ts` (`reschedule`) | `bookings.service.ts` (`rescheduleBooking`) | `JwtAuthGuard` | Owner (`user.sub`) | `rescheduleBookingSchema` | `Booking`, `BookingSlot`, `BookingStatusHistory` | `apps/web/src/app/dashboard/page.tsx` | None | **Partially implemented** | Does not validate new slot against `AstrologerAvailability` shifts/off-days or dispatch notification; PG exclusion constraint migration still uncommitted/unapplied. |
+| `PATCH` | `/api/v1/bookings/:id/cancel` | `bookings.module.ts` (`cancel`) | `bookings.service.ts` (`cancelBooking`) | `JwtAuthGuard` | Owner (`user.sub`) | `cancelBookingSchema` | `Booking`, `BookingSlot`, `Wallet`, `WalletTransaction`, `ConsultationSession`, `BookingStatusHistory` | `apps/web/src/app/dashboard/page.tsx` | `booking-wallet.spec.ts` (hold release + completed rejection) | **Partially implemented** | Computes hold from `session.ratePaisePerMin * 5` instead of persisted `Booking.holdPaise`; lacks cancellation cutoff window and notification dispatch. |
 
 ---
 
-### 2.11 Admin Portal (`apps/api/src/modules/admin/admin.module.ts`)
+### 2.6 Wallet & Payments (`5` Endpoints)
 
-| Method & Path | Controller / Service | Request DTO / Schema | Response Structure | Required Role | DB / Cache Dependencies | Frontend Consumer | Status | Test Coverage | Production Readiness & Gaps |
-|---|---|---|---|---|---|---|---|---|---|
-| `GET /api/v1/admin/analytics` | `AdminController.getAnalytics` (inline Prisma) | None | `{ metrics: { totalUsers, totalBookings, grossRevenuePaise, capturedPaymentCount, totalRefundedPaise, refundCount }, recentLogs[25] }` | `ADMIN` | `User`, `Booking`, `Payment`, `Refund`, `AdminAuditLog` | `admin/page.tsx`, `admin/reports/page.tsx`, `admin/audit-logs/page.tsx` | **Partially implemented** | `api.spec.ts` (RBAC 403/200) | Missing time-series revenue arrays, format mix counts, open tickets, active sessions (admin dashboard/reports hardcode fake chart series). |
-| `GET /api/v1/admin/customers` | `AdminController.listCustomers` (inline Prisma) | Query `page?`, `limit?` | Paginated `User[]` (passwordHash stripped) + `role`, `wallet`, `meta` | `ADMIN` | `User`, `Role`, `Wallet` | `admin/customers/page.tsx`, `admin/wallets/page.tsx` | **Partially implemented** | None | Missing `search`, `role`, and `status` (`isActive`) server-side filters (UI filters only current page). |
-| `GET /api/v1/admin/bookings` | `AdminController.listBookings` (inline Prisma) | None | `Booking[]` (max 50) + `user`, `service`, `astrologer`, `session` | `ADMIN` | `Booking`, `User`, `Service`, `Astrologer`, `ConsultationSession` | `admin/bookings/page.tsx`, `admin/consultations/page.tsx`, `admin/reports/page.tsx` | **Partially implemented** | None | Hardcoded `take: 50`; missing pagination (`page`, `limit`), `status`, `format`, and `search` filters. |
-| `GET /api/v1/admin/payments` | `AdminController.listPayments` (inline Prisma) | None | `Payment[]` (max 50) + `user`, `refunds` | `ADMIN` | `Payment`, `User`, `Refund` | `admin/payments/page.tsx`, `admin/refunds/page.tsx` | **Partially implemented** | None | Hardcoded `take: 50`; missing pagination (`page`, `limit`), `status`, and `search` filters. |
-| `POST /api/v1/admin/refunds` | `AdminController.processRefund` (inline Prisma) | `processRefundSchema`: `{ paymentId, amountPaise, reason, idempotencyKey? }` | `Refund` | `ADMIN` | `Payment` (row-locked), `Refund`, `Wallet`, `WalletTransaction`, `AdminAuditLog` | `admin/refunds/page.tsx` | **Partially implemented** | `booking-wallet.spec.ts` (partial refund limits + idempotency) | Credits internal wallet only (no Razorpay/Stripe external refund call); `idempotencyKey` optional; `AdminAuditLog` omits `beforeJson` and `ipAddress`. |
-| `POST /api/v1/admin/services` | `AdminController.upsertService` (inline Prisma) | `upsertServiceSchema` | `Service` | `ADMIN` | `Service`, `AdminAuditLog` | `admin/services/page.tsx` | **Partially implemented** | None | **Cache Bug**: Does NOT invalidate Redis `services:list:*`; `AdminAuditLog` omits `beforeJson` and `ipAddress`. |
-| `PATCH /api/v1/admin/services/:id/toggle` | `AdminController.toggleService` (inline Prisma) | Param `id` | `Service` | `ADMIN` | `Service`, `AdminAuditLog` | `admin/services/page.tsx` | **Partially implemented** | None | **Cache + UI Bug**: Does NOT invalidate Redis `services:list:*`; Admin UI reloads from `GET /services` which hides disabled items; `AdminAuditLog` omits `ipAddress`. |
+Controller: `apps/api/src/modules/wallet/wallet.module.ts` (`WalletController`) | Service: `apps/api/src/modules/wallet/wallet.service.ts`
 
----
-
-## 3. Existing WebSocket Gateway Inventory (`apps/api/src/websocket/consultations.gateway.ts`)
-
-Namespace: `/consultations` (JWT verified in `handleConnection` via `handshake.auth.token` or `Authorization` header).
-
-| Event Name | Direction | Payload | Auth & Room Check | Backend Action | Frontend Consumer | Status & Gaps |
-|---|---|---|---|---|---|---|
-| `session:join` | Client -> Server | `{ sessionId }` | Verified JWT; calls `consultationsService.getSession` | Joins Socket.IO room `sessionId`, updates `lastHeartbeatAt`, emits `session:presence` | `consultation/[id]/page.tsx`, `call/page.tsx` | **Partially implemented**: Room split bug if one party passes `bookingId` and the other passes `session.id`; silently swallows heartbeat errors. |
-| `session:message` | Client -> Server | `{ sessionId, content, messageType? }` | Verified JWT; calls `consultationsService.saveMessage` | Saves `ConsultationMessage` and broadcasts `session:message` to room | `consultation/[id]/page.tsx`, `call/page.tsx` | **Partially implemented**: Fails 404 if `bookingId` passed; lacks length/Zod validation; allows `CUSTOMER` to pass `REMEDY`/`SYSTEM`. |
-| `session:typing` | Client -> Server | `{ sessionId, isTyping }` | Checks `client.rooms.has(payload.sessionId)` | Broadcasts `session:typing` to peer(s) in room | `consultation/[id]/page.tsx` | **Fully implemented** (room membership checked). |
-| `session:reconnect` | Client -> Server | `{ sessionId }` | Calls `consultationsService.getSession` | Re-joins room and emits `session:state` snapshot to caller | Not emitted explicitly by frontend (uses `connect` -> `session:join`) | **Implemented but not connected to frontend**. |
-| `session:tick` | Server -> Client | Documented in `docs/API.md` | — | Per-minute/second billing heartbeat + low-balance warning + auto-end | Needed by `consultation/[id]` & `call` | **Missing**. |
-| `session:end` | Server/Client -> Room | Documented in `docs/API.md` | — | Broadcast room termination & final settlement summary to both participants | Needed by `consultation/[id]` & `call` | **Missing** (currently only REST `POST /end` exists; peer is not notified over WS). |
+| Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `GET` | `/api/v1/wallet` | `wallet.module.ts` (`getSummary`) | `wallet.service.ts` (`getWalletSummary`) | `JwtAuthGuard` | Owner (`user.sub`) | None | `Wallet`, `WalletTransaction` | `wallet/page.tsx`, `dashboard/page.tsx` | `api.spec.ts` (401/200 auth guard) | **Fully implemented** | Upserts wallet cleanly and computes `availablePaise = max(0, balance - locked)`. |
+| `GET` | `/api/v1/wallet/transactions` | `wallet.module.ts` (`listTransactions`) | `wallet.service.ts` (`listTransactions`) | `JwtAuthGuard` | Owner (`user.sub`) | Query `page`, `limit` | `WalletTransaction` | `apps/web/src/app/wallet/page.tsx` | None | **Partially implemented** | Missing server-side `type` / direction (`CREDIT`/`DEBIT`/`REFUND`) query filters (`wallet/page.tsx` filters current page client-side only). |
+| `POST` | `/api/v1/payments/recharge/initiate` | `wallet.module.ts` (`initiateRecharge`) | `wallet.service.ts` (`initiateRecharge`) | `JwtAuthGuard` | Owner (`user.sub`) | `initiateRechargeSchema` | `Payment` (`PaymentGatewayProvider`) | `wallet/page.tsx`, `consultation/[id]/page.tsx` | None (unit test seeds `Payment` directly) | **External provider dependent** | Only Razorpay order API + dev sandbox supported; hardcodes `VEDIC150`/`WELCOME100` ignoring DB `PromoCode` table & pack bonuses; `apps/web` expects sandbox hints missing in Razorpay/non-sandbox responses. |
+| `POST` | `/api/v1/payments/recharge/verify` | `wallet.module.ts` (`verifyRecharge`) | `wallet.service.ts` (`verifyAndCaptureRecharge`) | `JwtAuthGuard` | Owner (`user.sub`) | `verifyPaymentSchema` | `Payment`, `Wallet`, `WalletTransaction`, BullMQ `reconciliationQueue` | `wallet/page.tsx`, `consultation/[id]/page.tsx` | `booking-wallet.spec.ts` (concurrent webhook race) | **External provider dependent** | Verifies HMAC locally only without querying gateway payment capture status/amount; BullMQ reconciliation consumer logs only. |
+| `POST` | `/api/v1/payments/webhooks/:provider` | `wallet.module.ts` (`handleWebhook`) | `wallet.service.ts` (`processWebhook`) | `@Public()` | Gateway raw-body HMAC | None (raw body required + `eventId`) | `PaymentWebhookEvent`, `Payment`, `Wallet`, `WalletTransaction` | External gateway webhook | `api.spec.ts` (rawBody HMAC), `booking-wallet.spec.ts` (concurrency + replay) | **Partially implemented** | Expects custom `{ eventId, eventType, gatewayOrderId, gatewayPaymentId }` rather than real Razorpay (`payload.payment.entity`) or Stripe shapes; ignores `payment.failed` and `refund.*`. |
 
 ---
 
-## 4. Complete List of Missing REST Endpoints (42 Endpoints)
+### 2.7 Consultations (`5` Endpoints)
 
-1. `GET /api/v1/platform/config` — Public platform config (`maintenanceMode`, `maintenanceBanner`, `minRechargeInr`, `freeTrialEnabled`, recharge packs & promo rules).
-2. `PATCH /api/v1/users/me/notifications/read-all` — Mark all authenticated user notifications read.
-3. `GET /api/v1/wallet/auto-recharge` — Fetch user auto-recharge config.
-4. `PUT /api/v1/wallet/auto-recharge` — Save/update user auto-recharge config.
-5. `POST /api/v1/support/tickets` — Submit customer support ticket.
+Controller: `apps/api/src/modules/consultations/consultations.module.ts` (`ConsultationsController`) | Service: `apps/api/src/modules/consultations/consultations.service.ts`
+
+| Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `POST` | `/api/v1/consultations/:bookingId/start` | `consultations.module.ts` (`start`) | `consultations.service.ts` (`startSession`) | `JwtAuthGuard` | Participant (`userId`/`astrologer.userId`) or `ADMIN` | None | `Booking`, `ConsultationSession`, `BookingStatusHistory` | `consultation/[id]/page.tsx`, `call/page.tsx` | `booking-wallet.spec.ts` | **Partially implemented** | No join-window validation (scheduled bookings can start days early); no wallet balance re-check; emits no WebSocket transition. |
+| `GET` | `/api/v1/consultations/:id` | `consultations.module.ts` (`get`) | `consultations.service.ts` (`getSession`) | `JwtAuthGuard` | Participant or `ADMIN` | None | `ConsultationSession`, `Booking`, `BirthProfile`, `ConsultationMessage`, `Astrologer` | `consultation/[id]/page.tsx`, `call/page.tsx`, `completed/page.tsx` | None | **Fully implemented** | Matches both `session.id` and `booking.id` cleanly with IDOR check. Minor: omits computed max affordable minutes. |
+| `POST` | `/api/v1/consultations/:id/messages` | `consultations.module.ts` (`postMessage`) | `consultations.service.ts` (`saveMessage`) | `JwtAuthGuard` | Participant or `ADMIN` | `postMessageSchema` | `ConsultationSession`, `ConsultationMessage` | `consultation/[id]/page.tsx` (REST fallback) | None | **Partially implemented** | Queries `id` only (`404` if `bookingId` passed); doesn't broadcast via `ConsultationsGateway`; permits messages while `SCHEDULED`/`WAITING`; allows `CUSTOMER` to set `REMEDY`/`SYSTEM` `messageType`. |
+| `POST` | `/api/v1/consultations/:id/end` | `consultations.module.ts` (`end`) | `consultations.service.ts` (`endSession`) | `JwtAuthGuard` | Participant or `ADMIN` | **None** (`summaryNote` unvalidated) | `ConsultationSession`, `Booking`, `BookingStatusHistory`, `Wallet`, `WalletTransaction` | `consultation/[id]/page.tsx`, `call/page.tsx` | `booking-wallet.spec.ts` (concurrent settlement idempotency) | **Partially implemented** | `settleConsultationInTx` silently caps debt at `availablePaise`; doesn't subtract pause durations; free trial is uncapped instead of 5-min limit; no `Astrologer.totalConsultations` increment; no WS `session:end` emit. |
+| `POST` | `/api/v1/consultations/:id/media-token` | `consultations.module.ts` (`mediaToken`) | `consultations.service.ts` (`issueMediaToken`) | `JwtAuthGuard` | Participant or `ADMIN` | None | `ConsultationSession` (`RtcMediaProvider`) | `consultation/[id]/call/page.tsx` | `api.spec.ts` (unconfigured prod check) | **External provider dependent** | Returns `isConfigured: false, token: null` when RTC vars unset in dev; crafts manual HS256 JWT without LiveKit/Agora server SDK; `call/page.tsx` renders static image with no client WebRTC SDK. |
+
+---
+
+### 2.8 Astrology & Spiritual Services (`10` Endpoints)
+
+Controller: `apps/api/src/modules/astrology/astrology.module.ts` (`AstrologyController`) | Service: `apps/api/src/modules/astrology/astrology.service.ts`
+
+| Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `POST` | `/api/v1/astrology/kundli` | `astrology.module.ts` (`generateKundli`) | `astrology.service.ts` (`generateKundli`) | `@Public()` | Public | `birthDetailsSchema` | `KundliReport` (`userId: null`) | `free-kundli/page.tsx`, `astrologer-panel/page.tsx` | `api.spec.ts`, `packages/utils` (`vedic-engine.test.ts`) | **Partially implemented** | Ephemeris computation is real (`astronomy-engine` + Lahiri), but every public call inserts a permanent orphan `KundliReport` (`userId: null`) creating DB growth/DoS risk. |
+| `POST` | `/api/v1/astrology/kundli/saved` | `astrology.module.ts` (`generateSavedKundli`) | `astrology.service.ts` (`generateKundli`) | `JwtAuthGuard` | Owner (`user.sub`) | `birthDetailsSchema` | `KundliReport` | `apps/web/src/app/free-kundli/page.tsx` | None | **Fully implemented** | Real ephemeris calculation + user-scoped persistence; minor: omits optional `birthProfileId` link. |
+| `GET` | `/api/v1/astrology/kundli/:id/pdf` | `astrology.module.ts` (`downloadPdf`) | `astrology.service.ts` (`buildKundliPdfBuffer`) | `@Public()` | Public | None | `KundliReport` | `free-kundli/page.tsx`, `dashboard/page.tsx` | None | **Partially implemented** | Generates PDFKit buffer on demand; ignores `ObjectStorageProvider` / `pdfStorageKey`; `@Public()` lacks ownership check for user-saved reports (IDOR if `id` is known). |
+| `POST` | `/api/v1/astrology/kundli-matching` | `astrology.module.ts` (`matchKundli`) | `astrology.service.ts` (`matchKundli`) | `@Public()` | Public | `kundliMatchingSchema` | None | `apps/web/src/app/kundli-matching/page.tsx` | `packages/utils` (`vedic-engine.test.ts`) | **Fully implemented** | Stateless 36-Guna Ashtakoot ephemeris computation + Zod validation. Minor: refine Graha Maitri / Yoni matrices. |
+| `GET` | `/api/v1/astrology/panchang` | `astrology.module.ts` (`getPanchang`) | `astrology.service.ts` (`getPanchang`) | `@Public()` | Public | None (date regex fallback) | Redis (`panchang:<date>:<loc>`, 3600s) | `apps/web/src/app/panchang/page.tsx` | `packages/utils` (`vedic-engine.test.ts`) | **Partially implemented** | **Bug**: Ignores selected city coordinates/timezone (always uses Varanasi coords); ignores DB `PanchangEntry` table; missing Night Choghadiya & festivals. |
+| `GET` | `/api/v1/astrology/horoscope` | `astrology.module.ts` (`getHoroscope`) | `astrology.service.ts` (`getHoroscope`) | `@Public()` | Public | None | `Horoscope` | `page.tsx`, `horoscope/page.tsx` | None | **Partially implemented** | Fallback ignores `period` (`WEEKLY`/`MONTHLY`/`YEARLY`), hardcodes static `84/88/86` scores for all signs, and returns `transitContext` object while frontend expects `string`. |
+| `POST` | `/api/v1/astrology/love-compatibility` | `astrology.module.ts` (`loveCompatibility`) | `astrology.service.ts` (`loveCompatibility`) | `@Public()` | Public | `loveCalculatorSchema` | None | `apps/web/src/app/love-calculator/page.tsx` | `packages/utils` (`vedic-engine.test.ts`) | **Fully implemented** | Clean deterministic computation + Zod schema + frontend consumer match. |
+| `POST` | `/api/v1/astrology/calculators/:slug` | `astrology.module.ts` (`calculator`) | `astrology.service.ts` (`runCalculator`) | `@Public()` | Public | `birthDetailsSchema` | None | `apps/web/src/app/calculators/page.tsx` | None | **Partially implemented** | Ignores `:slug` completely (returns identical generic chart blob across all 9 UI calculators; lacks Gemstone/Ratna recommendation rules). |
+| `POST` | `/api/v1/astrology/tarot` | `astrology.module.ts` (`createTarot`) | `astrology.service.ts` (`createTarotReading`) | `JwtAuthGuard` | Owner (`user.sub`) | `tarotOrderSchema` | `TarotOrder` | `apps/web/src/app/tarot/page.tsx` | None | **Partially implemented** | Deterministic string-length sort over 8 cards; `CELTIC_CROSS` returns 5 cards while UI draws 6; hardcodes `amountPaise: 0`; missing `GET /astrology/tarot` (`tarot/page.tsx` uses `localStorage`). |
+| `POST` | `/api/v1/astrology/pooja` | `astrology.module.ts` (`createPooja`) | `astrology.service.ts` (`createPoojaOrder`) | `JwtAuthGuard` | Owner (`user.sub`) | `poojaOrderSchema` | `Service`, `PoojaOrder`, `Wallet`, `WalletTransaction` | `apps/web/src/app/pooja/page.tsx` | None *(uncommitted `schema-migration.spec.ts` verifies 6 seeded poojas)* | **Partially implemented** | Missing `idempotencyKey` input/service check (double-submit creates duplicate orders & double-debits — Phase 2A.1 schema added nullable `PoojaOrder.idempotencyKey` locally but service/validator do not wire it yet); missing `GET /astrology/pooja` (`pooja/page.tsx` uses `localStorage`); uncommitted `seed.ts` sets `navagraha-shanti-pooja` `310000` vs web fallback `710000`. |
+
+---
+
+### 2.9 Reviews (`2` Endpoints)
+
+Controller: `apps/api/src/modules/reviews/reviews.module.ts` (`ReviewsController`, inline Prisma)
+
+| Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `GET` | `/api/v1/reviews` | `reviews.module.ts` (`listReviews`) | Inline Prisma | `@Public()` | Public | Query `page`, `limit` (`normalizePagination` default 12) | `Review`, `User` | `page.tsx`, `astrologer/page.tsx`, `reviews/page.tsx`, `admin/reviews/page.tsx` | None | **Partially implemented** | Missing `rating`, `topic`, `format`, `sort` query filters and rating histogram aggregation; admin UI needs `/admin/reviews` to view `FLAGGED`/`HIDDEN` reviews. |
+| `POST` | `/api/v1/reviews` | `reviews.module.ts` (`createReview`) | Inline Prisma | `JwtAuthGuard` | Any authenticated role | `createReviewSchema` | `Review` | `reviews/page.tsx`, `consultation/[id]/completed/page.tsx` | None | **Partially implemented** | **IDOR & Integrity flaws**: does not verify `bookingId` ownership or `COMPLETED` status; hardcodes `isVerified: true, isPublished: true`; doesn't handle duplicate `bookingId` gracefully even with Phase 2A.1 `@@unique([userId, bookingId])`; never updates `Astrologer.ratingAvg` or flags 1–2★ reviews. |
+
+---
+
+### 2.10 Astrologer Panel (`4` Endpoints)
+
+Controller: `apps/api/src/modules/astrologer-panel/astrologer-panel.module.ts` (`AstrologerPanelController`, inline Prisma)
+
+| Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `GET` | `/api/v1/astrologer-panel/overview` | `astrologer-panel.module.ts` (`overview`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ASTROLOGER, ADMIN)` | None | `Astrologer`, `Booking`, `ConsultationSession`, `AstrologerAvailability` | `apps/web/src/app/astrologer-panel/page.tsx` | None | **Partially implemented** | Capped at 30 bookings without pagination/filters; lacks withdrawable payout summary & 7-day trend; fallback to `acharya-dev-sharma` exposes default queue if called by another astrologer/admin without linked profile. |
+| `PATCH` | `/api/v1/astrologer-panel/status` | `astrologer-panel.module.ts` (`toggleOnline`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ASTROLOGER, ADMIN)` | **None** | `Astrologer` | `apps/web/src/app/astrologer-panel/page.tsx` | None | **Partially implemented** | No Zod validation pipe; no audit event or Redis cache invalidation. |
+| `PATCH` | `/api/v1/astrologer-panel/availability` | `astrologer-panel.module.ts` (`updateAvailability`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ASTROLOGER, ADMIN)` | **None** | `Astrologer`, `AstrologerAvailability` | `apps/web/src/app/astrologer-panel/page.tsx` | None | **Partially implemented** | **DoS Risk**: no Zod validation (`slotMinutes <= 0` loops infinitely in `GET /astrologers/:id/slots`); misses `dayOfWeek` `0..6`, `HH:MM`, and `start < end` checks. |
+| `POST` | `/api/v1/astrologer-panel/sessions/:sessionId/remedies` | `astrologer-panel.module.ts` (`prescribeRemedies`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ASTROLOGER, ADMIN)` | **None** | `ConsultationSession` | `apps/web/src/app/astrologer-panel/page.tsx` | None | **Partially implemented** | **IDOR & Validation flaws**: does not verify `:sessionId` belongs to caller's astrologer profile; no Zod pipe; unhandled Prisma `P2025` (`500`); emits no notification/WS event. |
+
+---
+
+### 2.11 Admin Portal (`7` Endpoints)
+
+Controller: `apps/api/src/modules/admin/admin.module.ts` (`AdminController`, inline Prisma)
+
+| Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `GET` | `/api/v1/admin/analytics` | `admin.module.ts` (`getAnalytics`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | None | `User`, `Booking`, `Payment`, `Refund`, `AdminAuditLog` | `admin/page.tsx`, `admin/reports/page.tsx`, `admin/audit-logs/page.tsx` | `api.spec.ts` (403/200 RBAC) | **Partially implemented** | Missing time-series revenue arrays, format mix counts, open tickets, active sessions (admin UI renders fake chart bars/series locally). |
+| `GET` | `/api/v1/admin/customers` | `admin.module.ts` (`listCustomers`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | Query `page`, `limit` (`normalizePagination`) | `User`, `Role`, `Wallet` | `admin/customers/page.tsx`, `admin/wallets/page.tsx` | None | **Partially implemented** | Missing server-side `search`, `role`, and `status` (`isActive`) filters (`admin/customers` filters current page only). |
+| `GET` | `/api/v1/admin/bookings` | `admin.module.ts` (`listBookings`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | None | `Booking`, `User`, `Service`, `Astrologer`, `ConsultationSession` | `admin/bookings/page.tsx`, `admin/consultations/page.tsx`, `admin/reports/page.tsx` | None | **Partially implemented** | Hardcoded `take: 50`; missing pagination (`page`, `limit`), `status`, `format`, and `search` filters. |
+| `GET` | `/api/v1/admin/payments` | `admin.module.ts` (`listPayments`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | None | `Payment`, `User`, `Refund` | `admin/payments/page.tsx`, `admin/refunds/page.tsx` | None | **Partially implemented** | Hardcoded `take: 50`; missing pagination (`page`, `limit`), `status`, and `search` filters. |
+| `POST` | `/api/v1/admin/refunds` | `admin.module.ts` (`processRefund`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | `processRefundSchema` | `Payment` (locked), `Refund`, `Wallet`, `WalletTransaction`, `AdminAuditLog` | `admin/refunds/page.tsx` | `booking-wallet.spec.ts` (partial refund cap + idempotency) | **Partially implemented** | Credits internal wallet only (no external Razorpay/Stripe refund API call); `idempotencyKey` optional & Phase 2A.1 `Refund.idempotencyKey` / `refundTarget` DB fields not wired by controller yet; audit log omits `beforeJson` and `ipAddress`. |
+| `POST` | `/api/v1/admin/services` | `admin.module.ts` (`upsertService`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | `upsertServiceSchema` | `Service`, `AdminAuditLog` | `admin/services/page.tsx` | None | **Partially implemented** | **Cache Bug**: does not invalidate Redis `services:list:*`; audit log omits `beforeJson` & `ipAddress`. |
+| `PATCH` | `/api/v1/admin/services/:id/toggle` | `admin.module.ts` (`toggleService`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | None | `Service`, `AdminAuditLog` | `admin/services/page.tsx` | None | **Partially implemented** | **Cache + UI Bug**: does not invalidate Redis `services:list:*`; admin portal refreshes via public `GET /services`, hiding deactivated services; audit log omits `ipAddress`. |
+
+---
+
+## 3. WebSocket Gateway Inventory (`apps/api/src/websocket/consultations.gateway.ts`)
+
+Namespace: `/consultations` | Handshake Auth: JWT verified from `handshake.auth.token` or `handshake.headers.authorization`.
+
+| Event Name | Direction | Payload | Auth & Room Check | Backend Action | Frontend Consumer | Status | Limitations / Remaining Work |
+|---|---|---|---|---|---|---|---|
+| `session:join` | Client -> Server | `{ sessionId }` | Verified JWT; calls `consultationsService.getSession` (participant/admin check) | Joins Socket.IO room `payload.sessionId`, updates `lastHeartbeatAt`, broadcasts `session:presence` | `consultation/[id]/page.tsx`, `call/page.tsx` | **Partially implemented** | Room split bug when one peer passes `bookingId` (`astrologer-panel`) while the other passes `session.id`; silently swallows heartbeat failures. |
+| `session:message` | Client -> Server | `{ sessionId, content, messageType? }` | Verified JWT; calls `saveMessage` | Persists `ConsultationMessage` and broadcasts `session:message` to room `sessionId` | `consultation/[id]/page.tsx`, `call/page.tsx` | **Partially implemented** | Fails `404` if `bookingId` passed; no Zod/length validation; allows `CUSTOMER` to supply `REMEDY`/`SYSTEM`; does not check room membership prior to save. |
+| `session:typing` | Client -> Server | `{ sessionId, isTyping }` | Checks `client.rooms.has(payload.sessionId)` | Broadcasts `session:typing` to other peers in room | `consultation/[id]/page.tsx` | **Fully implemented** | Room membership check and peer relay work cleanly. |
+| `session:reconnect` | Client -> Server | `{ sessionId }` | Verified JWT; calls `getSession` | Joins room `payload.sessionId` and emits `session:state` snapshot to caller | Not explicitly emitted (`connect` sends `session:join`) | **Implemented but not connected** | Frontend reconnects using `session:join` + REST fetch instead of emitting `session:reconnect`. |
+| `session:tick` | Server -> Room | Defined in `API_CONTRACTS.md` | — | Per-minute/second wallet billing tick + low-balance warning + auto-end | Needed by `consultation/[id]` & `call` | **Missing** | Must be added for real-time balance enforcement and auto-termination. |
+| `session:end` | Server -> Room | Defined in `API_CONTRACTS.md` | — | Broadcast final settlement & close room to peers on REST/force end | Needed by `consultation/[id]` & `call` | **Missing** | Remote peer currently stays unaware when other party ends via `POST /consultations/:id/end`. |
+
+---
+
+## 4. Complete List of Missing REST Endpoints (`42` Endpoints)
+
+1. `GET /api/v1/platform/config` — Public platform configuration (`maintenanceMode`, `maintenanceBanner`, `minRechargeInr`, `freeTrialEnabled`, recharge packs & promo rules).
+2. `PATCH /api/v1/users/me/notifications/read-all` — Mark all authenticated user notifications as read.
+3. `GET /api/v1/wallet/auto-recharge` — Fetch user auto-recharge configuration (`AutoRechargeConfig` added locally in Phase 2A.1 schema).
+4. `PUT /api/v1/wallet/auto-recharge` — Save/update user auto-recharge configuration.
+5. `POST /api/v1/support/tickets` — Submit customer support ticket (`SupportTicket` added locally in Phase 2A.1 schema).
 6. `GET /api/v1/support/tickets` — List authenticated customer's support tickets.
-7. `GET /api/v1/admin/tickets` — List & filter all support tickets (Admin).
-8. `PATCH /api/v1/admin/tickets/:id` — Update ticket status & admin reply (Admin).
-9. `GET /api/v1/astrology/kundli/:id` — Fetch saved Kundli report JSON by ID (owner-scoped).
+7. `GET /api/v1/admin/tickets` — List & filter all support tickets (`ADMIN`).
+8. `PATCH /api/v1/admin/tickets/:id` — Update ticket status & admin reply (`ADMIN`).
+9. `GET /api/v1/astrology/kundli/:id` — Fetch single saved Kundli report JSON by ID (owner-scoped).
 10. `GET /api/v1/astrology/tarot` — List authenticated user's Tarot reading history.
 11. `GET /api/v1/astrology/pooja` — List authenticated user's Pooja Sankalp orders.
-12. `POST /api/v1/astrology/dossiers` — Order paid personalized Vedic Dossier (`DOSSIER` category).
+12. `POST /api/v1/astrology/dossiers` — Order paid personalized Vedic Dossier (`DOSSIER` category; `DossierOrder` added locally in Phase 2A.1 schema).
 13. `GET /api/v1/astrology/dossiers` — List authenticated user's Dossier orders.
-14. `POST /api/v1/consultations/:id/pause` — Pause active consultation timer & billing.
-15. `POST /api/v1/consultations/:id/resume` — Resume paused consultation timer & billing.
+14. `POST /api/v1/consultations/:id/pause` — Pause active consultation timer & billing (`pausedAt` added locally in Phase 2A.1 schema).
+15. `POST /api/v1/consultations/:id/resume` — Resume paused consultation timer & billing (`totalPausedSeconds` added locally in Phase 2A.1 schema).
 16. `GET /api/v1/astrologer-panel/bookings` — Paginated & filtered Acharya bookings queue.
 17. `PATCH /api/v1/astrologer-panel/profile` — Update Acharya profile & per-minute tariffs.
 18. `PATCH /api/v1/astrologer-panel/bookings/:id/status` — Mark booking completed / no-show / in-progress.
-19. `GET /api/v1/astrologer-panel/payouts` — List Acharya settlement payout requests & withdrawable balance.
+19. `GET /api/v1/astrologer-panel/payouts` — List Acharya settlement payout requests & withdrawable balance (`AstrologerPayout` added locally in Phase 2A.1 schema).
 20. `POST /api/v1/astrologer-panel/payouts` — Submit settlement payout request.
-21. `PATCH /api/v1/admin/customers/:id/status` — Suspend / activate customer account + revoke sessions.
-22. `PATCH /api/v1/admin/astrologers/:id` — Governance override of astrologer presence, verification, bio, rates.
+21. `PATCH /api/v1/admin/customers/:id/status` — Suspend / activate customer account + revoke active sessions.
+22. `PATCH /api/v1/admin/astrologers/:id` — Governance override of astrologer presence, verification status, bio, rates.
 23. `GET /api/v1/admin/services` — List all catalog services including inactive (`isActive: false`).
 24. `PATCH /api/v1/admin/bookings/:id/status` — Admin booking status override with slot/hold/history safety.
 25. `GET /api/v1/admin/consultations` — List consultation sessions with telemetry & moderator flags.
 26. `POST /api/v1/admin/consultations/:id/force-end` — Force-close stuck/flagged live session with atomic settlement.
-27. `PATCH /api/v1/admin/consultations/:id/moderation` — Attach moderator note & safety flag to session.
+27. `PATCH /api/v1/admin/consultations/:id/moderation` — Attach moderator note & safety flag to session (`isFlagged`/`moderatorNote` added locally in Phase 2A.1 schema).
 28. `POST /api/v1/admin/wallets/:userId/adjust` — Atomic `ADMIN_ADJUSTMENT` credit or debit.
-29. `GET /api/v1/admin/wallets/adjustments` — Paginated `ADMIN_ADJUSTMENT` transaction history.
+29. `GET /api/v1/admin/wallets/adjustments` — Paginated `ADMIN_ADJUSTMENT` ledger history.
 30. `GET /api/v1/admin/refunds` — Paginated refunds ledger.
 31. `GET /api/v1/admin/reviews` — List all reviews including `FLAGGED` and `HIDDEN`.
-32. `PATCH /api/v1/admin/reviews/:id/moderation` — Approve / flag / hide review & recalculate `ratingAvg`.
-33. `GET /api/v1/admin/notifications/broadcasts` — List platform notification broadcasts.
+32. `PATCH /api/v1/admin/reviews/:id/moderation` — Approve / flag / hide review & recalculate `Astrologer.ratingAvg`.
+33. `GET /api/v1/admin/notifications/broadcasts` — List platform notification broadcasts (`NotificationBroadcast` added locally in Phase 2A.1 schema).
 34. `POST /api/v1/admin/notifications/broadcast` — Dispatch broadcast to `ALL` / `SEEKERS` / `ASTROLOGER`.
 35. `GET /api/v1/admin/audit-logs` — Paginated & searchable `AdminAuditLog` explorer.
-36. `GET /api/v1/admin/settings` — Fetch global `PlatformSetting` configuration.
+36. `GET /api/v1/admin/settings` — Fetch global `PlatformSetting` configuration (`PlatformSetting` added locally in Phase 2A.1 schema).
 37. `PATCH /api/v1/admin/settings` — Update global `PlatformSetting` configuration.
-38. `GET /api/v1/admin/reports/export` — Export reconciliation CSV report.
+38. `GET /api/v1/admin/reports/export` — Export financial reconciliation CSV report.
 39. `GET /api/v1/admin/payouts` — List Acharya payout requests for settlement approval.
 40. `PATCH /api/v1/admin/payouts/:id` — Approve / mark settled / reject Acharya payout request.
 41. `GET /api/v1/admin/pooja-orders` — List customer Pooja Sankalp orders for Kashi operations.

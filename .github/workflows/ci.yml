@@ -68,8 +68,11 @@ jobs:
       - name: Generate Prisma Client
         run: bun run db:generate
 
-      - name: Push Prisma schema to CI PostgreSQL
-        run: cd apps/api && bunx prisma db push --skip-generate
+      - name: Deploy Prisma migrations to clean CI PostgreSQL
+        run: cd apps/api && bunx prisma migrate deploy && bunx prisma migrate deploy && bunx prisma migrate status
+
+      - name: Verify idempotent database seed on CI PostgreSQL
+        run: cd apps/api && bun run db:seed && bun run db:seed
 
       - name: Typecheck all workspaces
         run: bun run typecheck
@@ -77,12 +80,19 @@ jobs:
       - name: Lint all workspaces
         run: bun run lint
 
-      - name: Run unit and integration tests
+      - name: Run unit and integration tests (mocked DB/Redis)
         env:
           NODE_ENV: test
           SKIP_DB_CONNECT: 'true'
           SKIP_REDIS_CONNECT: 'true'
         run: bun run test
+
+      - name: Run real PostgreSQL migration and constraint tests
+        env:
+          NODE_ENV: test
+          SKIP_DB_CONNECT: 'false'
+          SKIP_REDIS_CONNECT: 'true'
+        run: cd apps/api && bun run test:db
 
       - name: Build all apps and packages
         run: bun run build

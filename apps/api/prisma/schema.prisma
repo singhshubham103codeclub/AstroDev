@@ -44,8 +44,10 @@ enum WalletTransactionType {
   CONSULTATION_DEBIT
   BOOKING_HOLD
   BOOKING_CAPTURE
+  BOOKING_RELEASE
   POOJA_DEBIT
   TAROT_DEBIT
+  DOSSIER_DEBIT
   REFUND_CREDIT
   ADMIN_ADJUSTMENT
 }
@@ -64,6 +66,65 @@ enum ServiceCategory {
   POOJA
   TAROT
   DOSSIER
+}
+
+enum AstrologerVerificationStatus {
+  VERIFIED
+  REVIEW
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+enum PayoutStatus {
+  PROCESSING
+  SETTLED
+  REJECTED
+}
+
+enum DossierOrderStatus {
+  PENDING
+  PROCESSING
+  DELIVERED
+  FAILED
+  CANCELLED
+}
+
+enum BroadcastAudience {
+  ALL
+  SEEKERS
+  ASTROLOGER
+}
+
+enum BroadcastChannel {
+  IN_APP
+  EMAIL
+  PUSH
+}
+
+enum BroadcastStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+enum PromoBonusType {
+  FLAT
+  PERCENT
+}
+
+enum RefundTarget {
+  WALLET
+  SOURCE_GATEWAY
+}
+
+enum ReviewModerationStatus {
+  VISIBLE
+  FLAGGED
+  HIDDEN
 }
 
 model Role {
@@ -102,16 +163,20 @@ model User {
   wallet             Wallet?
   walletTransactions WalletTransaction[]
   payments           Payment[]
-  refunds            Refund[]
-  bookings           Booking[]
-  birthProfiles      BirthProfile[]
-  kundliReports      KundliReport[]
-  tarotOrders        TarotOrder[]
-  poojaOrders        PoojaOrder[]
-  reviews            Review[]
-  notifications      Notification[]
-  auditLogs          AdminAuditLog[]
-  sentMessages       ConsultationMessage[]
+  refunds                Refund[]
+  bookings               Booking[]
+  birthProfiles          BirthProfile[]
+  kundliReports          KundliReport[]
+  tarotOrders            TarotOrder[]
+  poojaOrders            PoojaOrder[]
+  dossierOrders          DossierOrder[]
+  reviews                Review[]
+  notifications          Notification[]
+  notificationBroadcasts NotificationBroadcast[] @relation("BroadcastCreator")
+  auditLogs              AdminAuditLog[]
+  sentMessages           ConsultationMessage[]
+  autoRechargeConfig     AutoRechargeConfig?
+  supportTickets         SupportTicket[]
 
   @@index([roleId])
   @@index([deletedAt])
@@ -165,17 +230,20 @@ model Astrologer {
   chatRatePaisePerMin Int      @map("chat_rate_paise_per_min")
   audioRatePaisePerMin Int     @map("audio_rate_paise_per_min")
   videoRatePaisePerMin Int     @map("video_rate_paise_per_min")
-  ratingAvg           Float    @default(4.9) @map("rating_avg")
-  totalConsultations  Int      @default(0) @map("total_consultations")
-  isOnline            Boolean  @default(true) @map("is_online")
-  createdAt           DateTime @default(now()) @map("created_at")
-  updatedAt           DateTime @updatedAt @map("updated_at")
+  ratingAvg           Float                        @default(4.9) @map("rating_avg")
+  totalConsultations  Int                          @default(0) @map("total_consultations")
+  isOnline            Boolean                      @default(true) @map("is_online")
+  verifiedStatus      AstrologerVerificationStatus @default(VERIFIED) @map("verified_status")
+  createdAt           DateTime                     @default(now()) @map("created_at")
+  updatedAt           DateTime                     @updatedAt @map("updated_at")
 
   availability AstrologerAvailability[]
   bookingSlots BookingSlot[]
   bookings     Booking[]
   sessions     ConsultationSession[]
+  payouts      AstrologerPayout[]
 
+  @@index([verifiedStatus, isOnline])
   @@map("astrologers")
 }
 
@@ -209,8 +277,9 @@ model Service {
   createdAt       DateTime        @default(now()) @map("created_at")
   updatedAt       DateTime        @updatedAt @map("updated_at")
 
-  bookings    Booking[]
-  poojaOrders PoojaOrder[]
+  bookings      Booking[]
+  poojaOrders   PoojaOrder[]
+  dossierOrders DossierOrder[]
 
   @@index([category, isActive])
   @@map("services")
@@ -252,6 +321,7 @@ model Booking {
   isInstant        Boolean            @default(false) @map("is_instant")
   isFreeTrial      Boolean            @default(false) @map("is_free_trial")
   estimatedPaise   Int                @map("estimated_paise")
+  holdPaise        Int                @default(0) @map("hold_paise")
   idempotencyKey   String?            @unique @map("idempotency_key")
   notes            String?
   cancellationNote String?            @map("cancellation_note")
@@ -259,13 +329,15 @@ model Booking {
   createdAt        DateTime           @default(now()) @map("created_at")
   updatedAt        DateTime           @updatedAt @map("updated_at")
 
-  slot          BookingSlot?
-  statusHistory BookingStatusHistory[]
-  session       ConsultationSession?
-  reviews       Review[]
+  slot           BookingSlot?
+  statusHistory  BookingStatusHistory[]
+  session        ConsultationSession?
+  reviews        Review[]
+  supportTickets SupportTicket[]
 
   @@index([userId, status])
   @@index([astrologerId, scheduledStartAt])
+  @@index([status, createdAt])
   @@map("bookings")
 }
 
@@ -293,19 +365,25 @@ model ConsultationSession {
   status          ConsultationStatus @default(SCHEDULED)
   roomId          String             @unique @map("room_id")
   ratePaisePerMin Int                @map("rate_paise_per_min")
-  startedAt       DateTime?          @map("started_at")
-  endedAt         DateTime?          @map("ended_at")
-  lastHeartbeatAt DateTime?          @map("last_heartbeat_at")
-  billedSeconds   Int                @default(0) @map("billed_seconds")
-  totalChargedPaise Int              @default(0) @map("total_charged_paise")
-  remediesJson    Json?              @map("remedies_json")
-  summaryNote     String?            @map("summary_note")
-  createdAt       DateTime           @default(now()) @map("created_at")
-  updatedAt       DateTime           @updatedAt @map("updated_at")
+  startedAt          DateTime?          @map("started_at")
+  endedAt            DateTime?          @map("ended_at")
+  pausedAt           DateTime?          @map("paused_at")
+  totalPausedSeconds Int                @default(0) @map("total_paused_seconds")
+  freeTrialSeconds   Int                @default(0) @map("free_trial_seconds")
+  lastHeartbeatAt    DateTime?          @map("last_heartbeat_at")
+  billedSeconds      Int                @default(0) @map("billed_seconds")
+  totalChargedPaise  Int                @default(0) @map("total_charged_paise")
+  isFlagged          Boolean            @default(false) @map("is_flagged")
+  moderatorNote      String?            @map("moderator_note")
+  remediesJson       Json?              @map("remedies_json")
+  summaryNote        String?            @map("summary_note")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
 
   messages ConsultationMessage[]
 
   @@index([status])
+  @@index([isFlagged, status])
   @@map("consultation_sessions")
 }
 
@@ -410,13 +488,16 @@ model Refund {
   user            User     @relation(fields: [userId], references: [id])
   amountPaise     Int      @map("amount_paise")
   reason          String
-  status          String   @default("PROCESSED")
-  gatewayRefundId String?  @map("gateway_refund_id")
-  processedBy     String?  @map("processed_by")
-  createdAt       DateTime @default(now()) @map("created_at")
-  updatedAt       DateTime @updatedAt @map("updated_at")
+  status          String       @default("PROCESSED")
+  refundTarget    RefundTarget @default(WALLET) @map("refund_target")
+  gatewayRefundId String?      @map("gateway_refund_id")
+  idempotencyKey  String?      @unique @map("idempotency_key")
+  processedBy     String?      @map("processed_by")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
 
   @@index([userId, createdAt])
+  @@index([paymentId])
   @@map("refunds")
 }
 
@@ -439,6 +520,7 @@ model BirthProfile {
 
   bookings      Booking[]
   kundliReports KundliReport[]
+  dossierOrders DossierOrder[]
 
   @@index([userId, deletedAt])
   @@map("birth_profiles")
@@ -507,6 +589,7 @@ model TarotOrder {
 
 model PoojaOrder {
   id               String   @id @default(cuid())
+  orderCode        String   @unique @default(cuid()) @map("order_code")
   userId           String   @map("user_id")
   user             User     @relation(fields: [userId], references: [id])
   serviceId        String   @map("service_id")
@@ -517,41 +600,56 @@ model PoojaOrder {
   specialIntention String?  @map("special_intention")
   amountPaise      Int      @map("amount_paise")
   status           String   @default("CONFIRMED")
+  idempotencyKey   String?  @unique @map("idempotency_key")
+  livestreamUrl    String?  @map("livestream_url")
+  prasadTrackingId String?  @map("prasad_tracking_id")
+  deliveryAddress  String?  @map("delivery_address")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 
   @@index([userId, createdAt])
+  @@index([status, createdAt])
   @@map("pooja_orders")
 }
 
 model Review {
-  id         String   @id @default(cuid())
-  userId     String   @map("user_id")
-  user       User     @relation(fields: [userId], references: [id])
-  bookingId  String?  @map("booking_id")
-  booking    Booking? @relation(fields: [bookingId], references: [id])
-  rating     Int
-  topic      String
-  comment    String
-  isVerified Boolean  @default(true) @map("is_verified")
-  isPublished Boolean @default(true) @map("is_published")
-  createdAt  DateTime @default(now()) @map("created_at")
+  id               String                 @id @default(cuid())
+  userId           String                 @map("user_id")
+  user             User                   @relation(fields: [userId], references: [id])
+  bookingId        String?                @map("booking_id")
+  booking          Booking?               @relation(fields: [bookingId], references: [id])
+  rating           Int
+  topic            String
+  comment          String
+  format           ConsultationFormat?
+  isVerified       Boolean                @default(true) @map("is_verified")
+  isPublished      Boolean                @default(true) @map("is_published")
+  moderationStatus ReviewModerationStatus @default(VISIBLE) @map("moderation_status")
+  moderatedBy      String?                @map("moderated_by")
+  moderatedAt      DateTime?              @map("moderated_at")
+  createdAt        DateTime               @default(now()) @map("created_at")
 
+  @@unique([userId, bookingId])
   @@index([isPublished, createdAt])
+  @@index([moderationStatus, createdAt])
   @@map("reviews")
 }
 
 model Notification {
-  id        String    @id @default(cuid())
-  userId    String    @map("user_id")
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  title     String
-  body      String
-  channel   String    @default("IN_APP")
-  readAt    DateTime? @map("read_at")
-  createdAt DateTime  @default(now()) @map("created_at")
+  id          String                 @id @default(cuid())
+  userId      String                 @map("user_id")
+  user        User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  broadcastId String?                @map("broadcast_id")
+  broadcast   NotificationBroadcast? @relation(fields: [broadcastId], references: [id], onDelete: SetNull)
+  title       String
+  body        String
+  channel     String                 @default("IN_APP")
+  readAt      DateTime?              @map("read_at")
+  createdAt   DateTime               @default(now()) @map("created_at")
 
   @@index([userId, readAt])
+  @@index([userId, createdAt])
+  @@index([broadcastId])
   @@map("notifications")
 }
 
@@ -569,5 +667,147 @@ model AdminAuditLog {
 
   @@index([actorId, createdAt])
   @@index([entityType, entityId])
+  @@index([action, createdAt])
   @@map("admin_audit_logs")
+}
+
+model AutoRechargeConfig {
+  id             String   @id @default(cuid())
+  userId         String   @unique @map("user_id")
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  enabled        Boolean  @default(false)
+  thresholdPaise Int      @default(10000) @map("threshold_paise")
+  topupPaise     Int      @default(49900) @map("topup_paise")
+  paymentMethod  String   @default("UPI") @map("payment_method")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@map("auto_recharge_configs")
+}
+
+model SupportTicket {
+  id         String       @id @default(cuid())
+  ticketCode String       @unique @default(cuid()) @map("ticket_code")
+  userId     String?      @map("user_id")
+  user       User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  fullName   String       @map("full_name")
+  mobile     String
+  category   String
+  bookingRef String?      @map("booking_ref")
+  bookingId  String?      @map("booking_id")
+  booking    Booking?     @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  message    String
+  status     TicketStatus @default(OPEN)
+  adminReply String?      @map("admin_reply")
+  resolvedBy String?      @map("resolved_by")
+  resolvedAt DateTime?    @map("resolved_at")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@index([bookingId])
+  @@map("support_tickets")
+}
+
+model AstrologerPayout {
+  id               String       @id @default(cuid())
+  payoutCode       String       @unique @default(cuid()) @map("payout_code")
+  astrologerId     String       @map("astrologer_id")
+  astrologer       Astrologer   @relation(fields: [astrologerId], references: [id])
+  amountPaise      Int          @map("amount_paise")
+  commissionPaise  Int          @default(0) @map("commission_paise")
+  netAmountPaise   Int          @map("net_amount_paise")
+  bankLabel        String       @map("bank_label")
+  status           PayoutStatus @default(PROCESSING)
+  gatewayReference String?      @map("gateway_reference")
+  failureReason    String?      @map("failure_reason")
+  idempotencyKey   String?      @unique @map("idempotency_key")
+  processedBy      String?      @map("processed_by")
+  processedAt      DateTime?    @map("processed_at")
+  createdAt        DateTime     @default(now()) @map("created_at")
+  updatedAt        DateTime     @updatedAt @map("updated_at")
+
+  @@index([astrologerId, status, createdAt])
+  @@index([status, createdAt])
+  @@map("astrologer_payouts")
+}
+
+model PlatformSetting {
+  id                        String   @id @default("global")
+  platformCommissionPercent Int      @default(20) @map("platform_commission_percent")
+  gstPercent                Int      @default(18) @map("gst_percent")
+  minRechargeInr            Int      @default(199) @map("min_recharge_inr")
+  freeTrialEnabled          Boolean  @default(true) @map("free_trial_enabled")
+  maintenanceBanner         String   @default("") @map("maintenance_banner")
+  maintenanceMode           Boolean  @default(false) @map("maintenance_mode")
+  updatedBy                 String?  @map("updated_by")
+  createdAt                 DateTime @default(now()) @map("created_at")
+  updatedAt                 DateTime @updatedAt @map("updated_at")
+
+  @@map("platform_settings")
+}
+
+model NotificationBroadcast {
+  id             String            @id @default(cuid())
+  broadcastCode  String            @unique @default(cuid()) @map("broadcast_code")
+  title          String
+  body           String
+  audience       BroadcastAudience @default(ALL)
+  channel        BroadcastChannel  @default(IN_APP)
+  recipientCount Int               @default(0) @map("recipient_count")
+  status         BroadcastStatus   @default(SENT)
+  createdBy      String            @map("created_by")
+  creator        User              @relation("BroadcastCreator", fields: [createdBy], references: [id])
+  sentAt         DateTime          @default(now()) @map("sent_at")
+  createdAt      DateTime          @default(now()) @map("created_at")
+  updatedAt      DateTime          @updatedAt @map("updated_at")
+
+  notifications Notification[]
+
+  @@index([createdAt])
+  @@index([createdBy, createdAt])
+  @@map("notification_broadcasts")
+}
+
+model DossierOrder {
+  id             String             @id @default(cuid())
+  orderCode      String             @unique @default(cuid()) @map("order_code")
+  userId         String             @map("user_id")
+  user           User               @relation(fields: [userId], references: [id])
+  serviceId      String             @map("service_id")
+  service        Service            @relation(fields: [serviceId], references: [id])
+  birthProfileId String?            @map("birth_profile_id")
+  birthProfile   BirthProfile?      @relation(fields: [birthProfileId], references: [id], onDelete: SetNull)
+  subjectName    String             @map("subject_name")
+  birthSnapshot  Json               @map("birth_snapshot")
+  status         DossierOrderStatus @default(PENDING)
+  amountPaise    Int                @map("amount_paise")
+  pdfStorageKey  String?            @map("pdf_storage_key")
+  idempotencyKey String?            @unique @map("idempotency_key")
+  deliveredAt    DateTime?          @map("delivered_at")
+  createdAt      DateTime           @default(now()) @map("created_at")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+
+  @@index([userId, createdAt])
+  @@index([serviceId, status])
+  @@map("dossier_orders")
+}
+
+model PromoCode {
+  id             String         @id @default(cuid())
+  code           String         @unique
+  description    String?
+  minAmountPaise Int            @map("min_amount_paise")
+  bonusType      PromoBonusType @map("bonus_type")
+  bonusValue     Int            @map("bonus_value")
+  maxBonusPaise  Int?           @map("max_bonus_paise")
+  isActive       Boolean        @default(true) @map("is_active")
+  validUntil     DateTime?      @map("valid_until")
+  maxRedemptions Int?           @map("max_redemptions")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+
+  @@index([isActive, validUntil])
+  @@map("promo_codes")
 }

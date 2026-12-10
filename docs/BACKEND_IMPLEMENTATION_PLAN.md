@@ -1,170 +1,127 @@
 # AstroDev — Backend Implementation, Database, Integration & Security Audit Plan
 
-> **Phase 2 Master Plan** | Audited Date: 2026-12-07 | Strict Audit Mode (zero code/schema edits performed during audit)
+> **Last Verified**: `2026-12-11` | **Committed Baseline**: `bad373dbb7d161c8eebf09e6ac65fe0ef7e57bb4` | **Local Tree State**: Phase 2A.1 database/migration/seed/test work is staged locally (uncommitted) while source/API/frontend code remains at `bad373d`.
+> *(Documentation audit mode: only Markdown files were updated; pre-existing TypeScript build errors in uncommitted spec files are reported as blockers rather than hot-fixed.)*
 
 ---
 
-## 1. Database & Prisma Audit (`apps/api/prisma/schema.prisma`)
+## 1. Database & Prisma Audit (`apps/api/prisma/`)
 
-### 1.1 Existing Schema Assessment
-The current Prisma schema (`apps/api/prisma/schema.prisma`) defines **26 models** matching `docs/DATABASE.md`:
-`Role`, `User`, `UserSession`, `OtpVerification`, `Astrologer`, `AstrologerAvailability`, `Service`, `BookingSlot`, `Booking`, `BookingStatusHistory`, `ConsultationSession`, `ConsultationMessage`, `Wallet`, `WalletTransaction`, `Payment`, `PaymentWebhookEvent`, `Refund`, `BirthProfile`, `KundliReport`, `Horoscope`, `PanchangEntry`, `TarotOrder`, `PoojaOrder`, `Review`, `Notification`, `AdminAuditLog`.
+### 1.1 Schema & Migration Progression (`bad373d` -> Current Working Tree)
 
-`prisma validate` passes cleanly, **however** six structural gaps prevent production deployment and full frontend parity:
-
-### 1.2 Critical Migration Gap
-- **`apps/api/prisma/migrations/` does NOT exist.** CI currently runs `bunx prisma db push --skip-generate`, whereas `apps/api/package.json` `"db:migrate": "prisma migrate deploy"` requires checked-in SQL migrations. Production deployments cannot rely on `db push`.
-
-### 1.3 Missing Models (7 Required)
-
-| Model (Table) | Required By | Key Fields & Relations | Constraints & Indexes |
+| Artifact | Committed `HEAD` (`bad373d`) | Current Working Tree (`2026-12-11`, Uncommitted Phase 2A.1) | Remaining Gap |
 |---|---|---|---|
-| `AutoRechargeConfig` (`auto_recharge_configs`) | `apps/web/src/app/wallet/page.tsx` | `id`, `userId` (1:1 `User`), `enabled`, `thresholdPaise`, `topupPaise`, `paymentMethod` | `@unique([userId])` |
-| `SupportTicket` (`support_tickets`) | `apps/web/src/app/help/page.tsx`, `apps/admin/src/app/tickets/page.tsx` | `id`, `ticketCode`, `userId?` (`User`), `fullName`, `mobile`, `category`, `bookingRef?`, `bookingId?`, `message`, `status` (`TicketStatus`), `adminReply?`, `resolvedBy?`, `resolvedAt?` | `@unique([ticketCode])`, `@@index([userId, createdAt])`, `@@index([status, createdAt])` |
-| `AstrologerPayout` (`astrologer_payouts`) | `apps/web/src/app/astrologer-panel/page.tsx` | `id`, `payoutCode`, `astrologerId` (`Astrologer`), `amountPaise`, `commissionPaise`, `netAmountPaise`, `bankLabel`, `status` (`PayoutStatus`), `gatewayReference?`, `failureReason?`, `idempotencyKey?`, `processedBy?`, `processedAt?` | `@unique([payoutCode])`, `@unique([idempotencyKey])`, `@@index([astrologerId, status, createdAt])` |
-| `PlatformSetting` (`platform_settings`) | `apps/admin/src/app/settings/page.tsx`, runtime config | `id` (`"global"`), `platformCommissionPercent`, `gstPercent`, `minRechargeInr`, `freeTrialEnabled`, `maintenanceBanner`, `maintenanceMode`, `updatedBy?` | Single-row config table |
-| `NotificationBroadcast` (`notification_broadcasts`) | `apps/admin/src/app/notifications/page.tsx` | `id`, `broadcastCode`, `title`, `body`, `audience`, `channel`, `recipientCount`, `status`, `createdBy` (`User`), `sentAt` | `@unique([broadcastCode])`, `@@index([createdAt])` |
-| `DossierOrder` (`dossier_orders`) | `apps/web/src/app/services/page.tsx` (`DOSSIER` category) | `id`, `orderCode`, `userId` (`User`), `serviceId` (`Service`), `birthProfileId?` (`BirthProfile`), `subjectName`, `birthSnapshot` (`Json`), `status`, `amountPaise`, `pdfStorageKey?`, `idempotencyKey?`, `deliveredAt?` | `@unique([orderCode])`, `@unique([idempotencyKey])`, `@@index([userId, createdAt])` |
-| `PromoCode` (`promo_codes`) | `apps/web/src/app/wallet/page.tsx` (replaces hardcoded promos) | `id`, `code`, `minAmountPaise`, `bonusType`, `bonusValue`, `maxBonusPaise`, `isActive`, `validUntil?`, `maxRedemptions?` | `@unique([code])`, `@@index([isActive, validUntil])` |
-
-### 1.4 Missing Fields, Constraints & Indexes on Existing Models
-
-| Model | Missing Elements & Rationale |
-|---|---|
-| `Astrologer` | Add `verifiedStatus String @default("VERIFIED")` (`VERIFIED \| REVIEW`, used by `apps/admin/src/app/astrologers`). |
-| `Booking` | Add `holdPaise Int @default(0)` (decouples cancellation release & settlement from mutable astrologer rate). |
-| `BookingSlot` | **Critical Anti-Double-Booking Constraint**: `@@unique([astrologerId, slotStartUtc])` only guards identical start timestamps, NOT overlapping ranges (`10:00–10:30` vs `10:15–10:45`). Add raw SQL migration: `CREATE EXTENSION IF NOT EXISTS btree_gist;` and `ALTER TABLE booking_slots ADD CONSTRAINT booking_slots_no_overlap EXCLUDE USING gist (astrologer_id WITH =, tstzrange(slot_start_utc, slot_end_utc, '[)') WITH &&) WHERE (is_reserved = true);`. |
-| `ConsultationSession` | Add `pausedAt DateTime?`, `totalPausedSeconds Int @default(0)`, `freeTrialSeconds Int @default(0)`, `isFlagged Boolean @default(false)`, `moderatorNote String?`. |
-| `Wallet` | Add SQL `CHECK` constraints via migration: `CHECK (balance_paise >= 0 AND locked_paise >= 0 AND balance_paise >= locked_paise)`. |
-| `WalletTransactionType` | Add `DOSSIER_DEBIT` and `BOOKING_RELEASE` (avoid overloading `BOOKING_HOLD` with `amountPaise: 0` on cancellations). |
-| `Refund` | Add `idempotencyKey String? @unique`, `refundTarget String @default("WALLET")` (`WALLET \| SOURCE_GATEWAY`). |
-| `PoojaOrder` | Add `orderCode String @unique`, `idempotencyKey String? @unique`, `livestreamUrl String?`, `prasadTrackingId String?`, `deliveryAddress String?`. |
-| `Review` | Add `moderationStatus String @default("VISIBLE")` (`VISIBLE \| FLAGGED \| HIDDEN`), `format ConsultationFormat?`, `moderatedBy String?`, `moderatedAt DateTime?`, and `@@unique([userId, bookingId])` (PostgreSQL allows multiple NULLs when `bookingId` is omitted). |
-| `Notification` | Add `broadcastId String?` (`NotificationBroadcast` optional FK) and `@@index([userId, createdAt])`. |
-| `AdminAuditLog` | Add `@@index([action, createdAt])`. |
+| **Prisma Schema Models** | `26` models | **`33` models, `17` enums** (adds `AutoRechargeConfig`, `SupportTicket`, `AstrologerPayout`, `PlatformSetting`, `NotificationBroadcast`, `DossierOrder`, `PromoCode`, plus `Booking.holdPaise`, `Booking.idempotencyKey`, `ConsultationSession.pausedAt` / `totalPausedSeconds` / `freeTrialSeconds` / `isFlagged` / `moderatorNote`, `Astrologer.verifiedStatus`, `Review.moderationStatus` / `format` / `@@unique([userId, bookingId])`, `PoojaOrder.idempotencyKey` / `livestreamUrl` / `prasadTrackingId` / `deliveryAddress`, `Refund.refundTarget` / `idempotencyKey`, `Notification.broadcastId`) | None of the NestJS services, controllers, `@astrodev/validations` Zod schemas, or frontends wire the new Phase 2A.1 models/columns yet (`WalletTransactionType.BOOKING_RELEASE` & `DOSSIER_DEBIT` were added in `@astrodev/types`, while the 10 new Prisma enums are not exported yet). |
+| **SQL Migrations** | No `migrations/` directory (CI used `prisma db push`) | `apps/api/prisma/migrations/migration_lock.toml` + `20261207180000_init/migration.sql` (full DDL + custom `btree_gist`, `"astrodev_utc_tstzrange"`, `booking_slots_valid_range_check`, `booking_slots_no_overlap_excl`, and 3 `wallets` `CHECK` constraints) | Uncommitted locally; **not yet applied or verified against a live PostgreSQL 16 server locally**. Also missing staging/production baselining runbook if upgrading an existing `db push` database. |
+| **Catalog Seed (`seed.ts`)** | Seeded 3 roles, 1 astrologer, 3 consultations, **2** poojas (`0` dossiers) | Seeds 3 roles, astrologer + 7-day availability, optional demo seeker, **13 services** (`3` consultations, **`6` poojas**, **`3` dossiers**, `1` tarot), today's Panchang, `2` reviews, `PlatformSetting` (`global`), and `PromoCode`s (`WELCOME100`, `VEDIC150`) | Minor pricing discrepancy: `navagraha-shanti-pooja` seeded at `310000` paise (`₹3,100`) vs `710000` (`₹7,100`) in `apps/web` fallback data. |
+| **Migration / PG Test Specs** | None | Added `schema-migration.spec.ts` (`4` offline tests pass) and `database.pg.spec.ts` (`6` PG tests) | **P0 Blocker**: Both new spec files contain `3` strict-TypeScript `noUncheckedIndexedAccess` errors (`database.pg.spec.ts:174,175`, `schema-migration.spec.ts:161`) causing `@astrodev/api` `typecheck`, `lint`, and `build` to fail. Live PG tests fail locally because PostgreSQL 16 is not installed/running in the sandbox. |
 
 ---
 
-## 2. External Production Integration Audit (Task 6)
+## 2. External Provider Integration Readiness Summary
 
-No development fallback adapter is classified as production-ready. Current status per domain:
+> **Policy**: Console fallbacks, static images, local-disk mocks, and logging-only worker stubs are classified strictly as development/scaffold adapters — never production-ready. Full details live in [INTEGRATIONS.md](./INTEGRATIONS.md).
 
-| Domain | Interface & Implementation (`apps/api/src/integrations/`) | Current Real Status | Development Fallback Behavior | Remaining Production Requirements |
-|---|---|---|---|---|
-| **Payment Gateway** | `PaymentGatewayProvider` / `HmacPaymentGatewayAdapter` | **Partial (Razorpay Order API only)** | Local synthetic `order_sandbox_*` + static `'astrodev-sandbox-secret'` HMAC when `ALLOW_DEV_SANDBOX_GATEWAY=true` in non-prod | (1) Align webhook payload parser to native Razorpay (`x-razorpay-event-id`, `payload.payment.entity`) & Stripe formats; (2) Call Razorpay `GET /v1/payments/:id` during `/verify` to confirm capture & amount; (3) Implement Razorpay `POST /v1/payments/:id/refund` in `AdminController.processRefund`; (4) Wire Razorpay Checkout JS SDK in `apps/web` (`wallet`, `consultation/[id]`). |
-| **SMS & OTP** | `SmsOtpProvider` / `ConsoleSmsOtpAdapter` | **Partial (MSG91 API scaffold without DLT template)** | Logs OTP to stdout & returns `devOtpPreview` in non-prod | Add India DLT `template_id` parameter for MSG91 (mandatory for Indian transactional SMS delivery), add Twilio/AWS SNS fallback if needed, add per-identifier throttling, and verify live credentials (`SMS_API_KEY`, `SMS_SENDER_ID`, `SMS_DLT_TEMPLATE_ID`). |
-| **Email** | `EmailProvider` / `ConsoleEmailAdapter` | **Partial (Resend API only)** | Logs subject/recipient to stdout in non-prod | `.env.example` lists `EMAIL_PROVIDER=smtp` + `SMTP_HOST/PORT/USER/PASS`, **but `ConsoleEmailAdapter` ONLY supports `resend` via `EMAIL_API_KEY` and ignores all `SMTP_*` variables!** Add `nodemailer` SMTP transport or align `.env.example` to `resend`/SES, plus HTML templates for bookings, refunds, tickets, and broadcasts. |
-| **Audio / Video RTC** | `RtcMediaProvider` / `RtcMediaAdapter` | **Scaffold / Unconfigured** | Returns `{ isConfigured: false, token: null, wsUrl: null }` in non-prod; fails `503` in prod | Custom manual HS256 JWT in `RtcMediaAdapter` is untested against LiveKit/Agora; install official `livekit-server-sdk` (or Agora token builder), implement room creation/end webhook hooks, and integrate `@livekit/components-react` / `livekit-client` in `apps/web/src/app/consultation/[id]/call/page.tsx` (currently shows static PNG for remote stream). |
-| **Astrology Engine** | `packages/utils/src/vedic-engine.ts` (`astronomy-engine`) | **Real local ephemeris math** | Deterministic VSOP87/ELP2000 + Lahiri Ayanamsa calculations run locally | Fix `AstrologyService.getPanchang` to forward selected city lat/lon/tz instead of Varanasi defaults; refine `Graha Maitri`/`Yoni` Ashtakoot tables; differentiate `horoscope` by `period` & sign; implement per-slug logic in `calculators/:slug`. |
-| **Object Storage** | `ObjectStorageProvider` / `LocalDiskStorageAdapter` | **Development local disk only** | Writes to `<cwd>/storage/` on local filesystem; fails `getMode() === 'unconfigured'` in production! | **S3/R2 transport is completely unimplemented!** `LocalDiskStorageAdapter` ignores `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, and `AstrologyService.buildKundliPdfBuffer` never calls `OBJECT_STORAGE_PROVIDER` or populates `pdfStorageKey`. Implement `@aws-sdk/client-s3` adapter + signed URLs/streaming. |
-| **Redis Caching** | `RedisService` (`apps/api/src/database/redis.service.ts`) | **Real `ioredis` wrapper (fail-open)** | Skips cleanly when `SKIP_REDIS_CONNECT=true` or offline | Add `del()` / pattern invalidation methods; invalidate `services:list:*` on Admin service updates; cache `platform:config` and `astrologer:primary`; add Redis session/user revocation keys; switch `ThrottlerModule` and Socket.IO to Redis adapters for multi-replica scaling. |
-| **BullMQ Background Jobs** | `JobsService` (`apps/api/src/jobs/jobs.module.ts`) & `apps/worker/src/main.ts` | **Scaffold / Logging Stub Only** | `JobsService` enqueues to `astrodev-notifications` & `astrodev-reconciliation` | **`apps/worker/src/main.ts` has NO Prisma or Integration dependencies and ONLY prints `console.log`!** Must wire Prisma + Email/SMS/Payment providers in `apps/worker` to actually dispatch notifications, reconcile gateway payments, generate/upload dossier PDFs, and run consultation heartbeat sweepers. |
-
----
-
-## 3. Security & Performance Audit Findings (Task 7)
-
-### 3.1 Prioritized Security Findings
-
-| Severity | Finding | File & Location | Impact | Required Fix |
-|---|---|---|---|---|
-| **CRITICAL** | **IDOR on `birthProfileId` in `createBooking`** | `apps/api/src/modules/bookings/bookings.service.ts:186-205` | Any authenticated attacker can attach another customer's `BirthProfile` ID and read victim birth date/time/coordinates inside `getSession`. | Query `birthProfile.findFirst({ where: { id: birthProfileId, userId, deletedAt: null } })`; throw `404`/`403` if absent. |
-| **CRITICAL** | **Concurrent Overlapping-Slot Double Booking under `READ COMMITTED`** | `apps/api/src/modules/bookings/bookings.service.ts:39-53` | Concurrent bookings for overlapping times (`10:00` and `10:15` for 30m) have different `slotStartUtc`, bypassing `@@unique` and both passing `findFirst`. | Add PostgreSQL `EXCLUDE USING gist` constraint on `booking_slots` + `pg_advisory_xact_lock` per `astrologerId`. |
-| **CRITICAL** | **Silent Billing Truncation & Unlimited Free Trial** | `apps/api/src/modules/consultations/consultations.service.ts:238-255`, `wallet.service.ts:459-461` | (1) `isFreeTrial` sets `ratePaisePerMin = 0` for entire session duration instead of 5m cap; (2) `settleConsultationInTx` caps debit to `available` balance, silently waiving large overruns; (3) No pause time subtraction. | Cap free trial at `300s`, enforce server `session:tick` auto-end on low balance, subtract `totalPausedSeconds`, and store any rare overrun debt explicitly. |
-| **CRITICAL** | **Double-Debit Vulnerability in `createPoojaOrder`** | `apps/api/src/modules/astrology/astrology.service.ts:253` | Generates `orderRef = crypto.randomUUID()` per request instead of client `idempotencyKey`. Double-clicks/retries debit wallet multiple times. | Require client `idempotencyKey` in `poojaOrderSchema` and enforce `@unique` constraint on `PoojaOrder.idempotencyKey`. |
-| **CRITICAL** | **IDOR & Unvalidated Remedies Prescription** | `apps/api/src/modules/astrologer-panel/astrologer-panel.module.ts:104-116` | Updates `consultationSession` by `:sessionId` without verifying `session.astrologerId === astrologer.id` and without Zod validation. | Add `prescribeRemediesSchema` + verify `session.astrologerId === astrologer.id`. |
-| **HIGH** | **Availability DoS & Paused-Day Bypass** | `apps/api/src/modules/astrologer-panel/astrologer-panel.module.ts:67`, `services/services.module.ts:81-122` | (1) Unvalidated `slotMinutes <= 0` causes infinite `while` loop DoS in `/slots`; (2) Setting day `isActive: false` causes `/slots` to fall back to `09:00-21:00` open slots; (3) `createBooking` never checks availability shifts. | Add Zod validation (`slotMinutes` 15..120, `start < end`), return `[]` on paused days, and validate booking times against active shifts. |
-| **HIGH** | **JWT Revocation Bypass & Broken Admin Logout** | `apps/api/src/common/guards/auth.guards.ts`, `auth.controller.ts:104`, `AdminProviders.tsx:103` | Logged-out or suspended users remain authenticated until 15m JWT expiry; `logout` requires valid JWT; Admin logout omits `credentials: 'include'` and body refresh token. | Make `/auth/logout` `@Public()`, check Redis revocation/suspension cache in `JwtAuthGuard`, send `credentials: 'include'` in Admin, add refresh-token reuse revocation. |
-| **HIGH** | **WebSocket Room Split & Missing Message Validation** | `apps/api/src/websocket/consultations.gateway.ts`, `consultations.service.ts:148`, `astrologer-panel/page.tsx:995` | `astrologer-panel` links to `/consultation/${booking.id}` while customer uses `session.id`. They join separate WS rooms, and `saveMessage` throws `404` on `bookingId`. `CUSTOMER` can spoof `REMEDY`/`SYSTEM` `messageType`. | Canonicalize WS room name to `session.id`, update `saveMessage` to accept `OR: [{ id }, { bookingId }]` and validate `ACTIVE` state & role-allowed `messageType`. |
-| **HIGH** | **IDOR on `POST /reviews` & `GET /astrology/kundli/:id/pdf`** | `apps/api/src/modules/reviews/reviews.module.ts:42`, `astrology.module.ts:44` | Any user can link any `bookingId` to fake verified reviews (`isVerified: true`); `@Public()` PDF download leaks user-owned birth charts if ID is known. | Verify `bookingId` ownership + `COMPLETED` + uniqueness on reviews; require owner/admin JWT for user-owned Kundli PDFs. |
-| **HIGH** | **Webhook Payload Mismatch & Unverified Payment Capture** | `apps/api/src/modules/wallet/wallet.service.ts:230-323` | Webhook expects custom JSON keys instead of Razorpay/Stripe format; `/verify` does not confirm payment status/amount via Razorpay API; `metadata` shape breaks frontend checkout modal. | Implement native provider webhook parsers (`payment.captured`, `payment.failed`, `refund.*`), add server-side payment status fetch, fix `checkoutConfig` contract. |
-| **MEDIUM** | **Missing Per-Route Throttling & In-Memory Store** | `apps/api/src/app.module.ts:29`, `auth.controller.ts` | Global `120 req/min` in-memory throttler allows OTP bombing, login brute force, and anonymous `POST /astrology/kundli` DB spam; fails across multiple API pods. | Configure Redis throttler storage; apply strict `@Throttle` on `/auth/otp/*`, `/auth/login`, `/astrology/kundli`, `/support/tickets`. |
-| **MEDIUM** | **Token Storage in `sessionStorage` & Unconditional `/auth/me`** | `apps/web/src/store/auth.store.ts`, `AdminProviders.tsx`, `Providers.tsx` | Storing bearer tokens in `sessionStorage` exposes them to XSS while HTTP-only cookies are already issued; missing silent `/auth/refresh` on 401. | Prefer HTTP-only cookie flow + CSRF origin/SameSite hardening or memory token + silent `/auth/refresh` interceptor. |
-
-### 3.2 Performance & Scalability Findings
-
-| Area | Issue | Impact | Fix |
+| Domain | Interface & Implementation (`apps/api/src/integrations/`) | Status (`2026-12-11`) | Production Blocker Summary |
 |---|---|---|---|
-| **Stale Redis Cache** | `AdminController.upsertService` & `toggleService` never clear `services:list:*`. | Customers see deleted/old-priced services for up to 120s. | Inject `RedisService` into `AdminModule` (or `ServicesService`) and delete `services:list:*` + `platform:config` on mutations. |
-| **Admin Disabled-Service Visibility** | `apps/admin/src/app/services/page.tsx` calls public `GET /services` (`isActive: true`). | Disabled services disappear from Admin UI permanently. | Switch Admin UI to `GET /api/v1/admin/services`. |
-| **Unbounded / Heavy Queries** | `GET /users/me/kundli-reports` selects full `calculationJson` for 20 reports; `/admin/bookings` & `/admin/payments` hardcode `take: 50` without pagination; `POST /astrology/kundli` writes anonymous DB rows forever. | High payload sizes, truncated admin views, unbounded `kundli_reports` growth. | Paginate all admin endpoints, project lightweight columns in list queries, avoid persisting unauthenticated `KundliReport` rows (or expire via worker). |
-| **Horizontal Scaling Gaps** | Socket.IO `/consultations` lacks Redis adapter; `ThrottlerModule` is in-memory; PDF generation is synchronous on request thread without S3 caching. | Multi-instance API breaks WebSocket room sync and rate limits; repeated PDF CPU spikes. | Add `@socket.io/redis-adapter`, Redis throttler store, and cache generated PDFs in S3 via `pdfStorageKey`. |
+| **Payment Gateway** | `PaymentGatewayProvider` / `HmacPaymentGatewayAdapter` | **Partially implemented** | Supports Razorpay order creation HTTP call only; `/verify` lacks gateway status check (`GET /v1/payments/:id`); webhook expects custom keys rather than native Razorpay/Stripe format; no gateway refund API call; no Razorpay Checkout JS SDK in `apps/web`. |
+| **SMS & OTP** | `SmsOtpProvider` / `ConsoleSmsOtpAdapter` | **Partially implemented** | Non-prod console preview; `msg91` HTTP fetch omits mandatory Indian DLT `template_id`; never verified live; no OTP brute-force throttling. |
+| **Email** | `EmailProvider` / `ConsoleEmailAdapter` | **Partially implemented** | `resend` REST only (`EMAIL_API_KEY`); **completely ignores** `SMTP_*` env vars from `.env.example`; never verified live. |
+| **Audio / Video RTC** | `RtcMediaProvider` / `RtcMediaAdapter` | **Partially implemented** | Crafts manual HS256 JWT without LiveKit/Agora server SDK; unconfigured in dev; `call/page.tsx` shows static PNG with zero WebRTC/LiveKit client SDK. |
+| **Object Storage** | `ObjectStorageProvider` / `LocalDiskStorageAdapter` | **Development adapter only** | S3/R2 SDK **Not implemented**; reads/writes `<cwd>/storage/` only; `AstrologyService` regenerates Kundli PDFs inline and ignores `ObjectStorageProvider` / `pdfStorageKey`. |
+| **Astrology Engine** | `packages/utils/src/vedic-engine.ts` (`astronomy-engine`) | **Implemented but not live verified** / **Partially implemented** (API) | Core ephemeris math passes 6 unit tests; **API bugs**: `getPanchang` uses Varanasi coords for all cities, `getHoroscope` fallback has static scores & object `transitContext`, `calculators/:slug` ignores `:slug`. |
+| **Redis Caching** | `RedisService` (`apps/api/src/database/redis.service.ts`) | **Partially implemented** | Fail-open `ioredis` works (`getJson`/`setJson`/`checkHealth`), unverified locally without Redis server; misses `del()`/invalidation, token revocation store, Redis throttler & Socket.IO adapter. |
+| **BullMQ Workers** | `JobsService` & `apps/worker/src/main.ts` | **Development adapter only** | `apps/worker/src/main.ts` only logs jobs via `console.log` with zero Prisma, email, SMS, payment, or PDF integration. |
 
 ---
 
-## 4. Module-Wise Implementation Roadmap & Sequencing
+## 3. Comprehensive P0 / P1 / P2 Task Assessment
 
-### Priority Definitions
-- **P0 (Launch Blockers)**: Security/IDOR fixes, financial & double-booking atomicity, Prisma migrations, Auth/session lifecycle, consultation billing & room sync, core missing endpoints backing active customer/astrologer/admin mutations, and real Payment/OTP/Storage integrations.
-- **P1 (Operational Completeness)**: Remaining Admin portal CRUD/moderation/broadcast/analytics/export endpoints, Dossier ordering, Astrologer payout settlement workflow, BullMQ worker consumers, and real RTC audio/video SDK wiring.
-- **P2 (Polish & Enhancements)**: Server-side passbook/review filtering, horoscope period/sign content generation, per-calculator specialization, Ashtakoot matrix refinements, and automated cleanup jobs.
+### 3.1 Priority 0 (`P0`) — Production Blockers
 
-### Dependency Order & Implementation Sequence
+| Task | Current Status | Relevant Files | Dependencies | Remaining Implementation Work | Acceptance Criteria | Verification & Known Blockers |
+|---|---|---|---|---|---|---|
+| **P0-1: Phase 2A.1 TypeScript Spec Fix, Commit & Live PG Verification** | `BLOCKED` / `IN_PROGRESS` | `apps/api/src/database.pg.spec.ts`, `schema-migration.spec.ts`, `prisma/schema.prisma`, `prisma/migrations/*`, `prisma/seed.ts` | Local PG 16 / CI PostgreSQL service | Fix `3` `noUncheckedIndexedAccess` TS errors in lines `174,175` & `161`; execute `prisma migrate deploy` + `seed.ts` (x2) + `test:db` on real PostgreSQL 16; review `.github/workflows/ci.yml` diff cleanly before committing. | `typecheck`, `lint`, `build`, `schema-migration.spec.ts`, and all 6 `database.pg.spec.ts` tests pass against PostgreSQL 16. | **Blocker**: `apps/api` build/typecheck fail on 3 TS errors; no local PostgreSQL binary (`docker`/`psql` absent). |
+| **P0-2: Database Integrity Constraints Activation** | `PARTIALLY_IMPLEMENTED` | `prisma/migrations/20261207180000_init/migration.sql`, `bookings.service.ts`, `wallet.service.ts`, `consultations.service.ts` | P0-1 | Verify SQL exclusion/check constraints against live PG 16, AND wire `Booking.holdPaise`, `BookingSlot` transaction lock/error translation (`23P01`), `WalletTransactionType.BOOKING_RELEASE`, and `PoojaOrder.idempotencyKey` in services. | DB physically rejects overlapping reserved slots, negative wallet balance/over-lock, and duplicate pooja/refund replays. | Blocked on P0-1 live PG verification + Phase 2B service wiring. |
+| **P0-3: Shared Types & Zod Contracts Sync (Phase 2A.2)** | `PARTIALLY_IMPLEMENTED` | `packages/types/src/index.ts`, `packages/validations/src/index.ts` | P0-1 | Export the 10 new Prisma enums in `@astrodev/types`; add all missing Zod request/query schemas (`autoRechargeConfigSchema`, `createSupportTicketSchema`, `updateAvailabilitySchema`, `prescribeRemediesSchema`, etc.) and required `idempotencyKey` on `poojaOrderSchema`. | Zero type drift between Prisma, API DTOs, Zod pipes, and frontends. | Pending (`packages/*` currently untouched except 2 `WalletTransactionType` members). |
+| **P0-4: Authentication, Session Revocation & Per-Route Rate Limiting (Phase 2A.3)** | `PARTIALLY_IMPLEMENTED` | `auth.controller.ts`, `auth.service.ts`, `auth.guards.ts`, `app.module.ts`, `redis.service.ts`, `AdminProviders.tsx`, `lib/api.ts` | Redis (`ioredis`) | Make `POST /auth/logout` `@Public()`; cache revoked `sessionId` & suspended `userId` in Redis checked by `JwtAuthGuard`; add refresh reuse family revocation; replace in-memory throttler with Redis storage + add `@Throttle` on OTP/login/kundli/tickets; wire `401 -> /auth/refresh` + admin `credentials: 'include'`. | Suspended or logged-out users blocked within milliseconds; OTP bombing blocked; frontends refresh seamlessly. | Blocked on Phase 2A.1 + live Redis verification. |
+| **P0-5: Resource Ownership (IDOR) & Input Validation Remediation** | `PARTIALLY_IMPLEMENTED` | `bookings.service.ts`, `astrologer-panel.module.ts`, `reviews.module.ts`, `users.module.ts`, `astrology.module.ts` | P0-3 | Check `birthProfileId` ownership in `createBooking`; enforce `session.astrologerId` ownership + Zod pipes in `astrologer-panel`; enforce `bookingId` ownership/COMPLETED/uniqueness in `POST /reviews`; protect user-owned `KundliReport` PDFs; throw `404` on 0-row deletes/reads in `UsersController`; prevent anonymous DB spam in `POST /astrology/kundli`. | Automated Supertest IDOR suite passes with `403`/`404` on every cross-user vector. | Zero code changes applied yet. |
+| **P0-6: Availability Validation & Booking Overlap Safety** | `PARTIALLY_IMPLEMENTED` | `services.module.ts`, `bookings.service.ts` | P0-1, P0-2 | Fix paused-day `isActive: false` fallback bug (`09:00-21:00`) in `GET /astrologers/:id/slots`; check multi-shifts & interval overlap; enforce `slotMinutes >= 15`; validate booking/reschedule slots against availability + `astrologer.isOnline` for instant calls; fix `UTC` vs `IST` date selection in `book/page.tsx`. | Paused weekdays return `slots: []`; overlapping reservations fail with `409 SLOT_ALREADY_BOOKED`. | Zero fixes applied yet. |
+| **P0-7: Wallet Transaction Safety, Payment Verification, Webhook Idempotency & Pooja Idempotency** | `PARTIALLY_IMPLEMENTED` | `wallet.service.ts`, `admin.module.ts`, `astrology.service.ts`, `default-providers.adapter.ts`, `wallet/page.tsx` | P0-1, P0-3, P0-4 | Enforce `PlatformSetting.minRechargeInr` and DB `PromoCode` resolution; verify captured gateway state via Razorpay API; parse native Razorpay/Stripe webhook payloads + handle `payment.failed` / `refund.*`; require & persist `PoojaOrder.idempotencyKey` and `Refund.idempotencyKey`; reconcile `navagraha-shanti-pooja` price (`310000` vs `710000`). | Concurrent recharge verify/webhook & double pooja/refund submits credit/debit exactly once. | External provider credentials not present/verified locally. |
+| **P0-8: Consultation Billing Safety, Pause/Resume & WebSocket Room Unification** | `PARTIALLY_IMPLEMENTED` | `consultations.service.ts`, `consultations.gateway.ts`, `astrologer-panel/page.tsx`, `consultation/[id]/*` | P0-1, P0-4, P0-7 | Canonicalize room key to `ConsultationSession.id` (fix `astrologer-panel` `booking.id` link + `saveMessage` OR lookup + WS broadcast + `REMEDY` role guard); implement `/pause` & `/resume` using `totalPausedSeconds`; cap free trial at `300s`; stop waiving balance overruns; increment `totalConsultations`; emit WS `session:tick` (with low-balance auto-end) & `session:end`. | Customer & Acharya always join the same room; timer pauses accurately; overruns/free trials cannot exploit wallet billing. | Pending Phase 2B.3 implementation. |
 
-```
-Phase 2A (P0 Foundation):
-  1. Prisma Schema Updates + Initial SQL Migrations + Seed Parity
-  2. Shared Types & Zod Schemas (packages/types, packages/validations)
-  3. Security, Auth, Throttling & Redis Cache Infrastructure
-       │
-       ▼
-Phase 2B (P0 Core Domain Fixes & Financial Safety):
-  4. Services & Slots Fix + Booking Concurrency/Ownership Fixes
-  5. Wallet Auto-Recharge + Payment Gateway/Webhook Alignment + Pooja Idempotency
-  6. Consultations Billing Cap, Pause/Resume, WS Room Unification & session:tick/end
-       │
-       ▼
-Phase 2C (P1 Operational Modules & Worker):
-  7. Support Tickets (Customer + Admin) & Reviews Integrity/Moderation
-  8. Astrologer Panel Profile, Queue Pagination, Booking Status & Payouts
-  9. Admin Portal Endpoints (Customers, Astrologers, Services, Bookings, Consultations,
-     Wallets, Refunds, Notifications, Settings, Analytics, Audit Logs, Export, Pooja)
- 10. BullMQ Worker Consumers + External Providers (S3, SMTP/Resend, MSG91, LiveKit)
-       │
-       ▼
-Phase 2D (P1/P2 Frontend Integration & E2E):
- 11. Replace all frontend localStorage adapters in apps/web & apps/admin with live API calls
- 12. Add 401 silent refresh + LiveKit RTC client + Razorpay Checkout client
+### 3.2 Priority 1 (`P1`) — Operational Completeness & Integrations
+
+| Task | Current Status | Relevant Files | Dependencies | Remaining Implementation Work | Acceptance Criteria | Verification & Known Blockers |
+|---|---|---|---|---|---|---|
+| **P1-1: Customer & Admin Support Tickets** | `NOT_STARTED` *(schema added locally)* | New `modules/support/*`, `apps/web/src/app/help/page.tsx`, `apps/admin/src/app/tickets/page.tsx` | P0-1, P0-3, P0-4 | Implement `POST/GET /support/tickets`, `GET/PATCH /admin/tickets`; persist `SupportTicket`; remove `localStorage` mocks. | Customer tickets appear immediately in Admin `/tickets` and replies notify customers. | Schema exists locally; API & UI wiring pending. |
+| **P1-2: Reviews Moderation, Histograms & Filtering** | `PARTIALLY_IMPLEMENTED` | `reviews.module.ts`, `admin.module.ts`, `reviews/page.tsx`, `admin/reviews/page.tsx` | P0-1, P0-5 | Implement `GET /admin/reviews` & `PATCH /admin/reviews/:id/moderation`; recalculate `Astrologer.ratingAvg`; add real rating histogram & filters to public `/reviews`. | Admin moderation updates storefront review visibility and ratings immediately. | `Review.moderationStatus` added locally in schema only. |
+| **P1-3: Astrologer Profile, Queue & Payout Settlement Flow** | `PARTIALLY_IMPLEMENTED` | `astrologer-panel.module.ts`, `admin.module.ts`, `astrologer-panel/page.tsx` | P0-1, P0-3, P0-8 | Implement `GET /bookings`, `PATCH /profile`, `PATCH /bookings/:id/status`, `GET/POST /payouts` (with concurrency lock) and `GET/PATCH /admin/payouts`; remove Astrologer Panel `localStorage` mocks; fix `isRead` vs `readAt`. | All panel queues, rate edits, statuses, and payout requests persist in PostgreSQL & surface in Admin. | `AstrologerPayout` exists locally in schema only. |
+| **P1-4: Remaining Admin Portal APIs, Broadcasts, Settings, Reports & Audit Logs** | `PARTIALLY_IMPLEMENTED` | `admin.module.ts`, new `platform` routes, `apps/admin/src/app/*`, `SiteHeader.tsx` | P0-1..P0-8 | Implement 15+ missing Admin/Platform endpoints (`GET /platform/config`, `GET/PATCH /admin/settings`, `PATCH /admin/customers/:id/status`, `PATCH /admin/astrologers/:id`, `GET /admin/services`, `PATCH /admin/bookings/:id/status`, `GET/POST/PATCH /admin/consultations/*`, `POST/GET /admin/wallets/*`, `GET /admin/refunds`, `GET/POST /admin/notifications/broadcast*`, `GET /admin/audit-logs`, `GET /admin/reports/export` with CSV formula escaping, `GET/PATCH /admin/pooja-orders`); invalidate Redis caches; record `beforeJson` & `ipAddress`. | Zero `localStorage` admin mocks remain; `/services` displays disabled catalog items; CSV exports full dataset safely. | Missing Admin UI pages still needed for Payout Approvals & Pooja Fulfillment. |
+| **P1-5: Dossier Ordering & Astrology History APIs** | `PARTIALLY_IMPLEMENTED` | `astrology.module.ts`, `astrology.service.ts`, `services/page.tsx`, `tarot/page.tsx`, `pooja/page.tsx` | P0-1, P0-7 | Implement `POST/GET /astrology/dossiers`, `GET /astrology/kundli/:id`, `GET /astrology/tarot`, `GET /astrology/pooja`; align Tarot 6-card `CELTIC_CROSS` + randomness; clear `localStorage` history adapters. | Paid dossiers debit atomically and generate PDFs; tarot/pooja histories persist across devices. | `DossierOrder` exists locally in schema only. |
+| **P1-6: BullMQ Worker Processing** | `PARTIALLY_IMPLEMENTED` *(Stub only)* | `apps/worker/src/main.ts`, `apps/api/src/jobs/jobs.module.ts` | P0-7, P1-7 | Connect worker to Prisma + Email/SMS/Payment/Storage adapters; process `astrodev-notifications`, `astrodev-reconciliation`, Dossier PDF generation, and stuck session sweeper. | Worker executes real side-effects with retry/DLQ safety instead of `console.log`. | Needs standalone Prisma/integration bootstrap inside `apps/worker`. |
+| **P1-7: External Provider Transports & Client SDKs** | `PARTIALLY_IMPLEMENTED` *(External)* | `default-providers.adapter.ts`, `apps/web/src/app/wallet/page.tsx`, `call/page.tsx` | External accounts & keys | Implement `@aws-sdk/client-s3` storage adapter; add `nodemailer` SMTP or align `.env.example` to Resend; add MSG91 DLT `template_id`; wire LiveKit server + `@livekit/components-react` client SDK & Razorpay Checkout JS SDK. | Live test recharge, OTP SMS/Email, S3 PDF storage, and live 2-party A/V call succeed end-to-end. | Blocked on external sandbox credentials & client SDK installation (`@livekit/*`, `@aws-sdk/client-s3`). |
+
+### 3.3 Priority 2 (`P2`) — Optimization & Enhancements
+
+| Task | Current Status | Relevant Files | Remaining Implementation Work | Acceptance Criteria |
+|---|---|---|---|---|
+| **P2-1: Caching & Cache Invalidation** | `PARTIALLY_IMPLEMENTED` | `redis.service.ts`, `services.module.ts`, `admin.module.ts` | Add `del()` / pattern deletion (`services:list:*`, `platform:config`, `astrologer:primary`); cache primary astrologer & platform config cleanly. | Admin updates reflect immediately across public reads with bounded DB load. |
+| **P2-2: Server Pagination, Filtering & Projection** | `PARTIALLY_IMPLEMENTED` | `bookings.service.ts`, `wallet.service.ts`, `users.module.ts`, `admin.module.ts`, `reviews.module.ts` | Add `status`/`search`/`filter`/`sort` query params to list endpoints; project summary columns on `GET /users/me/kundli-reports`; remove `take: 50` caps in admin lists. | Large datasets paginate cleanly across frontend tabs/search controls. |
+| **P2-3: Horizontal Scaling Adapters** | `NOT_STARTED` | `app.module.ts`, `consultations.gateway.ts`, `main.ts` | Add `@socket.io/redis-adapter` to `/consultations` gateway and `ThrottlerStorageRedisService` to `ThrottlerModule`; enable HTTP `503` readiness probe when DB is down. | Multi-instance API deployment syncs WebSocket rooms and rate limits consistently. |
+| **P2-4: Astrology Calculator Refinements & Cleanup Jobs** | `PARTIALLY_IMPLEMENTED` | `astrology.service.ts`, `packages/utils/src/vedic-engine.ts` | Resolve selected city coordinates/timezone for `getPanchang` + compute Night Choghadiya + use `PanchangEntry` table; differentiate `horoscope` period/signs & fix `transitContext` type; implement per-slug logic in `calculators/:slug`; refine Ashtakoot Graha Maitri/Yoni matrices; purge anonymous expired `KundliReport` previews. | All 5 quick cities compute localized Panchang; all 9 calculators produce domain-specific Vedic metrics; orphan DB growth eliminated. |
+
+---
+
+## 4. Dependency Graph & Phase Roadmap
+
+```text
+Phase 2A.1 (Schema + SQL Migration + Seed Parity — LOCALLY STAGED, FIX 3 TS ERRORS + RUN PG16)
+   │
+   ├──► Phase 2A.2 (Shared Enum & Zod Schema Sync in packages/types & packages/validations)
+   │       │
+   │       ▼
+   └──► Phase 2A.3 (Auth Logout/Revocation, Redis Throttler, Cache Invalidation, IDOR Baseline)
+           │
+           ├──► Phase 2B.1 (Services/Slots Day-Off Fix + Booking Concurrency/Ownership)
+           ├──► Phase 2B.2 (Wallet Auto-Recharge, Promos, Gateway Verify/Webhooks, Pooja Idempotency)
+           └──► Phase 2B.3 (Consultations Pause/Resume, Trial Cap, WS Room Fix + session:tick/end)
+                   │
+                   ▼
+           Phase 2C (Support Tickets, Review Moderation, Astrologer Panel/Payouts,
+                     Admin Endpoints + Export, Dossiers, BullMQ Worker, S3/SMTP/LiveKit)
+                   │
+                   ▼
+           Phase 2D (Remove localStorage Mocks, 401 Silent Refresh, Razorpay + LiveKit Client SDKs)
+                   │
+                   ▼
+           Final Phase (Live Provider Verification, Docker/Staging Smoke, Security & Release Sign-Off)
 ```
 
-### Detailed Module-Wise Task Matrix
+---
 
-| Seq | Module / Scope | Priority | Exact Files Requiring Changes | Dependencies | Database Migration Needed | Testing Requirements | Acceptance Criteria |
-|---|---|---|---|---|---|---|---|
-| **1** | **Database Schema & Baseline Migration** | **P0** | `apps/api/prisma/schema.prisma`, `apps/api/prisma/migrations/*`, `apps/api/prisma/seed.ts` | None | **Yes**: initial baseline migration + 7 new models + `BookingSlot` GiST exclusion + `Wallet` CHECK constraints + missing columns (`holdPaise`, `verifiedStatus`, `moderationStatus`, pause/trial fields, `PoojaOrder.idempotencyKey`) | `prisma migrate deploy` & `prisma db seed` against PostgreSQL 16 | Clean migration from empty DB; seed populates all 6 poojas, 3 dossiers, global `PlatformSetting`, and initial `PromoCode`s. |
-| **2** | **Shared Contracts (`packages/*`)** | **P0** | `packages/types/src/index.ts`, `packages/validations/src/index.ts`, `packages/utils/src/vedic-engine.ts` | Step 1 | No | Unit tests in `packages/utils` + Zod validation tests | All new DTOs, enums (`TicketStatus`, `PayoutStatus`, `ModerationStatus`), and schemas exported without type errors. |
-| **3** | **Auth, Session & Security Core** | **P0** | `apps/api/src/app.module.ts`, `apps/api/src/common/guards/auth.guards.ts`, `apps/api/src/database/redis.service.ts`, `apps/api/src/modules/auth/*`, `apps/api/src/modules/users/users.module.ts` | Steps 1–2 | Uses `UserSession`, `OtpVerification` | Unit + Supertest tests: OTP rate limit, `@Public()` logout, suspended-user immediate 401, refresh reuse family revocation, 404 on unowned delete/read | `JwtAuthGuard` rejects suspended/revoked sessions immediately; `/users/me/notifications` includes `isRead`; `/notifications/read-all` works; Redis throttler active. |
-| **4** | **Platform Config, Services & Slots** | **P0** | `apps/api/src/modules/services/services.module.ts`, new `PlatformModule` (or inside `AdminModule`/`ServicesModule`) | Steps 1–3 | Uses `PlatformSetting`, `PromoCode`, `BookingSlot` GiST | Integration tests: paused-day returns `[]`, multi-shift, overlapping booking slots disabled, `slotMinutes` bounds | `GET /platform/config` live; `/astrologers/:id/slots` honors paused days and overlapping durations; Redis cache invalidates on updates. |
-| **5** | **Bookings & Wallet / Payments** | **P0** | `apps/api/src/modules/bookings/*`, `apps/api/src/modules/wallet/*`, `apps/api/src/integrations/adapters/default-providers.adapter.ts` | Steps 1–4 | Uses `AutoRechargeConfig`, `Booking.holdPaise`, `PromoCode` | Concurrency tests (Postgres + Vitest): overlapping slots rejected, `birthProfileId` IDOR returns 403/404, native Razorpay webhook parsed idempotently, gateway payment verification, auto-recharge CRUD | Zero double-bookings on overlapping slots; `birthProfileId` ownership enforced; `/wallet/auto-recharge` persisted; Razorpay & webhook payloads match real gateway schemas. |
-| **6** | **Consultations & WebSocket Gateway** | **P0** | `apps/api/src/modules/consultations/*`, `apps/api/src/websocket/consultations.gateway.ts` | Steps 3, 5 | Uses `ConsultationSession` pause/free-trial fields | Unit + WS integration tests: room unification (`session.id` vs `bookingId`), 300s free-trial cap, pause/resume billing math, balance-exhaustion auto-end, `REMEDY` role guard | Customer & Astrologer always share same room; billing pauses during `PAUSED`; `session:tick` & `session:end` broadcast cleanly; overruns cannot be silently waived. |
-| **7** | **Astrology, Dossiers, Pooja & PDFs** | **P1** | `apps/api/src/modules/astrology/*`, `apps/api/src/integrations/adapters/*` | Steps 1–2, 5 | Uses `DossierOrder`, `PoojaOrder.idempotencyKey` | Integration tests: Pooja idempotency replay, Dossier atomic debit, city-specific Panchang coordinates, period-aware Horoscope, calculator slug branching, PDF ownership & S3 storage | `GET /tarot`, `GET /pooja`, `POST/GET /dossiers`, `GET /kundli/:id` live; PDFs stored via `ObjectStorageProvider` with ownership check on user reports. |
-| **8** | **Support Tickets & Reviews** | **P1** | New `apps/api/src/modules/support/*`, `apps/api/src/modules/reviews/reviews.module.ts` | Steps 1–3 | Uses `SupportTicket`, `Review` fields | Integration tests: guest/auth ticket creation, admin triage + notification, review `bookingId` ownership + duplicate rejection + `ratingAvg` recalculation | `/help` and `/admin/tickets` share live DB tickets; unverified/duplicate review exploits blocked; review moderation toggles storefront visibility. |
-| **9** | **Astrologer Panel Enhancements** | **P0/P1** | `apps/api/src/modules/astrologer-panel/*` | Steps 1–6 | Uses `AstrologerPayout` | Integration tests: Zod validation on availability/remedies, session ownership check on remedies, status transitions (`NO_SHOW` hold release), concurrent payout overdraw rejection | All 5 missing Astrologer Panel endpoints live; zero `localStorage` mocks left in `astrologer-panel`. |
-| **10** | **Admin Operations Suite** | **P0/P1** | `apps/api/src/modules/admin/*` | Steps 1–9 | Uses all new Admin/Audit models | RBAC + transaction + audit-log diff tests for all 16+ Admin endpoints; CSV formula injection test | All 15 Admin portal pages backed by PostgreSQL + immutable `AdminAuditLog` with `beforeJson`, `afterJson`, and `ipAddress`. |
-| **11** | **BullMQ Worker & Real Providers** | **P1** | `apps/worker/src/main.ts`, `apps/api/src/integrations/adapters/*` | Steps 5–10 | Uses `Payment`, `NotificationBroadcast`, `DossierOrder` | Worker job handler unit tests + adapter contract tests | Worker sends real emails/SMS/notifications, reconciles payments with gateway, generates dossier PDFs; S3/SMTP/MSG91/LiveKit adapters implemented. |
-| **12** | **Frontend Integration & E2E Wiring** | **P1** | `apps/web/src/lib/api.ts`, `apps/web/src/services/*`, `apps/web/src/app/*`, `apps/admin/src/lib/admin-api.ts`, `apps/admin/src/app/*` | Steps 3–11 | No | Updated Vitest + Playwright E2E suite against live API + Postgres + Redis | Zero `localStorage` business mocks remain; 401 token refresh works; Razorpay & LiveKit SDKs integrated cleanly without altering UI design. |
+## 5. Exact Next Recommended Implementation Task
+
+**Next Task (`P0` Unblock): Complete & Verify Phase 2A.1 Before Any Feature Code.**
+
+1. Fix the `3` strict-TypeScript `noUncheckedIndexedAccess` errors in uncommitted specs ([`apps/api/src/database.pg.spec.ts:174-175`](../apps/api/src/database.pg.spec.ts#L174-L175) and [`apps/api/src/schema-migration.spec.ts:161`](../apps/api/src/schema-migration.spec.ts#L161)) and confirm `.github/workflows/ci.yml` diff intentionally matches project CI policy.
+2. Execute `bunx prisma migrate deploy`, repeat `seed.ts` execution twice, and run `bun run --cwd apps/api test:db` against a disposable PostgreSQL 16 database (or CI workflow runner).
+3. Re-run `bun run typecheck`, `bun run lint`, `bun run build`, and `bun run test` to return the repository to 100% green build status.
+4. Immediately proceed to **Phase 2A.2** (`packages/types` & `packages/validations` sync) followed by **Phase 2A.3** (Auth/Security/Redis baseline).
 
 ---
 
-## 5. Recommended First Backend Implementation Task
+## 6. Verification Results (Executed 2026-12-11)
 
-**Recommended First Task (P0): Step 1 + Step 3/4 Foundation — Database Schema & Migration Baseline + Auth/Security & Slot Concurrency Hardening.**
-Specifically, start with:
-1. Update `apps/api/prisma/schema.prisma` to add the 7 missing models (`AutoRechargeConfig`, `SupportTicket`, `AstrologerPayout`, `PlatformSetting`, `NotificationBroadcast`, `DossierOrder`, `PromoCode`) and missing columns/constraints (`Booking.holdPaise`, `BookingSlot` GiST overlap exclusion, `Wallet` non-negative CHECK constraints, `ConsultationSession` pause/free-trial/moderation columns, `PoojaOrder.idempotencyKey`, `Review.moderationStatus` & unique `(userId, bookingId)`, `Astrologer.verifiedStatus`).
-2. Generate the initial PostgreSQL migration under `apps/api/prisma/migrations/` and align `apps/api/prisma/seed.ts` with all catalog poojas, dossiers, and default `PlatformSetting` / `PromoCode` records.
-3. Immediately follow with the P0 security & correctness fixes in `Auth` (`@Public()` logout, Redis revocation check), `Services` (paused-day slot bug & cache invalidation), and `Bookings` (`birthProfileId` IDOR check & shift validation), since every subsequent module depends on this schema and security foundation.
+All checks below were executed on **2026-12-11** in `/home/shubh/AstroDev` (host tools: `bun 1.1.38`, `node v24.21.0`; no `docker`, `psql`, `redis-cli`, or `.env` present locally):
 
----
-
-## 6. Baseline Verification Results (Executed 2026-12-07)
-
-All checks below were executed cleanly without skipping (using `--force` to bypass Turborepo caches) prior to documentation authoring:
-
-| Check | Command Executed | Scope / Conditions | Observed Result |
-|---|---|---|---|
-| **Prisma Schema Validation** | `cd apps/api && DATABASE_URL=... bunx prisma validate` | `apps/api/prisma/schema.prisma` | **Passed** (`schema.prisma` valid; note no `migrations/` directory exists yet) |
-| **TypeScript Typecheck** | `bunx turbo run typecheck --force` | 8 packages (`types`, `worker`, `ui`, `utils`, `validations`, `admin`, `api`, `web`) | **Passed** (8/8 successful, 0 errors) |
-| **ESLint / Lint** | `bunx turbo run lint --force` | 8 packages (`tsc --noEmit` in libs/api/worker, `eslint src` in `web`/`admin`) | **Passed** (8/8 successful, 0 errors; 4 existing Next.js custom-font warnings in `layout.tsx`) |
-| **Unit & Integration Tests** | `NODE_ENV=test SKIP_DB_CONNECT=true SKIP_REDIS_CONNECT=true bunx turbo run test --force` | 3 test suites (`@astrodev/utils`, `@astrodev/web`, `@astrodev/api`) | **Passed** with mocked DB/Redis (`utils`: 6/6, `web`: 2/2, `api`: 14/14 = **22/22 tests passed**). Live PostgreSQL/Redis connection tests were NOT run because `DATABASE_URL`/`REDIS_URL` services are not running locally. |
-| **Production Builds** | `bunx turbo run build --force` | 4 buildable apps (`worker`, `api`, `admin`, `web`) | **Passed** (4/4 successful: `worker` `tsc`, `api` `nest build`, `admin` 18 routes, `web` 25 routes) |
-| **Playwright E2E Smoke Tests** | `bun run test:e2e` | `apps/web/e2e/smoke.spec.ts` against `next dev -p 3000` (offline fallback mode) | **Passed** (3/3 tests passed in 22.4s) |
+| Check | Command Executed | Result | Passed / Failed / Skipped | Notes & Environment Limitations |
+|---|---|---|---|---|
+| **Prisma Generate & Validate** | `bun run db:generate` & `cd apps/api && DATABASE_URL=... bunx prisma validate` | **PASS** | Client `v6.19.3` generated; Schema valid | `prisma validate` requires `DATABASE_URL` env var (`P1012` when omitted without `.env`); no live DB connection required. |
+| **Monorepo Typecheck** | `bun run typecheck` (+ standalone `bun run --cwd apps/web typecheck`) | **FAIL** (exit `2`) | Turbo: `6/8` successful (`5` cached + `admin`); standalone `apps/web` passes; `@astrodev/api#typecheck` failed | Failed on `3` `noUncheckedIndexedAccess` TS errors in uncommitted `database.pg.spec.ts:174,175` & `schema-migration.spec.ts:161`. |
+| **Monorepo Lint** | `bun run lint` | **FAIL** (exit `2`) | `7/8` successful (`5` cached + `web` + `admin`); `@astrodev/api#lint` failed | `web` ESLint: `0` errors, `1` warning (`layout.tsx:33`); `admin` ESLint: `0` errors, `3` warnings (`layout.tsx:16,20`); `@astrodev/api` runs `tsc --noEmit` (same `3` TS errors). |
+| **Unit & Integration Tests (Offline)** | `NODE_ENV=test SKIP_DB_CONNECT=true SKIP_REDIS_CONNECT=true bun run test` | **PASS** (exit `0`) | **26/26 passed** across `6` files (`utils`: 6, `web`: 2, `api`: 18) | **Mocked DB/Redis** (`SKIP_DB_CONNECT=true`, `SKIP_REDIS_CONNECT=true`); `database.pg.spec.ts` explicitly excluded by `apps/api/vitest.config.ts`. |
+| **PostgreSQL Migration & Constraint Suite** | `cd apps/api && bun run test:db` | **FAIL** (exit `1`) | `beforeAll` rejected; `6` tests skipped | Requires `SKIP_DB_CONNECT !== 'true'` and live PostgreSQL 16 (`DATABASE_URL`); no local PostgreSQL instance available. |
+| **Monorepo Production Build** | `bun run build` | **FAIL** (exit `1`) | `worker` cached pass (`1/4`); `@astrodev/api#build` failed | Failed on same `3` TS errors in `@astrodev/api`; Turborepo interrupted `web` & `admin` with exit `130`. |
+| **Individual App Builds (`web`, `admin`, `worker`)** | `bun run --cwd apps/web build`, `bun run --cwd apps/admin build`, `bun run --cwd apps/worker build` | **PASS** (exit `0`) | `web` (`25` static pages, `26` route entries), `admin` (`18` static pages, `16` route entries), `worker` (`tsc`) | Verified independently of blocked `@astrodev/api` build. |
+| **Playwright E2E Smoke** | `bun run test:e2e` | **PASS** (exit `0`) | **3/3 passed** (23.2s) | Executed against `next dev -p 3000` in offline fallback mode (`1` Next dev cross-origin `127.0.0.1` warning). |

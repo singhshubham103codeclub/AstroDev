@@ -1,4 +1,4 @@
-import { PrismaClient, ServiceCategory, UserRole } from '@prisma/client';
+import { PrismaClient, PromoBonusType, ServiceCategory, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { calculateDailyPanchang } from '@astrodev/utils';
 
@@ -232,6 +232,62 @@ async function main() {
       pricePaise: 310000,
     },
     {
+      slug: 'kashi-rudrabhishek',
+      name: 'Kashi Rudrabhishek Anushthan',
+      category: ServiceCategory.POOJA,
+      description: 'Sacred Shiva Rudri Abhishek by Kashi Purohits with live Sankalp stream & prasad dispatch.',
+      durationMinutes: 90,
+      pricePaise: 310000,
+    },
+    {
+      slug: 'kaal-sarp-nivaran',
+      name: 'Kaal Sarp & Rahu-Ketu Shanti',
+      category: ServiceCategory.POOJA,
+      description: 'Traditional Vedic appeasement for Rahu-Ketu axis obstacles and career stagnation.',
+      durationMinutes: 120,
+      pricePaise: 850000,
+    },
+    {
+      slug: 'vivah-badha-nivaran',
+      name: 'Vivah Badha & Mangal Shanti',
+      category: ServiceCategory.POOJA,
+      description: 'Kumbh Vivah / Katyayani mantra anushthan for harmonious marriage timing.',
+      durationMinutes: 90,
+      pricePaise: 450000,
+    },
+    {
+      slug: 'sri-sukta-lakshmi-hawan',
+      name: 'Sri Sukta & Dhan Lakshmi Hawan',
+      category: ServiceCategory.POOJA,
+      description: 'Sacred lotus-ghee oblation for business stability, debt relief & righteous prosperity.',
+      durationMinutes: 90,
+      pricePaise: 610000,
+    },
+    {
+      slug: 'janam-kundli-dossier',
+      name: 'Comprehensive Janam Kundli Dossier',
+      category: ServiceCategory.DOSSIER,
+      description: '24-page Lahiri Ayanamsa birth chart, Shadbala, Ashtakavarga & Vimshottari Dasha PDF.',
+      durationMinutes: 60,
+      pricePaise: 49900,
+    },
+    {
+      slug: 'yearly-2026-forecast',
+      name: 'Yearly 2026 Varshaphala Forecast',
+      category: ServiceCategory.DOSSIER,
+      description: '12-month Muntha, Tajika Yoga & monthly Gochar transit guidance.',
+      durationMinutes: 60,
+      pricePaise: 69900,
+    },
+    {
+      slug: 'gemstone-advisory',
+      name: 'Vedic Gemstone & Ratna Advisory',
+      category: ServiceCategory.DOSSIER,
+      description: 'Lagna-lord carat, metal, finger, and Muhurat energization dossier.',
+      durationMinutes: 45,
+      pricePaise: 34900,
+    },
+    {
       slug: 'tarot-celtic-cross',
       name: 'Sacred Tarot Spread Consultation',
       category: ServiceCategory.TAROT,
@@ -289,6 +345,51 @@ async function main() {
         ],
       });
     }
+  }
+
+  // 8. Seed Default Platform Governance Settings
+  await prisma.platformSetting.upsert({
+    where: { id: 'global' },
+    update: {},
+    create: {
+      id: 'global',
+      platformCommissionPercent: 20,
+      gstPercent: 18,
+      minRechargeInr: 199,
+      freeTrialEnabled: true,
+      maintenanceBanner: '',
+      maintenanceMode: false,
+    },
+  });
+
+  // 9. Seed Default Wallet Promo Codes
+  const promos = [
+    {
+      code: 'WELCOME100',
+      description: '100% Extra Credits up to ₹200',
+      minAmountPaise: 20000,
+      bonusType: PromoBonusType.PERCENT,
+      bonusValue: 100,
+      maxBonusPaise: 20000,
+      isActive: true,
+    },
+    {
+      code: 'VEDIC150',
+      description: 'Flat +₹150 on ₹499+',
+      minAmountPaise: 49900,
+      bonusType: PromoBonusType.FLAT,
+      bonusValue: 15000,
+      maxBonusPaise: 15000,
+      isActive: true,
+    },
+  ];
+
+  for (const promo of promos) {
+    await prisma.promoCode.upsert({
+      where: { code: promo.code },
+      update: {},
+      create: promo,
+    });
   }
 
   console.log('AstroDev seed completed successfully.');
