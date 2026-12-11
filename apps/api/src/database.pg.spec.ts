@@ -171,8 +171,12 @@ describe('Phase 2A.1 Real PostgreSQL Migration, Seed & Safety Constraint Suite',
       WHERE migration_name = '20261207180000_init'
     `;
     expect(migrations).toHaveLength(1);
-    expect(migrations[0].finished_at).not.toBeNull();
-    expect(migrations[0].rolled_back_at).toBeNull();
+    const baselineMigration = migrations[0];
+    if (!baselineMigration) {
+      throw new Error('Expected baseline migration 20261207180000_init in _prisma_migrations');
+    }
+    expect(baselineMigration.finished_at).not.toBeNull();
+    expect(baselineMigration.rolled_back_at).toBeNull();
 
     const tables = await prisma.$queryRaw<Array<{ table_name: string }>>`
       SELECT table_name

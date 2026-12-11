@@ -141,7 +141,12 @@ describe('Phase 2A.1 Offline Schema, Migration & Seed Regression Suite', () => {
 
     const customMarker = '-- Custom PostgreSQL Safety Constraints (Phase 2A.1)';
     expect(migrationSql).toContain(customMarker);
-    const [baseDdl, customSql] = migrationSql.split(customMarker);
+    const migrationSections = migrationSql.split(customMarker);
+    expect(migrationSections).toHaveLength(2);
+    const [baseDdl, customSql] = migrationSections;
+    if (baseDdl === undefined || customSql === undefined) {
+      throw new Error('Expected migration.sql to contain base DDL and custom safety constraints sections');
+    }
 
     const schemaDiff = execFileSync(
       'bunx',

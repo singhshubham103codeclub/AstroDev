@@ -3,9 +3,9 @@
 Engine: **PostgreSQL 16** via **Prisma ORM** (`apps/api/prisma/schema.prisma`) and SQL migrations (`apps/api/prisma/migrations/`).
 
 > **Git State Notice (`2026-12-11`)**:
-> - **Committed `HEAD` (`bad373d`)**: Contained **26 Prisma models**, 7 enums, and **0 migrations** (`apps/api/prisma/migrations/` did not exist).
-> - **Current Working Tree (Uncommitted Local Phase 2A.1 Changes)**: Contains **33 Prisma models**, **17 enums**, **1 baseline SQL migration** (`20261207180000_init/migration.sql` + `migration_lock.toml`), updated `seed.ts`, and `database.pg.spec.ts` / `schema-migration.spec.ts`.
-> - **Verification Status**: `prisma generate` and `prisma validate` succeed; `schema-migration.spec.ts` (4/4) passes offline. **Live PostgreSQL 16 execution** of `prisma migrate deploy`, `db:seed`, and `database.pg.spec.ts` is **pending** (PostgreSQL/Docker unavailable locally; `database.pg.spec.ts` & `schema-migration.spec.ts` also have 3 `tsc` `noUncheckedIndexedAccess` errors to fix before CI passes).
+> - **Pre-2A.1 Baseline (`bad373d`)**: Contained **26 Prisma models**, 7 enums, and **0 migrations** (`apps/api/prisma/migrations/` did not exist).
+> - **Committed Phase 2A.1 (`0940c9a`) + Local TS Fixes**: Contains **33 Prisma models**, **17 enums**, **1 baseline SQL migration** (`20261207180000_init/migration.sql` + `migration_lock.toml`), updated `seed.ts`, and `database.pg.spec.ts` / `schema-migration.spec.ts`.
+> - **Verification Status**: `prisma generate`, `prisma validate`, `typecheck`, `lint`, `build`, `schema-migration.spec.ts` (4/4), and GitHub Actions CI initial `migrate deploy` + repeated `db:seed` (`0940c9a`) succeed. **Live PostgreSQL 16 execution** of `database.pg.spec.ts` (`test:db`, 6 tests) is **pending** CI execution (PostgreSQL/Docker unavailable locally; the 3 `tsc` `noUncheckedIndexedAccess` errors in `database.pg.spec.ts` & `schema-migration.spec.ts` are now fixed locally).
 
 ---
 
@@ -137,7 +137,7 @@ Standalone lookup/configuration tables (no FKs): `horoscopes`, `panchang_entries
 | 25 | `Notification` (`notifications`) | `id` (PK), `userId`, `broadcastId?`, `title`, `body`, `channel`, `readAt?` | `userId -> users.id` (`Cascade`), `broadcastId -> notification_broadcasts.id` (`SetNull`) | `[userId, readAt]`, `[userId, createdAt]`, `broadcastId` |
 | 26 | `AdminAuditLog` (`admin_audit_logs`) | `id` (PK), `actorId`, `action`, `entityType`, `entityId`, `beforeJson?`, `afterJson?`, `ipAddress?`, `createdAt` | `actorId -> users.id` | `[actorId, createdAt]`, `[entityType, entityId]`, `[action, createdAt]` |
 
-### 4.2 Phase 2A.1 Operational, Support & Commerce Models (7 Implemented Locally)
+### 4.2 Phase 2A.1 Operational, Support & Commerce Models (7 Phase 2A.1 Models)
 
 | # | Prisma Model (`@@map`) | Key Columns & Constraints | Foreign Keys | Key Indexes |
 |---|---|---|---|---|
@@ -230,4 +230,4 @@ Never execute `prisma migrate reset` on an existing `db push` database:
 ### Database Tests (`apps/api/src/schema-migration.spec.ts` & `apps/api/src/database.pg.spec.ts`)
 - `schema-migration.spec.ts` (4/4 pass offline): verifies generated Prisma delegates for all 33 models & enums, verifies `migration.sql` matches `prisma migrate diff --from-empty`, and checks `seed.ts` coverage.
 - `database.pg.spec.ts` (`cd apps/api && bun run test:db`): tests live PostgreSQL 16 migration status, repeat `migrate deploy` + repeat `db:seed` idempotency, FK enforcement, `booking_slots` exclusion/range constraints under concurrency, `wallets` `CHECK` constraints, and `PoojaOrder`/`DossierOrder`/`Review` uniqueness.
-- **Known Test Type Issue (`2026-12-11`)**: Both files currently fail `tsc --noEmit` (`noUncheckedIndexedAccess`) at `database.pg.spec.ts:174-175` (`migrations[0]`) and `schema-migration.spec.ts:161` (`baseDdl`), and live PostgreSQL execution of `test:db` is still pending.
+- **Current Verification Status (`2026-12-11`)**: Strict TypeScript `noUncheckedIndexedAccess` errors in `database.pg.spec.ts:174-179` and `schema-migration.spec.ts:144-149` have been fixed with type-safe guards (`typecheck`, `lint`, `build`, and `schema-migration.spec.ts` 4/4 all pass). Live PostgreSQL execution of `test:db` (`database.pg.spec.ts`) remains pending CI execution against PostgreSQL 16 (PostgreSQL/Docker unavailable locally).

@@ -1,20 +1,19 @@
 # AstroDev — Backend Implementation, Database, Integration & Security Audit Plan
 
-> **Last Verified**: `2026-12-11` | **Committed Baseline**: `bad373dbb7d161c8eebf09e6ac65fe0ef7e57bb4` | **Local Tree State**: Phase 2A.1 database/migration/seed/test work is staged locally (uncommitted) while source/API/frontend code remains at `bad373d`.
-> *(Documentation audit mode: only Markdown files were updated; pre-existing TypeScript build errors in uncommitted spec files are reported as blockers rather than hot-fixed.)*
+> **Last Verified**: `2026-12-11` | **Committed Baseline**: `0940c9a2e88c86754e7aba9ad67b8c58b5a5cf3c` | **Local Tree State**: Phase 2A.1 schema/migration/seed/CI/test suites are committed at `0940c9a`; the 3 strict TypeScript errors in `database.pg.spec.ts` and `schema-migration.spec.ts` are fixed locally (uncommitted), returning `typecheck`, `lint`, `test`, `build`, and `test:e2e` to passing, while live PostgreSQL `test:db` awaits CI verification.
 
 ---
 
 ## 1. Database & Prisma Audit (`apps/api/prisma/`)
 
-### 1.1 Schema & Migration Progression (`bad373d` -> Current Working Tree)
+### 1.1 Schema & Migration Progression (`bad373d` -> `0940c9a` + Local TS Fixes)
 
-| Artifact | Committed `HEAD` (`bad373d`) | Current Working Tree (`2026-12-11`, Uncommitted Phase 2A.1) | Remaining Gap |
+| Artifact | Pre-2A.1 Baseline (`bad373d`) | Current State (`0940c9a` + Local TS Fixes) | Remaining Gap |
 |---|---|---|---|
 | **Prisma Schema Models** | `26` models | **`33` models, `17` enums** (adds `AutoRechargeConfig`, `SupportTicket`, `AstrologerPayout`, `PlatformSetting`, `NotificationBroadcast`, `DossierOrder`, `PromoCode`, plus `Booking.holdPaise`, `Booking.idempotencyKey`, `ConsultationSession.pausedAt` / `totalPausedSeconds` / `freeTrialSeconds` / `isFlagged` / `moderatorNote`, `Astrologer.verifiedStatus`, `Review.moderationStatus` / `format` / `@@unique([userId, bookingId])`, `PoojaOrder.idempotencyKey` / `livestreamUrl` / `prasadTrackingId` / `deliveryAddress`, `Refund.refundTarget` / `idempotencyKey`, `Notification.broadcastId`) | None of the NestJS services, controllers, `@astrodev/validations` Zod schemas, or frontends wire the new Phase 2A.1 models/columns yet (`WalletTransactionType.BOOKING_RELEASE` & `DOSSIER_DEBIT` were added in `@astrodev/types`, while the 10 new Prisma enums are not exported yet). |
-| **SQL Migrations** | No `migrations/` directory (CI used `prisma db push`) | `apps/api/prisma/migrations/migration_lock.toml` + `20261207180000_init/migration.sql` (full DDL + custom `btree_gist`, `"astrodev_utc_tstzrange"`, `booking_slots_valid_range_check`, `booking_slots_no_overlap_excl`, and 3 `wallets` `CHECK` constraints) | Uncommitted locally; **not yet applied or verified against a live PostgreSQL 16 server locally**. Also missing staging/production baselining runbook if upgrading an existing `db push` database. |
+| **SQL Migrations** | No `migrations/` directory (CI used `prisma db push`) | `apps/api/prisma/migrations/migration_lock.toml` + `20261207180000_init/migration.sql` (full DDL + custom `btree_gist`, `"astrodev_utc_tstzrange"`, `booking_slots_valid_range_check`, `booking_slots_no_overlap_excl`, and 3 `wallets` `CHECK` constraints) | Committed in `0940c9a`; initial `prisma migrate deploy` & repeat `db:seed` verified on CI PostgreSQL 16; live `test:db` constraint execution still pending CI run with fixed specs. Missing staging/production baselining runbook execution if upgrading an existing `db push` database. |
 | **Catalog Seed (`seed.ts`)** | Seeded 3 roles, 1 astrologer, 3 consultations, **2** poojas (`0` dossiers) | Seeds 3 roles, astrologer + 7-day availability, optional demo seeker, **13 services** (`3` consultations, **`6` poojas**, **`3` dossiers**, `1` tarot), today's Panchang, `2` reviews, `PlatformSetting` (`global`), and `PromoCode`s (`WELCOME100`, `VEDIC150`) | Minor pricing discrepancy: `navagraha-shanti-pooja` seeded at `310000` paise (`₹3,100`) vs `710000` (`₹7,100`) in `apps/web` fallback data. |
-| **Migration / PG Test Specs** | None | Added `schema-migration.spec.ts` (`4` offline tests pass) and `database.pg.spec.ts` (`6` PG tests) | **P0 Blocker**: Both new spec files contain `3` strict-TypeScript `noUncheckedIndexedAccess` errors (`database.pg.spec.ts:174,175`, `schema-migration.spec.ts:161`) causing `@astrodev/api` `typecheck`, `lint`, and `build` to fail. Live PG tests fail locally because PostgreSQL 16 is not installed/running in the sandbox. |
+| **Migration / PG Test Specs** | None | `schema-migration.spec.ts` (`4/4` offline tests pass) and `database.pg.spec.ts` (`6` PG tests); `3` `noUncheckedIndexedAccess` TS errors fixed with type-safe guards (`database.pg.spec.ts:174-179`, `schema-migration.spec.ts:144-149`) | `typecheck`, `lint`, `test`, `build`, and `test:e2e` all pass locally. **Blocker**: live PG tests (`test:db`) cannot run locally because PostgreSQL 16 / Docker is absent; must run on CI PostgreSQL 16 after committing fixes. |
 
 ---
 
@@ -41,7 +40,7 @@
 
 | Task | Current Status | Relevant Files | Dependencies | Remaining Implementation Work | Acceptance Criteria | Verification & Known Blockers |
 |---|---|---|---|---|---|---|
-| **P0-1: Phase 2A.1 TypeScript Spec Fix, Commit & Live PG Verification** | `BLOCKED` / `IN_PROGRESS` | `apps/api/src/database.pg.spec.ts`, `schema-migration.spec.ts`, `prisma/schema.prisma`, `prisma/migrations/*`, `prisma/seed.ts` | Local PG 16 / CI PostgreSQL service | Fix `3` `noUncheckedIndexedAccess` TS errors in lines `174,175` & `161`; execute `prisma migrate deploy` + `seed.ts` (x2) + `test:db` on real PostgreSQL 16; review `.github/workflows/ci.yml` diff cleanly before committing. | `typecheck`, `lint`, `build`, `schema-migration.spec.ts`, and all 6 `database.pg.spec.ts` tests pass against PostgreSQL 16. | **Blocker**: `apps/api` build/typecheck fail on 3 TS errors; no local PostgreSQL binary (`docker`/`psql` absent). |
+| **P0-1: Phase 2A.1 TypeScript Spec Fix & Live PG Verification** | `IN_PROGRESS` | `apps/api/src/database.pg.spec.ts`, `schema-migration.spec.ts`, `prisma/schema.prisma`, `prisma/migrations/*`, `prisma/seed.ts` | CI PostgreSQL 16 service (or local PG 16) | TS errors in `database.pg.spec.ts` & `schema-migration.spec.ts` fixed locally; commit/push (once authorized) and execute `test:db` on CI PostgreSQL 16 (`migrate deploy` & repeat `seed.ts` already succeeded on CI in `0940c9a`). | `typecheck`, `lint`, `build`, `schema-migration.spec.ts`, and all 6 `database.pg.spec.ts` tests pass against PostgreSQL 16. | **Local Pass**: `db:generate`, `typecheck` (8/8), `lint` (8/8), `test` (26/26), `build` (4/4), `test:e2e` (3/3). **Blocker**: `test:db` fails locally (`Can't reach database server at localhost:5432`; no local PG/Docker). |
 | **P0-2: Database Integrity Constraints Activation** | `PARTIALLY_IMPLEMENTED` | `prisma/migrations/20261207180000_init/migration.sql`, `bookings.service.ts`, `wallet.service.ts`, `consultations.service.ts` | P0-1 | Verify SQL exclusion/check constraints against live PG 16, AND wire `Booking.holdPaise`, `BookingSlot` transaction lock/error translation (`23P01`), `WalletTransactionType.BOOKING_RELEASE`, and `PoojaOrder.idempotencyKey` in services. | DB physically rejects overlapping reserved slots, negative wallet balance/over-lock, and duplicate pooja/refund replays. | Blocked on P0-1 live PG verification + Phase 2B service wiring. |
 | **P0-3: Shared Types & Zod Contracts Sync (Phase 2A.2)** | `PARTIALLY_IMPLEMENTED` | `packages/types/src/index.ts`, `packages/validations/src/index.ts` | P0-1 | Export the 10 new Prisma enums in `@astrodev/types`; add all missing Zod request/query schemas (`autoRechargeConfigSchema`, `createSupportTicketSchema`, `updateAvailabilitySchema`, `prescribeRemediesSchema`, etc.) and required `idempotencyKey` on `poojaOrderSchema`. | Zero type drift between Prisma, API DTOs, Zod pipes, and frontends. | Pending (`packages/*` currently untouched except 2 `WalletTransactionType` members). |
 | **P0-4: Authentication, Session Revocation & Per-Route Rate Limiting (Phase 2A.3)** | `PARTIALLY_IMPLEMENTED` | `auth.controller.ts`, `auth.service.ts`, `auth.guards.ts`, `app.module.ts`, `redis.service.ts`, `AdminProviders.tsx`, `lib/api.ts` | Redis (`ioredis`) | Make `POST /auth/logout` `@Public()`; cache revoked `sessionId` & suspended `userId` in Redis checked by `JwtAuthGuard`; add refresh reuse family revocation; replace in-memory throttler with Redis storage + add `@Throttle` on OTP/login/kundli/tickets; wire `401 -> /auth/refresh` + admin `credentials: 'include'`. | Suspended or logged-out users blocked within milliseconds; OTP bombing blocked; frontends refresh seamlessly. | Blocked on Phase 2A.1 + live Redis verification. |
@@ -76,7 +75,7 @@
 ## 4. Dependency Graph & Phase Roadmap
 
 ```text
-Phase 2A.1 (Schema + SQL Migration + Seed Parity — LOCALLY STAGED, FIX 3 TS ERRORS + RUN PG16)
+Phase 2A.1 (Schema + SQL Migration + Seed Parity — TS FIXED & LOCAL CHECKS GREEN; AWAITING PG16 test:db IN CI)
    │
    ├──► Phase 2A.2 (Shared Enum & Zod Schema Sync in packages/types & packages/validations)
    │       │
@@ -102,26 +101,24 @@ Phase 2A.1 (Schema + SQL Migration + Seed Parity — LOCALLY STAGED, FIX 3 TS ER
 
 ## 5. Exact Next Recommended Implementation Task
 
-**Next Task (`P0` Unblock): Complete & Verify Phase 2A.1 Before Any Feature Code.**
+**Next Task (`P0` Finish & Transition): Verify `test:db` on CI PostgreSQL 16, then Start Phase 2A.2.**
 
-1. Fix the `3` strict-TypeScript `noUncheckedIndexedAccess` errors in uncommitted specs ([`apps/api/src/database.pg.spec.ts:174-175`](../apps/api/src/database.pg.spec.ts#L174-L175) and [`apps/api/src/schema-migration.spec.ts:161`](../apps/api/src/schema-migration.spec.ts#L161)) and confirm `.github/workflows/ci.yml` diff intentionally matches project CI policy.
-2. Execute `bunx prisma migrate deploy`, repeat `seed.ts` execution twice, and run `bun run --cwd apps/api test:db` against a disposable PostgreSQL 16 database (or CI workflow runner).
-3. Re-run `bun run typecheck`, `bun run lint`, `bun run build`, and `bun run test` to return the repository to 100% green build status.
-4. Immediately proceed to **Phase 2A.2** (`packages/types` & `packages/validations` sync) followed by **Phase 2A.3** (Auth/Security/Redis baseline).
+1. Commit and push the TypeScript guard fixes ([`apps/api/src/database.pg.spec.ts:174-179`](../apps/api/src/database.pg.spec.ts#L174-L179) and [`apps/api/src/schema-migration.spec.ts:144-149`](../apps/api/src/schema-migration.spec.ts#L144-L149)) and documentation updates when authorized.
+2. Verify GitHub Actions CI passes all workflow steps, specifically `cd apps/api && bun run test:db` against PostgreSQL 16, and then mark **Phase 2A.1** `COMPLETED`.
+3. Immediately proceed to **Phase 2A.2** (`packages/types` & `packages/validations` sync) followed by **Phase 2A.3** (Auth/Security/Redis baseline).
 
 ---
 
 ## 6. Verification Results (Executed 2026-12-11)
 
-All checks below were executed on **2026-12-11** in `/home/shubh/AstroDev` (host tools: `bun 1.1.38`, `node v24.21.0`; no `docker`, `psql`, `redis-cli`, or `.env` present locally):
+All checks below were executed on **2026-12-11** in `/home/shubh/AstroDev` after the final code edits (host tools: `bun 1.1.38`, `node v24.21.0`; no `docker`, `psql`, `postgres`, or `.env` present locally):
 
 | Check | Command Executed | Result | Passed / Failed / Skipped | Notes & Environment Limitations |
 |---|---|---|---|---|
-| **Prisma Generate & Validate** | `bun run db:generate` & `cd apps/api && DATABASE_URL=... bunx prisma validate` | **PASS** | Client `v6.19.3` generated; Schema valid | `prisma validate` requires `DATABASE_URL` env var (`P1012` when omitted without `.env`); no live DB connection required. |
-| **Monorepo Typecheck** | `bun run typecheck` (+ standalone `bun run --cwd apps/web typecheck`) | **FAIL** (exit `2`) | Turbo: `6/8` successful (`5` cached + `admin`); standalone `apps/web` passes; `@astrodev/api#typecheck` failed | Failed on `3` `noUncheckedIndexedAccess` TS errors in uncommitted `database.pg.spec.ts:174,175` & `schema-migration.spec.ts:161`. |
-| **Monorepo Lint** | `bun run lint` | **FAIL** (exit `2`) | `7/8` successful (`5` cached + `web` + `admin`); `@astrodev/api#lint` failed | `web` ESLint: `0` errors, `1` warning (`layout.tsx:33`); `admin` ESLint: `0` errors, `3` warnings (`layout.tsx:16,20`); `@astrodev/api` runs `tsc --noEmit` (same `3` TS errors). |
-| **Unit & Integration Tests (Offline)** | `NODE_ENV=test SKIP_DB_CONNECT=true SKIP_REDIS_CONNECT=true bun run test` | **PASS** (exit `0`) | **26/26 passed** across `6` files (`utils`: 6, `web`: 2, `api`: 18) | **Mocked DB/Redis** (`SKIP_DB_CONNECT=true`, `SKIP_REDIS_CONNECT=true`); `database.pg.spec.ts` explicitly excluded by `apps/api/vitest.config.ts`. |
-| **PostgreSQL Migration & Constraint Suite** | `cd apps/api && bun run test:db` | **FAIL** (exit `1`) | `beforeAll` rejected; `6` tests skipped | Requires `SKIP_DB_CONNECT !== 'true'` and live PostgreSQL 16 (`DATABASE_URL`); no local PostgreSQL instance available. |
-| **Monorepo Production Build** | `bun run build` | **FAIL** (exit `1`) | `worker` cached pass (`1/4`); `@astrodev/api#build` failed | Failed on same `3` TS errors in `@astrodev/api`; Turborepo interrupted `web` & `admin` with exit `130`. |
-| **Individual App Builds (`web`, `admin`, `worker`)** | `bun run --cwd apps/web build`, `bun run --cwd apps/admin build`, `bun run --cwd apps/worker build` | **PASS** (exit `0`) | `web` (`25` static pages, `26` route entries), `admin` (`18` static pages, `16` route entries), `worker` (`tsc`) | Verified independently of blocked `@astrodev/api` build. |
-| **Playwright E2E Smoke** | `bun run test:e2e` | **PASS** (exit `0`) | **3/3 passed** (23.2s) | Executed against `next dev -p 3000` in offline fallback mode (`1` Next dev cross-origin `127.0.0.1` warning). |
+| **Prisma Generate & Validate** | `bun run db:generate` & `cd apps/api && DATABASE_URL=... bunx prisma validate` | **PASS** | Client `v6.19.3` generated; Schema valid (`33` models, `17` enums) | `prisma validate` requires `DATABASE_URL` env var (`P1012` when omitted without `.env`); no live DB connection required. |
+| **Monorepo Typecheck** | `bun run typecheck` | **PASS** (exit `0`) | Turbo: `8/8` successful (`3` fresh + `5` cached) | All 8 workspace typecheck tasks including `@astrodev/api` pass with strict `noUncheckedIndexedAccess: true`. |
+| **Monorepo Lint** | `bun run lint` | **PASS** (exit `0`) | Turbo: `8/8` successful (`3` fresh + `5` cached) | `web` ESLint: `0` errors, `1` warning (`layout.tsx:33`); `admin` ESLint: `0` errors, `3` warnings (`layout.tsx:16,20`); `@astrodev/api` runs `tsc --noEmit` (`0` errors). |
+| **Unit & Integration Tests (Offline)** | `NODE_ENV=test SKIP_DB_CONNECT=true SKIP_REDIS_CONNECT=true bun run test` | **PASS** (exit `0`) | **26/26 passed** across `6` files (`utils`: 6, `web`: 2, `api`: 18 including `schema-migration.spec.ts` 4/4) | **Mocked DB/Redis** (`SKIP_DB_CONNECT=true`, `SKIP_REDIS_CONNECT=true`); `database.pg.spec.ts` explicitly excluded by `apps/api/vitest.config.ts`. |
+| **PostgreSQL Migration & Constraint Suite** | `bun run --cwd apps/api test:db` (and with `SKIP_DB_CONNECT=false DATABASE_URL=postgresql://astrodev:astrodev_secret@localhost:5432/astrodev?schema=public`) | **FAIL** (exit `1`) | `beforeAll` rejected; `6` tests skipped | Requires live PostgreSQL 16 (`DATABASE_URL`); fails with `Can't reach database server at localhost:5432` because PostgreSQL/Docker is unavailable locally. |
+| **Monorepo Production Build** | `bun run build` | **PASS** (exit `0`) | Turbo: `4/4` successful (`@astrodev/api` `nest build`, `@astrodev/admin` `18` static pages, `@astrodev/web` `25` routes, `@astrodev/worker` cached `tsc`) | Complete clean production build across all 4 apps. |
+| **Playwright E2E Smoke** | `bun run test:e2e` | **PASS** (exit `0`) | **3/3 passed** (`29.0s`) | Executed outside sandbox against `http://127.0.0.1:3000` (existing AstroDev server on port `3000` handled requests while `next dev -p 3000` logged `EADDRINUSE :::3000`). |
