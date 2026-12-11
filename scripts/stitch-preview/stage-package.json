@@ -1,0 +1,28 @@
+{
+  "name": "astrodev",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "npm@11.21.3",
+  "workspaces": [
+    "apps/web",
+    "apps/admin",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/preview.mjs",
+    "test": "npm run test -w @astrodev/web && npm run test -w @astrodev/utils"
+  },
+  "devDependencies": {
+    "@tailwindcss/container-queries": "^0.1.1",
+    "@tailwindcss/forms": "^0.5.11",
+    "cheerio": "^1.2.0",
+    "esbuild": "^0.28.2",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.2",
+    "material-symbols": "0.50.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

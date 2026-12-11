@@ -12,3 +12,6 @@ coverage
 apps/api/prisma/generated
 playwright-report
 test-results
+
+# Isolated Stitch frontend preview
+.stitch-preview/

@@ -1,0 +1,42 @@
+--- a/apps/web/src/app/book/page.tsx
++++ b/apps/web/src/app/book/page.tsx
+@@ -4,5 +4,5 @@
+ import Link from 'next/link';
+ import { useRouter, useSearchParams } from 'next/navigation';
+-import { useQuery } from '@tanstack/react-query';
++import { useQuery, useQueryClient } from '@tanstack/react-query';
+ import {
+   Badge,
+@@ -68,4 +68,5 @@
+   const searchParams = useSearchParams();
+   const toast = useToast();
++  const queryClient = useQueryClient();
+   const { accessToken, user } = useAuthStore();
+ 
+@@ -231,10 +232,12 @@
+       });
+ 
+-      toast.success('Consultation confirmed! Entering Sanctuary...');
++      await queryClient.invalidateQueries({queryKey:['my-bookings']});
++      toast.success('Demo consultation confirmed.');
++      if (!isInstant) { router.push('/dashboard/'); return; }
+       const sessionId = booking.session?.id ?? booking.id;
+       router.push(
+         format === ConsultationFormat.CHAT
+-          ? `/consultation/${sessionId}`
+-          : `/consultation/${sessionId}/call`,
++          ? `/consultation/session/?id=${encodeURIComponent(sessionId)}`
++          : `/consultation/session/call/?id=${encodeURIComponent(sessionId)}`,
+       );
+     } catch (err) {
+--- a/apps/web/src/app/astrologer-panel/page.tsx
++++ b/apps/web/src/app/astrologer-panel/page.tsx
+@@ -993,6 +993,6 @@
+                   const joinHref =
+                     booking.format === 'CHAT'
+-                      ? `/consultation/${booking.id}`
+-                      : `/consultation/${booking.id}/call?mode=${booking.format}`;
++                      ? `/consultation/session/?id=${encodeURIComponent(booking.session?.id ?? booking.id)}`
++                      : `/consultation/session/call/?id=${encodeURIComponent(booking.session?.id ?? booking.id)}&mode=${booking.format}`;
+                   return (
+                     <Card key={booking.id} className="space-y-4 flex flex-col justify-between">
