@@ -22,7 +22,8 @@
     "build:stitch": "node scripts/stitch-preview/build.mjs",
     "dev:stitch": "node scripts/stitch-preview/build.mjs --serve",
     "start:stitch": "node scripts/stitch-preview/serve.mjs",
-    "test:stitch": "node scripts/stitch-preview/build.mjs --test"
+    "test:stitch": "node scripts/stitch-preview/build.mjs --test",
+    "test:stitch:e2e": "playwright test -c scripts/stitch-preview/playwright.config.ts"
   },
   "devDependencies": {
     "prettier": "^3.4.2",
