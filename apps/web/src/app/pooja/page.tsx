@@ -74,6 +74,7 @@ export default function PoojaPage() {
       gotra: gotra || undefined,
       preferredDate,
       specialIntention: combinedIntention,
+      idempotencyKey: `pooja_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     });
 
     if (!parsed.success) {
