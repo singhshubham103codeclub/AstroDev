@@ -5,35 +5,44 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { io, type Socket } from 'socket.io-client';
-import { Button, Card, MaterialIcon, Modal, useToast } from '@astrodev/ui';
+import type {
+  ConsultationSessionEndEvent,
+  ConsultationSessionTickEvent,
+} from '@astrodev/types';
+import { Badge, Button, Card, MaterialIcon, Modal, useToast } from '@astrodev/ui';
 import { calculateJanamKundli, formatDurationClock, formatInrFromPaise } from '@astrodev/utils';
 import { NorthIndianChart } from '@/components/astrology/NorthIndianChart';
 import { apiRequest } from '@/lib/api';
+import {
+  createClientMessageId,
+  mergeConsultationMessage,
+  reconcileConsultationMessages,
+  resolveDisplayedBilling,
+  type ConsultationChatMessage,
+} from '@/lib/consultation-helpers';
 import { useAuthStore } from '@/store/auth.store';
-
-interface MessageItem {
-  id: string;
-  senderRole: string;
-  content: string;
-  messageType?: string;
-  createdAt: string;
-}
 
 interface SessionDetails {
   id: string;
   status: string;
   ratePaisePerMin: number;
   startedAt: string | null;
+  pausedAt?: string | null;
+  totalPausedSeconds?: number;
+  freeTrialSeconds?: number;
   billedSeconds: number;
   totalChargedPaise: number;
+  endReason?: string | null;
   remediesJson: string[] | null;
   summaryNote: string | null;
-  messages: MessageItem[];
+  billing?: ConsultationSessionTickEvent;
+  messages: ConsultationChatMessage[];
   astrologer: { displayName: string; isOnline: boolean };
   booking: {
     id: string;
     topic: string;
     format: string;
+    isFreeTrial?: boolean;
     user: { id: string; fullName: string };
     birthProfile: {
       fullName: string;
@@ -63,9 +72,11 @@ export default function ConsultationWorkspacePage() {
 
   const [activeTab, setActiveTab] = useState<'room' | 'charts' | 'prescriptions'>('room');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [tickState, setTickState] = useState<ConsultationSessionTickEvent | null>(null);
   const [connectionState, setConnectionState] = useState<'CONNECTED' | 'RECONNECTING'>('CONNECTED');
+  const [pauseSubmitting, setPauseSubmitting] = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
-  const [messages, setMessages] = useState<MessageItem[]>([
+  const [messages, setMessages] = useState<ConsultationChatMessage[]>([
     {
       id: 'welcome-1',
       senderRole: 'ASTROLOGER',
@@ -79,6 +90,7 @@ export default function ConsultationWorkspacePage() {
   const [rechargeOpen, setRechargeOpen] = useState(false);
   const [recharging, setRecharging] = useState(false);
   const socketRef = useRef<Socket | null>(null);
+  const hasConnectedOnceRef = useRef(false);
 
   const sessionQuery = useQuery({
     queryKey: ['consultation-session', sessionId],
@@ -87,31 +99,41 @@ export default function ConsultationWorkspacePage() {
         token: accessToken,
       });
       if (data.status === 'SCHEDULED' || data.status === 'WAITING') {
-        await apiRequest(`/consultations/${data.booking.id}/start`, {
+        const started = await apiRequest<SessionDetails>(`/consultations/${data.id}/start`, {
           method: 'POST',
           token: accessToken,
-        }).catch(() => undefined);
+        }).catch(() => null);
+        return started ?? data;
       }
       return data;
     },
     enabled: Boolean(accessToken),
   });
 
+  const canonicalSessionId = sessionQuery.data?.id ?? sessionId;
+
   useEffect(() => {
     if (!sessionQuery.data) return;
     if (sessionQuery.data.messages.length > 0) {
-      setMessages(sessionQuery.data.messages);
+      setMessages((prev) => reconcileConsultationMessages(sessionQuery.data.messages, prev));
+    }
+    if (sessionQuery.data.billing) {
+      setTickState(sessionQuery.data.billing);
     }
     if (sessionQuery.data.startedAt) {
       const secs = Math.max(
         0,
-        Math.floor((Date.now() - new Date(sessionQuery.data.startedAt).getTime()) / 1000),
+        Math.floor((Date.now() - new Date(sessionQuery.data.startedAt).getTime()) / 1000) -
+          (sessionQuery.data.totalPausedSeconds ?? 0),
       );
       setElapsedSeconds(secs);
     } else if (sessionQuery.data.billedSeconds) {
       setElapsedSeconds(sessionQuery.data.billedSeconds);
     }
-  }, [sessionQuery.data]);
+    if (sessionQuery.data.status === 'COMPLETED') {
+      router.replace(`/consultation/${sessionQuery.data.id}/completed`);
+    }
+  }, [sessionQuery.data, router]);
 
   const birth = sessionQuery.data?.booking.birthProfile;
   const chart = calculateJanamKundli({
@@ -123,9 +145,12 @@ export default function ConsultationWorkspacePage() {
   });
 
   useEffect(() => {
+    if (tickState?.status === 'PAUSED' || tickState?.status === 'COMPLETED') {
+      return;
+    }
     const timer = setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [tickState?.status]);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -138,14 +163,27 @@ export default function ConsultationWorkspacePage() {
 
     socket.on('connect', () => {
       setConnectionState('CONNECTED');
-      socket.emit('session:join', { sessionId });
+      const eventName = hasConnectedOnceRef.current ? 'session:reconnect' : 'session:join';
+      hasConnectedOnceRef.current = true;
+      socket.emit(eventName, { sessionId: canonicalSessionId });
     });
     socket.on('disconnect', () => setConnectionState('RECONNECTING'));
     socket.on('session:state', (snapshot: SessionDetails) => {
-      if (snapshot.messages?.length) setMessages(snapshot.messages);
+      if (snapshot.messages?.length) {
+        setMessages((prev) => reconcileConsultationMessages(snapshot.messages, prev));
+      }
+      if (snapshot.billing) {
+        setTickState(snapshot.billing);
+      }
     });
-    socket.on('session:message', (msg: MessageItem) => {
-      setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+    socket.on('session:tick', (tick: ConsultationSessionTickEvent) => {
+      setTickState(tick);
+      if (typeof tick.remainingBalancePaise === 'number' && user?.role === 'CUSTOMER') {
+        updateWalletBalance(Math.max(0, tick.availableBalancePaise));
+      }
+    });
+    socket.on('session:message', (msg: ConsultationChatMessage) => {
+      setMessages((prev) => mergeConsultationMessage(prev, msg));
       setPeerTyping(false);
     });
     socket.on('session:typing', (evt: { userId: string; isTyping: boolean }) => {
@@ -153,50 +191,107 @@ export default function ConsultationWorkspacePage() {
         setPeerTyping(evt.isTyping);
       }
     });
+    socket.on('session:remedies', () => {
+      queryClient.invalidateQueries({ queryKey: ['consultation-session', sessionId] });
+      toast.info('New Vedic remedies were prescribed for this session.');
+    });
+    socket.on('session:end', (evt: ConsultationSessionEndEvent) => {
+      if (evt.reason === 'INSUFFICIENT_BALANCE_AUTO_END') {
+        toast.error('Session ended automatically because wallet balance was exhausted.');
+      } else if (evt.reason === 'FREE_TRIAL_LIMIT_REACHED') {
+        toast.info('Your 300-second free trial allowance concluded cleanly.');
+      } else {
+        toast.success('Consultation completed and settled.');
+      }
+      queryClient.invalidateQueries({ queryKey: ['wallet-summary'] });
+      router.replace(`/consultation/${evt.sessionId}/completed`);
+    });
+    socket.on('session:error', (err: { message?: string }) => {
+      if (err?.message) {
+        toast.error(err.message);
+      }
+    });
 
     return () => {
       socket.disconnect();
     };
-  }, [accessToken, sessionId, user?.id]);
+  }, [accessToken, canonicalSessionId, sessionId, user?.id, user?.role, queryClient, router, toast, updateWalletBalance]);
 
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
     const content = draft.trim();
     if (!content) return;
     setDraft('');
-    socketRef.current?.emit('session:typing', { sessionId, isTyping: false });
+    const clientMessageId = createClientMessageId();
+    socketRef.current?.emit('session:typing', { sessionId: canonicalSessionId, isTyping: false });
 
     if (socketRef.current?.connected) {
-      socketRef.current.emit('session:message', { sessionId, content });
+      socketRef.current.emit('session:message', {
+        sessionId: canonicalSessionId,
+        content,
+        clientMessageId,
+      });
     } else {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `local-${Date.now()}`,
+      setMessages((prev) =>
+        mergeConsultationMessage(prev, {
+          id: `local-${clientMessageId}`,
+          clientMessageId,
           senderRole: user?.role ?? 'CUSTOMER',
           content,
           createdAt: new Date().toISOString(),
-        },
-      ]);
+        }),
+      );
       if (accessToken) {
-        await apiRequest(`/consultations/${sessionId}/messages`, {
+        await apiRequest<ConsultationChatMessage>(`/consultations/${canonicalSessionId}/messages`, {
           method: 'POST',
           token: accessToken,
-          body: JSON.stringify({ content }),
-        }).catch(() => undefined);
+          body: JSON.stringify({ content, clientMessageId }),
+        })
+          .then((saved) => {
+            setMessages((prev) => mergeConsultationMessage(prev, saved));
+          })
+          .catch(() => undefined);
       }
+    }
+  }
+
+  async function handleTogglePause() {
+    if (!accessToken || pauseSubmitting) return;
+    setPauseSubmitting(true);
+    try {
+      const isCurrentlyPaused = tickState?.status === 'PAUSED' || sessionQuery.data?.status === 'PAUSED';
+      await apiRequest(`/consultations/${canonicalSessionId}/${isCurrentlyPaused ? 'resume' : 'pause'}`, {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify(isCurrentlyPaused ? {} : { reason: 'Participant paused consultation' }),
+      });
+      toast.info(isCurrentlyPaused ? 'Consultation resumed.' : 'Consultation paused — billing timer halted.');
+      queryClient.invalidateQueries({ queryKey: ['consultation-session', sessionId] });
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setPauseSubmitting(false);
+    }
+  }
+
+  function handleAuthorizePaid() {
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('session:authorize_paid', { sessionId: canonicalSessionId });
+      toast.success('Paid continuation requested for this consultation.');
+    } else {
+      toast.error('Reconnect live room socket to authorize paid continuation.');
     }
   }
 
   async function handleEndSession() {
     if (accessToken) {
-      await apiRequest(`/consultations/${sessionId}/end`, {
+      await apiRequest(`/consultations/${canonicalSessionId}/end`, {
         method: 'POST',
         token: accessToken,
         body: JSON.stringify({}),
       }).catch(() => undefined);
     }
-    router.push(`/consultation/${sessionId}/completed`);
+    router.push(`/consultation/${canonicalSessionId}/completed`);
   }
 
   async function handleQuickRecharge(amountInr: number) {
@@ -255,9 +350,18 @@ export default function ConsultationWorkspacePage() {
   }
 
   const ratePaisePerMin = sessionQuery.data?.ratePaisePerMin ?? 2100;
-  const runningChargePaise = Math.max(0, Math.ceil(elapsedSeconds / 60)) * ratePaisePerMin;
+  const isFreeTrial = Boolean(sessionQuery.data?.booking.isFreeTrial);
+  const displayBilling = resolveDisplayedBilling(
+    tickState,
+    elapsedSeconds,
+    ratePaisePerMin,
+    isFreeTrial,
+  );
+  const runningChargePaise = displayBilling.runningChargePaise;
   const remedies = sessionQuery.data?.remediesJson ?? [];
-  const lowBalance = (user?.walletBalancePaise ?? 0) < ratePaisePerMin * 3;
+  const lowBalance =
+    Boolean(tickState?.lowBalanceWarning) ||
+    (!isFreeTrial && (user?.walletBalancePaise ?? 0) < ratePaisePerMin * 3);
 
   return (
     <div className="theme-dashboard min-h-screen bg-surface-container-lowest text-on-surface flex flex-col justify-between">
@@ -307,12 +411,26 @@ export default function ConsultationWorkspacePage() {
         </nav>
 
         <div className="flex items-center gap-2.5">
+          {displayBilling.isPaused ? <Badge tone="saffron">Paused</Badge> : null}
           <div className="px-3 py-1.5 rounded-full bg-surface-container-low border border-outline-variant/50 text-label-sm text-primary flex items-center gap-1.5">
-            <MaterialIcon name="schedule" className="text-[16px]" />
-            <span>{formatDurationClock(elapsedSeconds)}</span>
+            <MaterialIcon name={displayBilling.isPaused ? 'pause_circle' : 'schedule'} className="text-[16px]" />
+            <span>{formatDurationClock(displayBilling.billableSeconds)}</span>
             <span className="hidden sm:inline">•</span>
-            <span className="hidden sm:inline">{formatInrFromPaise(runningChargePaise)}</span>
+            <span className="hidden sm:inline">
+              {isFreeTrial && displayBilling.trialSecondsRemaining > 0
+                ? `Free Trial (${displayBilling.trialSecondsRemaining}s left)`
+                : formatInrFromPaise(runningChargePaise)}
+            </span>
           </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleTogglePause}
+            isLoading={pauseSubmitting}
+          >
+            <MaterialIcon name={displayBilling.isPaused ? 'play_arrow' : 'pause'} className="text-[16px]" />
+            <span className="hidden sm:inline">{displayBilling.isPaused ? 'Resume' : 'Pause'}</span>
+          </Button>
           <Button variant="danger" size="sm" onClick={handleEndSession}>
             <MaterialIcon name="call_end" className="text-[16px]" />
             <span className="hidden sm:inline">End Session</span>
@@ -351,15 +469,28 @@ export default function ConsultationWorkspacePage() {
               within this AstroDev Sanctuary.
             </span>
           </div>
-          {lowBalance ? (
-            <button
-              type="button"
-              onClick={() => setRechargeOpen(true)}
-              className="text-primary font-bold underline"
-            >
-              Low Wallet Balance ({formatInrFromPaise(user?.walletBalancePaise ?? 0)}) • Quick Recharge
-            </button>
-          ) : null}
+          <div className="flex items-center gap-3 flex-wrap">
+            {isFreeTrial &&
+            !tickState?.paidContinuationAuthorized &&
+            displayBilling.trialSecondsRemaining <= 60 ? (
+              <button
+                type="button"
+                onClick={handleAuthorizePaid}
+                className="text-tertiary font-bold underline"
+              >
+                Free trial ending ({displayBilling.trialSecondsRemaining}s) • Authorize Paid Continuation
+              </button>
+            ) : null}
+            {lowBalance ? (
+              <button
+                type="button"
+                onClick={() => setRechargeOpen(true)}
+                className="text-primary font-bold underline"
+              >
+                Low Wallet Balance ({formatInrFromPaise(user?.walletBalancePaise ?? 0)}) • Quick Recharge
+              </button>
+            ) : null}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1">
@@ -412,7 +543,7 @@ export default function ConsultationWorkspacePage() {
                       onChange={(e) => {
                         setDraft(e.target.value);
                         socketRef.current?.emit('session:typing', {
-                          sessionId,
+                          sessionId: canonicalSessionId,
                           isTyping: e.target.value.length > 0,
                         });
                       }}
@@ -475,9 +606,15 @@ export default function ConsultationWorkspacePage() {
             <Card className="space-y-2">
               <div className="text-label-sm uppercase text-outline">Active Consultation</div>
               <div className="flex justify-between text-body-sm">
-                <span className="text-on-surface-variant">Elapsed</span>
-                <strong className="text-white">{formatDurationClock(elapsedSeconds)}</strong>
+                <span className="text-on-surface-variant">Billable Elapsed</span>
+                <strong className="text-white">{formatDurationClock(displayBilling.billableSeconds)}</strong>
               </div>
+              {displayBilling.pausedSeconds > 0 ? (
+                <div className="flex justify-between text-body-sm">
+                  <span className="text-on-surface-variant">Paused Excluded</span>
+                  <strong className="text-[#f08a2c]">{formatDurationClock(displayBilling.pausedSeconds)}</strong>
+                </div>
+              ) : null}
               <div className="flex justify-between text-body-sm">
                 <span className="text-on-surface-variant">Rate</span>
                 <strong className="text-primary">{formatInrFromPaise(ratePaisePerMin)}/min</strong>

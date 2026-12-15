@@ -4,10 +4,21 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { io, type Socket } from 'socket.io-client';
-import { Badge, Button, Drawer, MaterialIcon } from '@astrodev/ui';
+import type {
+  ConsultationSessionEndEvent,
+  ConsultationSessionTickEvent,
+} from '@astrodev/types';
+import { Badge, Button, Drawer, MaterialIcon, useToast } from '@astrodev/ui';
 import { calculateJanamKundli, formatDurationClock, formatInrFromPaise } from '@astrodev/utils';
 import { NorthIndianChart } from '@/components/astrology/NorthIndianChart';
 import { apiRequest } from '@/lib/api';
+import {
+  createClientMessageId,
+  mergeConsultationMessage,
+  reconcileConsultationMessages,
+  resolveDisplayedBilling,
+  type ConsultationChatMessage,
+} from '@/lib/consultation-helpers';
 import { useAuthStore } from '@/store/auth.store';
 
 interface CallSessionData {
@@ -15,11 +26,15 @@ interface CallSessionData {
   status: string;
   ratePaisePerMin: number;
   startedAt: string | null;
+  totalPausedSeconds?: number;
+  billedSeconds?: number;
+  billing?: ConsultationSessionTickEvent;
   astrologer: { displayName: string };
-  messages: Array<{ id: string; senderRole: string; content: string }>;
+  messages: ConsultationChatMessage[];
   booking: {
     id: string;
     format: 'AUDIO' | 'VIDEO' | 'CHAT';
+    isFreeTrial?: boolean;
     birthProfile: {
       birthDate: string;
       birthTime: string;
@@ -33,20 +48,24 @@ interface CallSessionData {
 export default function LiveCallSuitePage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { user, accessToken } = useAuthStore();
-  const [callState, setCallState] = useState<'CONNECTING' | 'ACTIVE' | 'RECONNECTING'>('ACTIVE');
+  const toast = useToast();
+  const { user, accessToken, updateWalletBalance } = useAuthStore();
+  const [callState, setCallState] = useState<'CONNECTING' | 'ACTIVE' | 'PAUSED' | 'RECONNECTING'>('ACTIVE');
   const [mode, setMode] = useState<'AUDIO' | 'VIDEO'>('VIDEO');
   const [muted, setMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
+  const [pauseSubmitting, setPauseSubmitting] = useState(false);
   const [showKundliShare, setShowKundliShare] = useState(true);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatDraft, setChatDraft] = useState('');
-  const [chatMessages, setChatMessages] = useState<Array<{ id: string; senderRole: string; content: string }>>([]);
+  const [chatMessages, setChatMessages] = useState<ConsultationChatMessage[]>([]);
   const [elapsed, setElapsed] = useState(0);
+  const [tickState, setTickState] = useState<ConsultationSessionTickEvent | null>(null);
   const [rtcStatus, setRtcStatus] = useState<string>('Checking RTC provider...');
   const [hasLiveCam, setHasLiveCam] = useState(false);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const socketRef = useRef<Socket | null>(null);
+  const hasConnectedOnceRef = useRef(false);
 
   const sessionQuery = useQuery({
     queryKey: ['call-session', params.id],
@@ -55,29 +74,43 @@ export default function LiveCallSuitePage() {
         token: accessToken,
       });
       if (s.status === 'SCHEDULED' || s.status === 'WAITING') {
-        await apiRequest(`/consultations/${s.booking.id}/start`, {
+        const started = await apiRequest<CallSessionData>(`/consultations/${s.id}/start`, {
           method: 'POST',
           token: accessToken,
-        }).catch(() => undefined);
+        }).catch(() => null);
+        return started ?? s;
       }
       return s;
     },
     enabled: Boolean(accessToken),
   });
 
+  const canonicalSessionId = sessionQuery.data?.id ?? params.id;
+
   useEffect(() => {
     if (!sessionQuery.data) return;
     if (sessionQuery.data.booking.format === 'AUDIO') setMode('AUDIO');
-    if (sessionQuery.data.messages.length > 0) setChatMessages(sessionQuery.data.messages);
+    if (sessionQuery.data.messages.length > 0) {
+      setChatMessages((prev) => reconcileConsultationMessages(sessionQuery.data.messages, prev));
+    }
+    if (sessionQuery.data.billing) {
+      setTickState(sessionQuery.data.billing);
+    }
+    if (sessionQuery.data.status === 'PAUSED') {
+      setCallState('PAUSED');
+    } else if (sessionQuery.data.status === 'COMPLETED') {
+      router.replace(`/consultation/${sessionQuery.data.id}/completed`);
+    }
     if (sessionQuery.data.startedAt) {
       setElapsed(
         Math.max(
           0,
-          Math.floor((Date.now() - new Date(sessionQuery.data.startedAt).getTime()) / 1000),
+          Math.floor((Date.now() - new Date(sessionQuery.data.startedAt).getTime()) / 1000) -
+            (sessionQuery.data.totalPausedSeconds ?? 0),
         ),
       );
     }
-  }, [sessionQuery.data]);
+  }, [sessionQuery.data, router]);
 
   const birth = sessionQuery.data?.booking.birthProfile;
   const chart = calculateJanamKundli({
@@ -89,11 +122,14 @@ export default function LiveCallSuitePage() {
   });
 
   useEffect(() => {
+    if (callState !== 'ACTIVE' || tickState?.status === 'PAUSED' || tickState?.status === 'COMPLETED') {
+      return;
+    }
     const t = setInterval(() => {
-      if (callState === 'ACTIVE') setElapsed((s) => s + 1);
+      setElapsed((s) => s + 1);
     }, 1000);
     return () => clearInterval(t);
-  }, [callState]);
+  }, [callState, tickState?.status]);
 
   useEffect(() => {
     if (!accessToken) {
@@ -101,7 +137,7 @@ export default function LiveCallSuitePage() {
       return;
     }
     apiRequest<{ isConfigured: boolean; provider: string }>(
-      `/consultations/${params.id}/media-token`,
+      `/consultations/${canonicalSessionId}/media-token`,
       { method: 'POST', token: accessToken },
     )
       .then((res) => {
@@ -112,7 +148,7 @@ export default function LiveCallSuitePage() {
         );
       })
       .catch(() => setRtcStatus('Session media signaling standby'));
-  }, [accessToken, params.id]);
+  }, [accessToken, canonicalSessionId]);
 
   // Attempt local camera preview in VIDEO mode when available; safely fallback in headless/denied environments
   useEffect(() => {
@@ -149,27 +185,79 @@ export default function LiveCallSuitePage() {
     const socket = io(`${wsUrl}/consultations`, { auth: { token: accessToken } });
     socketRef.current = socket;
     socket.on('connect', () => {
-      setCallState('ACTIVE');
-      socket.emit('session:join', { sessionId: params.id });
+      setCallState((prev) => (prev === 'PAUSED' ? 'PAUSED' : 'ACTIVE'));
+      const eventName = hasConnectedOnceRef.current ? 'session:reconnect' : 'session:join';
+      hasConnectedOnceRef.current = true;
+      socket.emit(eventName, { sessionId: canonicalSessionId });
     });
     socket.on('disconnect', () => setCallState('RECONNECTING'));
-    socket.on('session:message', (msg: { id: string; senderRole: string; content: string }) => {
-      setChatMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+    socket.on('session:state', (snapshot: CallSessionData) => {
+      if (snapshot.messages?.length) {
+        setChatMessages((prev) => reconcileConsultationMessages(snapshot.messages, prev));
+      }
+      if (snapshot.billing) {
+        setTickState(snapshot.billing);
+        setCallState(snapshot.billing.status === 'PAUSED' ? 'PAUSED' : 'ACTIVE');
+      }
+    });
+    socket.on('session:tick', (tick: ConsultationSessionTickEvent) => {
+      setTickState(tick);
+      setCallState(tick.status === 'PAUSED' ? 'PAUSED' : 'ACTIVE');
+      if (typeof tick.availableBalancePaise === 'number' && user?.role === 'CUSTOMER') {
+        updateWalletBalance(Math.max(0, tick.availableBalancePaise));
+      }
+    });
+    socket.on('session:message', (msg: ConsultationChatMessage) => {
+      setChatMessages((prev) => mergeConsultationMessage(prev, msg));
+    });
+    socket.on('session:end', (evt: ConsultationSessionEndEvent) => {
+      if (evt.reason === 'INSUFFICIENT_BALANCE_AUTO_END') {
+        toast.error('Call ended automatically because wallet balance reached zero.');
+      } else if (evt.reason === 'FREE_TRIAL_LIMIT_REACHED') {
+        toast.info('Your 300-second free trial concluded cleanly.');
+      } else {
+        toast.success('Consultation call settled.');
+      }
+      router.replace(`/consultation/${evt.sessionId}/completed`);
+    });
+    socket.on('session:error', (err: { message?: string }) => {
+      if (err?.message) {
+        toast.error(err.message);
+      }
     });
     return () => {
       socket.disconnect();
     };
-  }, [accessToken, params.id]);
+  }, [accessToken, canonicalSessionId, router, toast, updateWalletBalance, user?.role]);
+
+  async function handleTogglePause() {
+    if (!accessToken || pauseSubmitting) return;
+    setPauseSubmitting(true);
+    try {
+      const isCurrentlyPaused = callState === 'PAUSED' || tickState?.status === 'PAUSED';
+      await apiRequest(`/consultations/${canonicalSessionId}/${isCurrentlyPaused ? 'resume' : 'pause'}`, {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify(isCurrentlyPaused ? {} : { reason: 'Participant paused call' }),
+      });
+      setCallState(isCurrentlyPaused ? 'ACTIVE' : 'PAUSED');
+      toast.info(isCurrentlyPaused ? 'Call resumed — billing active.' : 'Call paused — billing timer halted.');
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setPauseSubmitting(false);
+    }
+  }
 
   async function handleEndCall() {
     if (accessToken) {
-      await apiRequest(`/consultations/${params.id}/end`, {
+      await apiRequest(`/consultations/${canonicalSessionId}/end`, {
         method: 'POST',
         token: accessToken,
         body: JSON.stringify({}),
       }).catch(() => undefined);
     }
-    router.push(`/consultation/${params.id}/completed`);
+    router.push(`/consultation/${canonicalSessionId}/completed`);
   }
 
   function handleSendInCallChat(e: React.FormEvent) {
@@ -177,18 +265,44 @@ export default function LiveCallSuitePage() {
     const content = chatDraft.trim();
     if (!content) return;
     setChatDraft('');
+    const clientMessageId = createClientMessageId();
     if (socketRef.current?.connected) {
-      socketRef.current.emit('session:message', { sessionId: params.id, content });
+      socketRef.current.emit('session:message', {
+        sessionId: canonicalSessionId,
+        content,
+        clientMessageId,
+      });
     } else {
-      setChatMessages((prev) => [
-        ...prev,
-        { id: `local-${Date.now()}`, senderRole: user?.role ?? 'CUSTOMER', content },
-      ]);
+      setChatMessages((prev) =>
+        mergeConsultationMessage(prev, {
+          id: `local-${clientMessageId}`,
+          clientMessageId,
+          senderRole: user?.role ?? 'CUSTOMER',
+          content,
+        }),
+      );
+      if (accessToken) {
+        apiRequest<ConsultationChatMessage>(`/consultations/${canonicalSessionId}/messages`, {
+          method: 'POST',
+          token: accessToken,
+          body: JSON.stringify({ content, clientMessageId }),
+        })
+          .then((saved) => {
+            setChatMessages((prev) => mergeConsultationMessage(prev, saved));
+          })
+          .catch(() => undefined);
+      }
     }
   }
 
   const rate = sessionQuery.data?.ratePaisePerMin ?? (mode === 'AUDIO' ? 3100 : 4100);
-  const billed = Math.max(0, Math.ceil(elapsed / 60)) * rate;
+  const displayBilling = resolveDisplayedBilling(
+    tickState,
+    elapsed,
+    rate,
+    Boolean(sessionQuery.data?.booking.isFreeTrial),
+  );
+  const billed = displayBilling.runningChargePaise;
 
   return (
     <div className="min-h-screen bg-[#120a02] text-[#f3e0c4] flex flex-col justify-between p-4 md:p-6 zodiac-bg">
@@ -227,8 +341,12 @@ export default function LiveCallSuitePage() {
               Video + Kundli
             </button>
           </div>
-          <Badge tone={callState === 'RECONNECTING' ? 'saffron' : 'emerald'}>
-            {callState === 'RECONNECTING' ? 'Reconnecting...' : `Live ${formatDurationClock(elapsed)}`}
+          <Badge tone={callState === 'RECONNECTING' || callState === 'PAUSED' ? 'saffron' : 'emerald'}>
+            {callState === 'RECONNECTING'
+              ? 'Reconnecting...'
+              : callState === 'PAUSED'
+                ? `Paused (${formatDurationClock(displayBilling.billableSeconds)})`
+                : `Live ${formatDurationClock(displayBilling.billableSeconds)}`}
           </Badge>
         </div>
       </div>
@@ -247,10 +365,20 @@ export default function LiveCallSuitePage() {
               </div>
               <div className="font-heading text-title text-white">Reconnecting — please wait...</div>
               <p className="text-xs text-[#c5b49d]">
-                Wallet deduction paused automatically during network interruption.
+                Syncing server billing & Sanctuary room socket automatically...
               </p>
-              <Button size="sm" variant="outline" onClick={() => setCallState('ACTIVE')}>
-                Resume Line
+            </div>
+          ) : callState === 'PAUSED' ? (
+            <div className="flex flex-col items-center gap-4 text-center">
+              <div className="w-28 h-28 rounded-full border-4 border-[#f08a2c]/60 flex items-center justify-center">
+                <MaterialIcon name="pause_circle" className="text-4xl text-[#f7ee7a]" />
+              </div>
+              <div className="font-heading text-title text-white">Consultation Paused</div>
+              <p className="text-xs text-[#c5b49d]">
+                Billing timer is halted in PostgreSQL until either participant resumes.
+              </p>
+              <Button size="sm" variant="outline" onClick={handleTogglePause} isLoading={pauseSubmitting}>
+                Resume Call
               </Button>
             </div>
           ) : mode === 'AUDIO' ? (
@@ -359,6 +487,19 @@ export default function LiveCallSuitePage() {
           aria-label="Open in-call chat"
         >
           <MaterialIcon name="chat" />
+        </button>
+        <button
+          type="button"
+          onClick={handleTogglePause}
+          disabled={pauseSubmitting}
+          className={`w-11 h-11 rounded-full flex items-center justify-center border ${
+            callState === 'PAUSED'
+              ? 'bg-[#f08a2c]/20 border-[#f08a2c] text-[#f7ee7a]'
+              : 'bg-[#241a09] border-[#382813] text-white'
+          }`}
+          aria-label={callState === 'PAUSED' ? 'Resume consultation' : 'Pause consultation'}
+        >
+          <MaterialIcon name={callState === 'PAUSED' ? 'play_arrow' : 'pause'} />
         </button>
         <Button variant="danger" onClick={handleEndCall}>
           <MaterialIcon name="call_end" />

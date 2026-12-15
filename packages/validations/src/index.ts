@@ -342,6 +342,7 @@ export const postMessageSchema = z
   .object({
     content: z.string().trim().min(1, 'Message content is required').max(2000),
     messageType: z.enum(['TEXT', 'SYSTEM', 'REMEDY']).default('TEXT'),
+    clientMessageId: z.string().trim().min(4).max(100).optional(),
   })
   .strict();
 

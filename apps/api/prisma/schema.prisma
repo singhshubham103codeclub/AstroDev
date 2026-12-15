@@ -372,20 +372,22 @@ model ConsultationSession {
   status          ConsultationStatus @default(SCHEDULED)
   roomId          String             @unique @map("room_id")
   ratePaisePerMin Int                @map("rate_paise_per_min")
-  startedAt          DateTime?          @map("started_at")
-  endedAt            DateTime?          @map("ended_at")
-  pausedAt           DateTime?          @map("paused_at")
-  totalPausedSeconds Int                @default(0) @map("total_paused_seconds")
-  freeTrialSeconds   Int                @default(0) @map("free_trial_seconds")
-  lastHeartbeatAt    DateTime?          @map("last_heartbeat_at")
-  billedSeconds      Int                @default(0) @map("billed_seconds")
-  totalChargedPaise  Int                @default(0) @map("total_charged_paise")
-  isFlagged          Boolean            @default(false) @map("is_flagged")
-  moderatorNote      String?            @map("moderator_note")
-  remediesJson       Json?              @map("remedies_json")
-  summaryNote        String?            @map("summary_note")
-  createdAt          DateTime           @default(now()) @map("created_at")
-  updatedAt          DateTime           @updatedAt @map("updated_at")
+  startedAt                    DateTime? @map("started_at")
+  endedAt                      DateTime? @map("ended_at")
+  pausedAt                     DateTime? @map("paused_at")
+  totalPausedSeconds           Int       @default(0) @map("total_paused_seconds")
+  freeTrialSeconds             Int       @default(0) @map("free_trial_seconds")
+  paidContinuationAuthorizedAt DateTime? @map("paid_continuation_authorized_at")
+  endReason                    String?   @map("end_reason")
+  lastHeartbeatAt              DateTime? @map("last_heartbeat_at")
+  billedSeconds                Int       @default(0) @map("billed_seconds")
+  totalChargedPaise            Int       @default(0) @map("total_charged_paise")
+  isFlagged                    Boolean   @default(false) @map("is_flagged")
+  moderatorNote                String?   @map("moderator_note")
+  remediesJson                 Json?     @map("remedies_json")
+  summaryNote                  String?   @map("summary_note")
+  createdAt                    DateTime  @default(now()) @map("created_at")
+  updatedAt                    DateTime  @updatedAt @map("updated_at")
 
   messages ConsultationMessage[]
 
@@ -395,17 +397,19 @@ model ConsultationSession {
 }
 
 model ConsultationMessage {
-  id          String              @id @default(cuid())
-  sessionId   String              @map("session_id")
-  session     ConsultationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  senderId    String              @map("sender_id")
-  sender      User                @relation(fields: [senderId], references: [id])
-  senderRole  UserRole            @map("sender_role")
-  messageType String              @default("TEXT") @map("message_type")
-  content     String
-  metadata    Json?
-  createdAt   DateTime            @default(now()) @map("created_at")
+  id              String              @id @default(cuid())
+  sessionId       String              @map("session_id")
+  session         ConsultationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  senderId        String              @map("sender_id")
+  sender          User                @relation(fields: [senderId], references: [id])
+  senderRole      UserRole            @map("sender_role")
+  messageType     String              @default("TEXT") @map("message_type")
+  content         String
+  clientMessageId String?             @map("client_message_id")
+  metadata        Json?
+  createdAt       DateTime            @default(now()) @map("created_at")
 
+  @@unique([sessionId, clientMessageId])
   @@index([sessionId, createdAt])
   @@map("consultation_messages")
 }

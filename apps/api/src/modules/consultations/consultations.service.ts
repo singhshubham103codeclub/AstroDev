@@ -1,5 +1,18 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
-import { BookingStatus, ConsultationStatus, UserRole } from '@astrodev/types';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  BookingStatus,
+  ConsultationStatus,
+  UserRole,
+  type ConsultationSessionEndEvent,
+  type ConsultationSessionTickEvent,
+} from '@astrodev/types';
 import { PrismaService } from '../../database/prisma.service';
 import {
   RTC_MEDIA_PROVIDER,
@@ -7,13 +20,50 @@ import {
 } from '../../integrations/interfaces/providers.interface';
 import { WalletService } from '../wallet/wallet.service';
 
+export const FREE_TRIAL_MAX_SECONDS = 300;
+const CLOSED_SESSION_STATUSES = new Set<string>([
+  ConsultationStatus.COMPLETED,
+  ConsultationStatus.CANCELLED,
+]);
+
+export type RoomEventEmitter = (sessionId: string, event: string, payload: unknown) => void;
+
+export interface BillingSnapshot {
+  serverTime: string;
+  elapsedSeconds: number;
+  pausedSeconds: number;
+  billableSeconds: number;
+  chargeableSeconds: number;
+  billedSeconds: number;
+  billedMinutes: number;
+  trialSecondsUsed: number;
+  trialSecondsRemaining: number;
+  runningChargePaise: number;
+  totalChargedPaise: number;
+  availableBalancePaise: number;
+  remainingBalancePaise: number;
+  lowBalanceWarning: boolean;
+  paidContinuationAuthorized: boolean;
+  paidContinuationRequired: boolean;
+}
+
 @Injectable()
 export class ConsultationsService {
+  private roomEmitter: RoomEventEmitter | null = null;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly walletService: WalletService,
     @Inject(RTC_MEDIA_PROVIDER) private readonly rtcProvider: RtcMediaProvider,
   ) {}
+
+  registerRoomEmitter(emitter: RoomEventEmitter): void {
+    this.roomEmitter = emitter;
+  }
+
+  emitToRoom(sessionId: string, event: string, payload: unknown): void {
+    this.roomEmitter?.(sessionId, event, payload);
+  }
 
   private assertSessionAccess(
     actorUserId: string,
@@ -26,8 +76,190 @@ export class ConsultationsService {
       throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Not your consultation session' });
     }
     if (actorRole === UserRole.ASTROLOGER && astrologerUserId !== actorUserId) {
-      throw new ForbiddenException({ code: 'FORBIDDEN', message: 'Not assigned to this consultation' });
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Not assigned to this consultation',
+      });
     }
+  }
+
+  computeBillingSnapshot(
+    session: {
+      id: string;
+      status: string;
+      ratePaisePerMin: number;
+      startedAt: Date | null;
+      endedAt?: Date | null;
+      pausedAt?: Date | null;
+      totalPausedSeconds?: number;
+      freeTrialSeconds?: number;
+      paidContinuationAuthorizedAt?: Date | null;
+      billedSeconds?: number;
+      totalChargedPaise?: number;
+      booking: {
+        isFreeTrial: boolean;
+        holdPaise?: number;
+      };
+    },
+    wallet: { balancePaise: number; lockedPaise: number } | null | undefined,
+    now: Date = new Date(),
+  ): BillingSnapshot {
+    const basePaused = session.totalPausedSeconds ?? 0;
+    const paidContinuationAuthorized = Boolean(session.paidContinuationAuthorizedAt);
+    const walletBalance = wallet?.balancePaise ?? 0;
+    const walletLocked = wallet?.lockedPaise ?? 0;
+    const bookingHold = session.booking.isFreeTrial ? 0 : (session.booking.holdPaise ?? 0);
+    const activeBookingHold =
+      session.status === ConsultationStatus.COMPLETED || session.status === ConsultationStatus.CANCELLED
+        ? 0
+        : Math.min(walletLocked, bookingHold);
+    const spendableBalancePaise = Math.max(0, walletBalance - walletLocked) + activeBookingHold;
+
+    if (session.status === ConsultationStatus.COMPLETED) {
+      const settledEndedAt = session.endedAt ?? now;
+      const startedAt = session.startedAt ?? settledEndedAt;
+      const rawElapsedSeconds = session.startedAt
+        ? Math.max(0, Math.floor((settledEndedAt.getTime() - startedAt.getTime()) / 1000))
+        : 0;
+      const billedSeconds = session.billedSeconds ?? 0;
+      const trialUsed = session.freeTrialSeconds ?? 0;
+      const chargeableSeconds = session.booking.isFreeTrial
+        ? Math.max(0, billedSeconds - trialUsed)
+        : billedSeconds;
+      const billedMinutes = chargeableSeconds === 0 ? 0 : Math.ceil(chargeableSeconds / 60);
+      const settledCharge = session.totalChargedPaise ?? 0;
+
+      return {
+        serverTime: now.toISOString(),
+        elapsedSeconds: rawElapsedSeconds,
+        pausedSeconds: basePaused,
+        billableSeconds: billedSeconds,
+        chargeableSeconds,
+        billedSeconds,
+        billedMinutes,
+        trialSecondsUsed: trialUsed,
+        trialSecondsRemaining: session.booking.isFreeTrial
+          ? Math.max(0, FREE_TRIAL_MAX_SECONDS - trialUsed)
+          : 0,
+        runningChargePaise: settledCharge,
+        totalChargedPaise: settledCharge,
+        availableBalancePaise: Math.max(0, walletBalance - walletLocked),
+        remainingBalancePaise: Math.max(0, walletBalance - walletLocked),
+        lowBalanceWarning: false,
+        paidContinuationAuthorized,
+        paidContinuationRequired: false,
+      };
+    }
+
+    const startedAt = session.startedAt;
+    const activePauseSeconds =
+      session.status === ConsultationStatus.PAUSED && session.pausedAt
+        ? Math.max(0, Math.floor((now.getTime() - session.pausedAt.getTime()) / 1000))
+        : 0;
+    const pausedSeconds = basePaused + activePauseSeconds;
+    const rawElapsedSeconds = startedAt
+      ? Math.max(0, Math.floor((now.getTime() - startedAt.getTime()) / 1000))
+      : 0;
+    const billableSeconds = Math.max(0, rawElapsedSeconds - pausedSeconds);
+
+    const trialSecondsUsed = session.booking.isFreeTrial
+      ? Math.min(billableSeconds, FREE_TRIAL_MAX_SECONDS)
+      : 0;
+    const trialSecondsRemaining = session.booking.isFreeTrial
+      ? Math.max(0, FREE_TRIAL_MAX_SECONDS - billableSeconds)
+      : 0;
+
+    const rawPaidSeconds = session.booking.isFreeTrial
+      ? Math.max(0, billableSeconds - FREE_TRIAL_MAX_SECONDS)
+      : billableSeconds;
+    const paidContinuationRequired = Boolean(
+      session.booking.isFreeTrial &&
+        !paidContinuationAuthorized &&
+        billableSeconds >= FREE_TRIAL_MAX_SECONDS,
+    );
+    const chargeableSeconds =
+      session.booking.isFreeTrial && !paidContinuationAuthorized ? 0 : rawPaidSeconds;
+    const billedMinutes = chargeableSeconds === 0 ? 0 : Math.ceil(chargeableSeconds / 60);
+    const runningChargePaise = billedMinutes * session.ratePaisePerMin;
+    const remainingBalancePaise = Math.max(0, spendableBalancePaise - runningChargePaise);
+    const lowBalanceWarning =
+      session.booking.isFreeTrial && !paidContinuationAuthorized
+        ? billableSeconds >= FREE_TRIAL_MAX_SECONDS - 60 &&
+          spendableBalancePaise < session.ratePaisePerMin
+        : remainingBalancePaise < session.ratePaisePerMin * 2;
+
+    return {
+      serverTime: now.toISOString(),
+      elapsedSeconds: rawElapsedSeconds,
+      pausedSeconds,
+      billableSeconds,
+      chargeableSeconds,
+      billedSeconds: session.booking.isFreeTrial && !paidContinuationAuthorized
+        ? Math.min(billableSeconds, FREE_TRIAL_MAX_SECONDS)
+        : billableSeconds,
+      billedMinutes,
+      trialSecondsUsed,
+      trialSecondsRemaining,
+      runningChargePaise,
+      totalChargedPaise: 0,
+      availableBalancePaise: spendableBalancePaise,
+      remainingBalancePaise,
+      lowBalanceWarning,
+      paidContinuationAuthorized,
+      paidContinuationRequired,
+    };
+  }
+
+  toTickEvent(
+    sessionId: string,
+    status: ConsultationStatus,
+    snapshot: BillingSnapshot,
+  ): ConsultationSessionTickEvent {
+    return {
+      sessionId,
+      serverTime: snapshot.serverTime,
+      status,
+      elapsedSeconds: snapshot.elapsedSeconds,
+      pausedSeconds: snapshot.pausedSeconds,
+      activeSeconds: snapshot.billableSeconds,
+      billableSeconds: snapshot.billableSeconds,
+      billedSeconds: snapshot.billedSeconds,
+      billedMinutes: snapshot.billedMinutes,
+      trialSecondsRemaining: snapshot.trialSecondsRemaining,
+      runningChargePaise: snapshot.runningChargePaise,
+      totalChargedPaise: snapshot.totalChargedPaise,
+      availableBalancePaise: snapshot.availableBalancePaise,
+      remainingBalancePaise: snapshot.remainingBalancePaise,
+      lowBalanceWarning: snapshot.lowBalanceWarning,
+      paidContinuationAuthorized: snapshot.paidContinuationAuthorized,
+      paidContinuationRequired: snapshot.paidContinuationRequired,
+    };
+  }
+
+  toEndEvent(
+    completed: {
+      id: string;
+      bookingId: string;
+      endedAt: Date | null;
+      billedSeconds: number;
+      totalChargedPaise: number;
+      endReason?: string | null;
+      summaryNote: string | null;
+    },
+    endedByRole: UserRole,
+  ): ConsultationSessionEndEvent {
+    return {
+      sessionId: completed.id,
+      bookingId: completed.bookingId,
+      status: ConsultationStatus.COMPLETED,
+      endedAt: (completed.endedAt ?? new Date()).toISOString(),
+      billedSeconds: completed.billedSeconds,
+      totalChargedPaise: completed.totalChargedPaise,
+      reason: completed.endReason ?? 'COMPLETED',
+      summaryAvailable: Boolean(completed.summaryNote),
+      summaryNote: completed.summaryNote ?? null,
+      endedByRole,
+    };
   }
 
   async startSession(bookingId: string, actorUserId: string, actorRole: UserRole) {
@@ -57,19 +289,22 @@ export class ConsultationsService {
     }
 
     if (session.status === ConsultationStatus.ACTIVE) {
-      return session;
+      return this.getSession(session.id, actorUserId, actorRole);
     }
-    if (
-      session.status === ConsultationStatus.COMPLETED ||
-      session.status === ConsultationStatus.CANCELLED
-    ) {
+    if (CLOSED_SESSION_STATUSES.has(session.status)) {
       throw new BadRequestException({
         code: 'SESSION_CLOSED',
         message: `Session in status ${session.status} cannot be restarted.`,
       });
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const now = new Date();
+      let deltaPaused = 0;
+      if (session.status === ConsultationStatus.PAUSED && session.pausedAt) {
+        deltaPaused = Math.max(0, Math.floor((now.getTime() - session.pausedAt.getTime()) / 1000));
+      }
+
       const transitioned = await tx.consultationSession.updateMany({
         where: {
           id: session.id,
@@ -83,8 +318,10 @@ export class ConsultationsService {
         },
         data: {
           status: ConsultationStatus.ACTIVE,
-          startedAt: session.startedAt ?? new Date(),
-          lastHeartbeatAt: new Date(),
+          startedAt: session.startedAt ?? now,
+          pausedAt: null,
+          ...(deltaPaused > 0 ? { totalPausedSeconds: { increment: deltaPaused } } : {}),
+          lastHeartbeatAt: now,
         },
       });
 
@@ -106,9 +343,24 @@ export class ConsultationsService {
 
       return tx.consultationSession.findUniqueOrThrow({
         where: { id: session.id },
-        include: { messages: { orderBy: { createdAt: 'asc' } }, booking: true, astrologer: true },
+        include: {
+          messages: { orderBy: { createdAt: 'asc' } },
+          booking: {
+            include: {
+              service: true,
+              birthProfile: true,
+              user: { select: { id: true, fullName: true } },
+            },
+          },
+          astrologer: true,
+        },
       });
     });
+
+    const wallet = await this.prisma.wallet.findUnique({ where: { userId: booking.userId } });
+    const billing = this.computeBillingSnapshot(updated, wallet);
+    this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
+    return { ...updated, billing };
   }
 
   async getSession(sessionId: string, actorUserId: string, actorRole: UserRole) {
@@ -127,7 +379,10 @@ export class ConsultationsService {
       },
     });
     if (!session) {
-      throw new NotFoundException({ code: 'SESSION_NOT_FOUND', message: 'Consultation session not found' });
+      throw new NotFoundException({
+        code: 'SESSION_NOT_FOUND',
+        message: 'Consultation session not found',
+      });
     }
     this.assertSessionAccess(
       actorUserId,
@@ -135,7 +390,255 @@ export class ConsultationsService {
       session.booking.userId,
       session.astrologer.userId,
     );
-    return session;
+    const wallet = await this.prisma.wallet.findUnique({ where: { userId: session.booking.userId } });
+    const billing = this.computeBillingSnapshot(session, wallet);
+    return { ...session, billing };
+  }
+
+  async pauseSession(
+    sessionId: string,
+    actorUserId: string,
+    actorRole: UserRole,
+    reason?: string,
+  ) {
+    const initial = await this.prisma.consultationSession.findFirst({
+      where: { OR: [{ id: sessionId }, { bookingId: sessionId }] },
+      include: { booking: true, astrologer: true },
+    });
+    if (!initial) {
+      throw new NotFoundException({ code: 'SESSION_NOT_FOUND', message: 'Session not found' });
+    }
+    this.assertSessionAccess(
+      actorUserId,
+      actorRole,
+      initial.booking.userId,
+      initial.astrologer.userId,
+    );
+
+    if (initial.status === ConsultationStatus.PAUSED) {
+      throw new BadRequestException({
+        code: 'SESSION_ALREADY_PAUSED',
+        message: 'Consultation session is already paused.',
+      });
+    }
+    if (initial.status !== ConsultationStatus.ACTIVE) {
+      throw new BadRequestException({
+        code: 'SESSION_NOT_ACTIVE',
+        message: `Cannot pause session in status ${initial.status}.`,
+      });
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const now = new Date();
+      const transitioned = await tx.consultationSession.updateMany({
+        where: { id: initial.id, status: ConsultationStatus.ACTIVE },
+        data: {
+          status: ConsultationStatus.PAUSED,
+          pausedAt: now,
+          lastHeartbeatAt: now,
+        },
+      });
+      if (transitioned.count === 0) {
+        const latest = await tx.consultationSession.findUniqueOrThrow({
+          where: { id: initial.id },
+        });
+        throw new BadRequestException({
+          code: latest.status === ConsultationStatus.PAUSED ? 'SESSION_ALREADY_PAUSED' : 'SESSION_NOT_ACTIVE',
+          message: `Cannot pause session in status ${latest.status}.`,
+        });
+      }
+
+      if (reason) {
+        await tx.bookingStatusHistory.create({
+          data: {
+            bookingId: initial.bookingId,
+            fromStatus: initial.booking.status,
+            toStatus: initial.booking.status,
+            reason: `Session paused: ${reason}`,
+            changedBy: actorUserId,
+          },
+        });
+      }
+
+      return tx.consultationSession.findUniqueOrThrow({
+        where: { id: initial.id },
+        include: {
+          booking: {
+            include: {
+              service: true,
+              birthProfile: true,
+              user: { select: { id: true, fullName: true } },
+            },
+          },
+          astrologer: true,
+          messages: { orderBy: { createdAt: 'asc' } },
+        },
+      });
+    });
+
+    const wallet = await this.prisma.wallet.findUnique({ where: { userId: updated.booking.userId } });
+    const billing = this.computeBillingSnapshot(updated, wallet);
+    this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
+    this.emitToRoom(
+      updated.id,
+      'session:tick',
+      this.toTickEvent(updated.id, ConsultationStatus.PAUSED, billing),
+    );
+    return {
+      id: updated.id,
+      bookingId: updated.bookingId,
+      status: updated.status as ConsultationStatus,
+      pausedAt: updated.pausedAt ? updated.pausedAt.toISOString() : null,
+      totalPausedSeconds: updated.totalPausedSeconds,
+      lastHeartbeatAt: updated.lastHeartbeatAt ? updated.lastHeartbeatAt.toISOString() : null,
+      updatedAt: updated.updatedAt.toISOString(),
+    };
+  }
+
+  async resumeSession(sessionId: string, actorUserId: string, actorRole: UserRole) {
+    const initial = await this.prisma.consultationSession.findFirst({
+      where: { OR: [{ id: sessionId }, { bookingId: sessionId }] },
+      include: { booking: true, astrologer: true },
+    });
+    if (!initial) {
+      throw new NotFoundException({ code: 'SESSION_NOT_FOUND', message: 'Session not found' });
+    }
+    this.assertSessionAccess(
+      actorUserId,
+      actorRole,
+      initial.booking.userId,
+      initial.astrologer.userId,
+    );
+
+    if (initial.status !== ConsultationStatus.PAUSED) {
+      throw new BadRequestException({
+        code: 'SESSION_NOT_PAUSED',
+        message: `Cannot resume session in status ${initial.status}.`,
+      });
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      // Acquire row lock first if already PAUSED so concurrent pause/resume/end serialize cleanly
+      const now = new Date();
+      const current = await tx.consultationSession.findUniqueOrThrow({ where: { id: initial.id } });
+      if (current.status !== ConsultationStatus.PAUSED) {
+        throw new BadRequestException({
+          code: 'SESSION_NOT_PAUSED',
+          message: `Cannot resume session in status ${current.status}.`,
+        });
+      }
+      const deltaPaused = current.pausedAt
+        ? Math.max(0, Math.floor((now.getTime() - current.pausedAt.getTime()) / 1000))
+        : 0;
+
+      const transitioned = await tx.consultationSession.updateMany({
+        where: { id: initial.id, status: ConsultationStatus.PAUSED },
+        data: {
+          status: ConsultationStatus.ACTIVE,
+          pausedAt: null,
+          totalPausedSeconds: { increment: deltaPaused },
+          lastHeartbeatAt: now,
+        },
+      });
+      if (transitioned.count === 0) {
+        const latest = await tx.consultationSession.findUniqueOrThrow({ where: { id: initial.id } });
+        throw new BadRequestException({
+          code: 'SESSION_NOT_PAUSED',
+          message: `Cannot resume session in status ${latest.status}.`,
+        });
+      }
+
+      return tx.consultationSession.findUniqueOrThrow({
+        where: { id: initial.id },
+        include: {
+          booking: {
+            include: {
+              service: true,
+              birthProfile: true,
+              user: { select: { id: true, fullName: true } },
+            },
+          },
+          astrologer: true,
+          messages: { orderBy: { createdAt: 'asc' } },
+        },
+      });
+    });
+
+    const wallet = await this.prisma.wallet.findUnique({ where: { userId: updated.booking.userId } });
+    const billing = this.computeBillingSnapshot(updated, wallet);
+    this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
+    this.emitToRoom(
+      updated.id,
+      'session:tick',
+      this.toTickEvent(updated.id, ConsultationStatus.ACTIVE, billing),
+    );
+    return {
+      id: updated.id,
+      bookingId: updated.bookingId,
+      status: updated.status as ConsultationStatus,
+      pausedAt: null,
+      totalPausedSeconds: updated.totalPausedSeconds,
+      lastHeartbeatAt: updated.lastHeartbeatAt ? updated.lastHeartbeatAt.toISOString() : null,
+      updatedAt: updated.updatedAt.toISOString(),
+    };
+  }
+
+  async authorizePaidContinuation(sessionId: string, actorUserId: string, actorRole: UserRole) {
+    const session = await this.prisma.consultationSession.findFirst({
+      where: { OR: [{ id: sessionId }, { bookingId: sessionId }] },
+      include: { booking: true, astrologer: true },
+    });
+    if (!session) {
+      throw new NotFoundException({ code: 'SESSION_NOT_FOUND', message: 'Session not found' });
+    }
+    if (actorRole !== UserRole.ADMIN && session.booking.userId !== actorUserId) {
+      throw new ForbiddenException({
+        code: 'ONLY_CUSTOMER_CAN_AUTHORIZE_PAID',
+        message: 'Only the customer can authorize paid continuation after free trial.',
+      });
+    }
+    if (CLOSED_SESSION_STATUSES.has(session.status)) {
+      throw new BadRequestException({
+        code: 'SESSION_CLOSED',
+        message: 'Cannot authorize continuation on a closed consultation.',
+      });
+    }
+
+    const wallet = await this.prisma.wallet.findUnique({ where: { userId: session.booking.userId } });
+    const available = wallet ? Math.max(0, wallet.balancePaise - wallet.lockedPaise) : 0;
+    if (available < session.ratePaisePerMin) {
+      throw new BadRequestException({
+        code: 'INSUFFICIENT_WALLET_BALANCE',
+        message: `At least ₹${Math.ceil(session.ratePaisePerMin / 100)} available wallet balance is required to continue past the free trial.`,
+      });
+    }
+
+    const updated = await this.prisma.consultationSession.update({
+      where: { id: session.id },
+      data: {
+        paidContinuationAuthorizedAt: session.paidContinuationAuthorizedAt ?? new Date(),
+      },
+      include: {
+        booking: {
+          include: {
+            service: true,
+            birthProfile: true,
+            user: { select: { id: true, fullName: true } },
+          },
+        },
+        astrologer: true,
+        messages: { orderBy: { createdAt: 'asc' } },
+      },
+    });
+
+    const billing = this.computeBillingSnapshot(updated, wallet);
+    this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
+    this.emitToRoom(
+      updated.id,
+      'session:tick',
+      this.toTickEvent(updated.id, updated.status as ConsultationStatus, billing),
+    );
+    return { ...updated, billing };
   }
 
   async saveMessage(
@@ -144,9 +647,22 @@ export class ConsultationsService {
     senderRole: UserRole,
     content: string,
     messageType = 'TEXT',
+    clientMessageId?: string,
   ) {
-    const session = await this.prisma.consultationSession.findUnique({
-      where: { id: sessionId },
+    const normalizedType = messageType.trim().toUpperCase();
+    if (
+      (normalizedType === 'REMEDY' || normalizedType === 'SYSTEM') &&
+      senderRole !== UserRole.ASTROLOGER &&
+      senderRole !== UserRole.ADMIN
+    ) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN_MESSAGE_TYPE',
+        message: `Only astrologer or admin can send ${normalizedType} consultation messages.`,
+      });
+    }
+
+    const session = await this.prisma.consultationSession.findFirst({
+      where: { OR: [{ id: sessionId }, { bookingId: sessionId }] },
       include: { booking: true, astrologer: true },
     });
     if (!session) {
@@ -155,24 +671,67 @@ export class ConsultationsService {
     this.assertSessionAccess(senderId, senderRole, session.booking.userId, session.astrologer.userId);
 
     if (
-      session.status === ConsultationStatus.COMPLETED ||
-      session.status === ConsultationStatus.CANCELLED
+      session.status !== ConsultationStatus.ACTIVE &&
+      session.status !== ConsultationStatus.PAUSED
     ) {
       throw new BadRequestException({
         code: 'SESSION_CLOSED',
-        message: 'Cannot post messages to a closed consultation session.',
+        message: `Cannot post messages while consultation is in status ${session.status}.`,
       });
     }
 
-    return this.prisma.consultationMessage.create({
-      data: {
-        sessionId: session.id,
-        senderId,
-        senderRole,
-        messageType,
-        content,
-      },
-    });
+    if (clientMessageId) {
+      const existing = await this.prisma.consultationMessage.findUnique({
+        where: {
+          sessionId_clientMessageId: {
+            sessionId: session.id,
+            clientMessageId,
+          },
+        },
+      });
+      if (existing) {
+        return existing;
+      }
+    }
+
+    let saved;
+    try {
+      saved = await this.prisma.consultationMessage.create({
+        data: {
+          sessionId: session.id,
+          senderId,
+          senderRole,
+          messageType: normalizedType,
+          content,
+          clientMessageId: clientMessageId ?? null,
+        },
+      });
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? (err as { code?: unknown }).code
+          : undefined;
+      if (code === 'P2002' && clientMessageId) {
+        const dup = await this.prisma.consultationMessage.findUnique({
+          where: {
+            sessionId_clientMessageId: {
+              sessionId: session.id,
+              clientMessageId,
+            },
+          },
+        });
+        if (dup) return dup;
+        throw new ConflictException({
+          code: 'DUPLICATE_CLIENT_MESSAGE',
+          message: 'Duplicate client message retry conflict.',
+        });
+      }
+      throw err;
+    }
+
+    // Unified room delivery: always broadcast persisted messages to canonical session room
+    this.emitToRoom(session.id, 'session:message', saved);
+    return saved;
   }
 
   async heartbeat(sessionId: string) {
@@ -182,7 +741,13 @@ export class ConsultationsService {
     });
   }
 
-  async endSession(sessionId: string, actorUserId: string, actorRole: UserRole, summaryNote?: string) {
+  async endSession(
+    sessionId: string,
+    actorUserId: string,
+    actorRole: UserRole,
+    summaryNote?: string,
+    reason = 'COMPLETED_BY_PARTICIPANT',
+  ) {
     const initialSession = await this.prisma.consultationSession.findFirst({
       where: { OR: [{ id: sessionId }, { bookingId: sessionId }] },
       include: { booking: true, astrologer: true },
@@ -207,7 +772,8 @@ export class ConsultationsService {
       });
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
+      // Atomic CAS transition acquires PostgreSQL row lock before billing math and prevents duplicate settlement
       const transitioned = await tx.consultationSession.updateMany({
         where: {
           id: initialSession.id,
@@ -225,7 +791,7 @@ export class ConsultationsService {
           where: { id: initialSession.id },
         });
         if (latest.status === ConsultationStatus.COMPLETED) {
-          return latest;
+          return { completed: latest, wasWinner: false };
         }
         throw new BadRequestException({
           code: 'SESSION_CANCELLED',
@@ -233,55 +799,97 @@ export class ConsultationsService {
         });
       }
 
+      // Re-read committed pause / continuation fields after winning lock
+      const committedSession = await tx.consultationSession.findUniqueOrThrow({
+        where: { id: initialSession.id },
+        include: { booking: true, astrologer: true },
+      });
+      const wasPausedBeforeEnd = initialSession.status === ConsultationStatus.PAUSED;
       const endedAt = new Date();
-      const startedAt = initialSession.startedAt ?? endedAt;
-      const elapsedSeconds = Math.max(0, Math.floor((endedAt.getTime() - startedAt.getTime()) / 1000));
-      const billedMinutes = elapsedSeconds === 0 ? 0 : Math.ceil(elapsedSeconds / 60);
-      const requestedChargePaise = initialSession.booking.isFreeTrial
+      const startedAt = committedSession.startedAt ?? endedAt;
+      const activePauseSeconds =
+        wasPausedBeforeEnd && committedSession.pausedAt
+          ? Math.max(0, Math.floor((endedAt.getTime() - committedSession.pausedAt.getTime()) / 1000))
+          : 0;
+      const finalPausedSeconds = committedSession.totalPausedSeconds + activePauseSeconds;
+
+      const snapshot = this.computeBillingSnapshot(
+        {
+          ...committedSession,
+          status: wasPausedBeforeEnd ? ConsultationStatus.PAUSED : ConsultationStatus.ACTIVE,
+          totalPausedSeconds: committedSession.totalPausedSeconds,
+        },
+        null,
+        endedAt,
+      );
+
+      const finalBillableSeconds =
+        committedSession.booking.isFreeTrial && !committedSession.paidContinuationAuthorizedAt
+          ? Math.min(snapshot.billableSeconds, FREE_TRIAL_MAX_SECONDS)
+          : snapshot.billableSeconds;
+      const requestedChargePaise = snapshot.runningChargePaise;
+      const persistedHoldPaise = committedSession.booking.isFreeTrial
         ? 0
-        : billedMinutes * initialSession.ratePaisePerMin;
-      const holdPaise = initialSession.booking.isFreeTrial
-        ? 0
-        : initialSession.ratePaisePerMin * 5;
+        : committedSession.booking.holdPaise;
 
       const settlement = await this.walletService.settleConsultationInTx(
         tx,
-        initialSession.booking.userId,
-        holdPaise,
+        committedSession.booking.userId,
+        persistedHoldPaise,
         requestedChargePaise,
-        initialSession.id,
-        initialSession.bookingId,
-        `Consultation billing (${billedMinutes} min @ ₹${Math.round(initialSession.ratePaisePerMin / 100)}/min)`,
+        committedSession.id,
+        committedSession.bookingId,
+        `Consultation billing (${snapshot.billedMinutes} min @ ₹${Math.round(committedSession.ratePaisePerMin / 100)}/min)`,
       );
 
       const completed = await tx.consultationSession.update({
-        where: { id: initialSession.id },
+        where: { id: committedSession.id },
         data: {
           status: ConsultationStatus.COMPLETED,
+          startedAt,
           endedAt,
-          billedSeconds: elapsedSeconds,
+          pausedAt: null,
+          totalPausedSeconds: finalPausedSeconds,
+          freeTrialSeconds: snapshot.trialSecondsUsed,
+          billedSeconds: finalBillableSeconds,
           totalChargedPaise: settlement.actualChargedPaise,
+          endReason: reason,
           ...(summaryNote ? { summaryNote } : {}),
         },
       });
 
       await tx.booking.update({
-        where: { id: initialSession.bookingId },
+        where: { id: committedSession.bookingId },
         data: { status: BookingStatus.COMPLETED },
       });
 
       await tx.bookingStatusHistory.create({
         data: {
-          bookingId: initialSession.bookingId,
-          fromStatus: initialSession.booking.status,
+          bookingId: committedSession.bookingId,
+          fromStatus: committedSession.booking.status,
           toStatus: BookingStatus.COMPLETED,
-          reason: 'Consultation session completed',
+          reason: `Consultation session completed (${reason})`,
           changedBy: actorUserId,
         },
       });
 
-      return completed;
+      await tx.astrologer.update({
+        where: { id: committedSession.astrologerId },
+        data: { totalConsultations: { increment: 1 } },
+      });
+
+      return { completed, wasWinner: true };
     });
+
+    if (result.wasWinner) {
+      this.emitToRoom(
+        result.completed.id,
+        'session:end',
+        this.toEndEvent(result.completed, actorRole),
+      );
+    }
+
+    return result.completed;
   }
 
   async issueMediaToken(sessionId: string, actorUserId: string, actorRole: UserRole) {
@@ -289,7 +897,10 @@ export class ConsultationsService {
     return this.rtcProvider.issueParticipantToken({
       roomId: session.roomId,
       userId: actorUserId,
-      displayName: actorRole === UserRole.ASTROLOGER ? session.astrologer.displayName : session.booking.user.fullName,
+      displayName:
+        actorRole === UserRole.ASTROLOGER
+          ? session.astrologer.displayName
+          : session.booking.user.fullName,
       role: actorRole === UserRole.ASTROLOGER ? 'HOST' : 'GUEST',
       format: session.format === 'AUDIO' ? 'AUDIO' : 'VIDEO',
     });

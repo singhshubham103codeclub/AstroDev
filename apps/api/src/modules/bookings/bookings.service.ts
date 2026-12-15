@@ -438,7 +438,7 @@ export class BookingsService {
             astrologerId: astrologer.id,
             format: input.format,
             roomId: `room_${created.id}`,
-            ratePaisePerMin: isFreeTrial ? 0 : ratePerMin,
+            ratePaisePerMin: ratePerMin,
           },
         });
 

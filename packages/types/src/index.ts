@@ -771,12 +771,22 @@ export interface ConsultationPauseResumeResponse {
 /** Server -> Room WebSocket billing tick event payload. */
 export interface ConsultationSessionTickEvent {
   sessionId: string;
+  serverTime: string;
   status: ConsultationStatus;
+  elapsedSeconds: number;
+  pausedSeconds: number;
   activeSeconds: number;
+  billableSeconds: number;
+  billedSeconds: number;
   billedMinutes: number;
+  trialSecondsRemaining: number;
   runningChargePaise: number;
+  totalChargedPaise: number;
+  availableBalancePaise: number;
   remainingBalancePaise: number;
   lowBalanceWarning: boolean;
+  paidContinuationAuthorized: boolean;
+  paidContinuationRequired: boolean;
 }
 
 /** Server -> Room WebSocket session completion event payload. */
@@ -784,8 +794,11 @@ export interface ConsultationSessionEndEvent {
   sessionId: string;
   bookingId: string;
   status: ConsultationStatus.COMPLETED;
+  endedAt: string;
   billedSeconds: number;
   totalChargedPaise: number;
+  reason: string;
+  summaryAvailable: boolean;
   summaryNote: string | null;
   endedByRole: UserRole;
 }

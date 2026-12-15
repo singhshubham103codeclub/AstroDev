@@ -1,12 +1,22 @@
 import { Body, Controller, Get, Module, Param, Post } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { postMessageSchema, type PostMessageInput } from '@astrodev/validations';
+import {
+  endConsultationSchema,
+  pauseConsultationSchema,
+  postMessageSchema,
+  resumeConsultationSchema,
+  type EndConsultationInput,
+  type PauseConsultationInput,
+  type PostMessageInput,
+  type ResumeConsultationInput,
+} from '@astrodev/validations';
 import { CurrentUser, JwtUserPayload } from '../../common/decorators/auth.decorators';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { ConsultationsGateway } from '../../websocket/consultations.gateway';
 import { AuthModule } from '../auth/auth.module';
 import { WalletModule } from '../wallet/wallet.module';
+import { ConsultationBillingTickerService } from './billing-ticker.service';
 import { ConsultationsService } from './consultations.service';
 
 @ApiTags('Consultations')
@@ -25,6 +35,24 @@ export class ConsultationsController {
     return this.consultationsService.getSession(id, user.sub, user.role);
   }
 
+  @Post(':id/pause')
+  pause(
+    @CurrentUser() user: JwtUserPayload,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(pauseConsultationSchema)) body: PauseConsultationInput,
+  ) {
+    return this.consultationsService.pauseSession(id, user.sub, user.role, body.reason);
+  }
+
+  @Post(':id/resume')
+  resume(
+    @CurrentUser() user: JwtUserPayload,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(resumeConsultationSchema)) _body: ResumeConsultationInput,
+  ) {
+    return this.consultationsService.resumeSession(id, user.sub, user.role);
+  }
+
   @Post(':id/messages')
   postMessage(
     @CurrentUser() user: JwtUserPayload,
@@ -37,6 +65,7 @@ export class ConsultationsController {
       user.role,
       body.content,
       body.messageType,
+      body.clientMessageId,
     );
   }
 
@@ -44,7 +73,7 @@ export class ConsultationsController {
   end(
     @CurrentUser() user: JwtUserPayload,
     @Param('id') id: string,
-    @Body() body?: { summaryNote?: string },
+    @Body(new ZodValidationPipe(endConsultationSchema)) body: EndConsultationInput,
   ) {
     return this.consultationsService.endSession(id, user.sub, user.role, body?.summaryNote);
   }
@@ -58,7 +87,7 @@ export class ConsultationsController {
 @Module({
   imports: [WalletModule, AuthModule, JwtModule.register({})],
   controllers: [ConsultationsController],
-  providers: [ConsultationsService, ConsultationsGateway],
-  exports: [ConsultationsService],
+  providers: [ConsultationsService, ConsultationBillingTickerService, ConsultationsGateway],
+  exports: [ConsultationsService, ConsultationBillingTickerService],
 })
 export class ConsultationsModule {}
