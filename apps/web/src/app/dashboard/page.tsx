@@ -22,6 +22,7 @@ import { formatInrFromPaise, formatIstDateTime } from '@astrodev/utils';
 import { CityCoordinatePicker } from '@/components/astrology/CityCoordinatePicker';
 import { DashboardShell } from '@/components/layout/DashboardSidebar';
 import { API_BASE_URL, apiRequest } from '@/lib/api';
+import { formatSlotTimeLocal, getIstDateString } from '@/lib/booking-time';
 import {
   fetchBookingsPage,
   fetchWalletSummary,
@@ -64,7 +65,7 @@ export default function CustomerDashboardPage() {
   const [bookingPage, setBookingPage] = useState(1);
 
   const [rescheduleTarget, setRescheduleTarget] = useState<BookingSummaryItem | null>(null);
-  const [rescheduleDate, setRescheduleDate] = useState(new Date().toISOString().slice(0, 10));
+  const [rescheduleDate, setRescheduleDate] = useState(() => getIstDateString());
   const [rescheduleSlot, setRescheduleSlot] = useState('');
 
   const [cancelTarget, setCancelTarget] = useState<BookingSummaryItem | null>(null);
@@ -198,7 +199,11 @@ export default function CustomerDashboardPage() {
       queryClient.invalidateQueries({ queryKey: ['my-bookings'] });
       toast.success('Consultation rescheduled cleanly.');
     },
-    onError: (err) => toast.error((err as Error).message),
+    onError: (err) => {
+      setRescheduleSlot('');
+      queryClient.invalidateQueries({ queryKey: ['reschedule-slots', rescheduleDate] });
+      toast.error((err as Error).message);
+    },
   });
 
   const cancelMutation = useMutation({
@@ -732,7 +737,11 @@ export default function CustomerDashboardPage() {
                   key={s.slotStartIso}
                   type="button"
                   disabled={!s.available}
-                  onClick={() => setRescheduleSlot(s.slotStartIso)}
+                  title={`${s.labelIst} IST`}
+                  onClick={() => {
+                    if (!s.available) return;
+                    setRescheduleSlot(s.slotStartIso);
+                  }}
                   className={`py-2 px-2 rounded-lg text-xs border ${
                     rescheduleSlot === s.slotStartIso
                       ? 'bg-primary text-on-primary border-primary font-bold'
@@ -741,7 +750,7 @@ export default function CustomerDashboardPage() {
                         : 'opacity-40 line-through cursor-not-allowed'
                   }`}
                 >
-                  {s.labelIst}
+                  {formatSlotTimeLocal(s.slotStartIso)}
                 </button>
               ))}
             </div>

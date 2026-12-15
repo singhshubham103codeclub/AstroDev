@@ -22,6 +22,11 @@ import { createBookingSchema } from '@astrodev/validations';
 import { CityCoordinatePicker } from '@/components/astrology/CityCoordinatePicker';
 import { PublicShell } from '@/components/layout/PublicShell';
 import { apiRequest } from '@/lib/api';
+import {
+  buildIstDayStrip,
+  formatIstDateLabel,
+  formatSlotTimeLocal,
+} from '@/lib/booking-time';
 import { FALLBACK_ASTROLOGER, fetchPrimaryAstrologer } from '@/services/astrology.service';
 import { useAuthStore } from '@/store/auth.store';
 
@@ -48,28 +53,13 @@ interface SavedProfile {
   timezoneOffsetMinutes: number;
 }
 
-function build7DayStrip() {
-  return Array.from({ length: 7 }, (_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() + i);
-    const iso = d.toISOString().slice(0, 10);
-    const label =
-      i === 0
-        ? 'Today'
-        : i === 1
-          ? 'Tomorrow'
-          : d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
-    return { iso, label };
-  });
-}
-
 function BookConsultationContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const toast = useToast();
   const { accessToken, user } = useAuthStore();
 
-  const daysStrip = useMemo(() => build7DayStrip(), []);
+  const daysStrip = useMemo(() => buildIstDayStrip(), []);
 
   const [format, setFormat] = useState<ConsultationFormat>(ConsultationFormat.CHAT);
   const [topic, setTopic] = useState(TOPICS[0]!);
@@ -140,6 +130,16 @@ function BookConsultationContent() {
     enabled: !isInstant,
   });
 
+  useEffect(() => {
+    if (!selectedSlot || !slotsQuery.data?.slots) return;
+    const stillAvailable = slotsQuery.data.slots.some(
+      (s) => s.slotStartIso === selectedSlot && s.available,
+    );
+    if (!stillAvailable) {
+      setSelectedSlot('');
+    }
+  }, [slotsQuery.data, selectedSlot]);
+
   const astro = astroQuery.data ?? FALLBACK_ASTROLOGER;
   const formats = [
     {
@@ -189,8 +189,9 @@ function BookConsultationContent() {
       router.push(`/login?next=${encodeURIComponent('/book')}`);
       return;
     }
-    if (!isInstant && !selectedSlot) {
-      setError('Please pick an available IST time slot or switch to Connect Instantly.');
+    const chosenSlot = slotsQuery.data?.slots.find((s) => s.slotStartIso === selectedSlot);
+    if (!isInstant && (!chosenSlot || !chosenSlot.available)) {
+      setError('Please pick an available time slot or switch to Connect Instantly.');
       return;
     }
 
@@ -199,7 +200,7 @@ function BookConsultationContent() {
       format,
       topic,
       isInstant,
-      ...(!isInstant ? { slotStartIso: selectedSlot } : {}),
+      ...(!isInstant && chosenSlot ? { slotStartIso: chosenSlot.slotStartIso } : {}),
       ...(selectedProfileId
         ? { birthProfileId: selectedProfileId }
         : {
@@ -241,6 +242,10 @@ function BookConsultationContent() {
       const msg = (err as Error).message;
       setError(msg);
       toast.error(msg);
+      if (!isInstant) {
+        setSelectedSlot('');
+        await slotsQuery.refetch();
+      }
     } finally {
       setSubmitting(false);
     }
@@ -413,7 +418,11 @@ function BookConsultationContent() {
                         key={s.slotStartIso}
                         type="button"
                         disabled={!s.available}
-                        onClick={() => setSelectedSlot(s.slotStartIso)}
+                        title={`${s.labelIst} IST`}
+                        onClick={() => {
+                          if (!s.available) return;
+                          setSelectedSlot(s.slotStartIso);
+                        }}
                         className={`py-2 px-2 rounded-lg text-xs border transition-colors ${
                           selectedSlot === s.slotStartIso
                             ? 'bg-[#f7ee7a] text-[#1c1304] border-[#f7ee7a] font-bold'
@@ -422,7 +431,7 @@ function BookConsultationContent() {
                               : 'bg-[#150d01]/40 border-[#3f301d]/40 text-[#7e6c55] line-through cursor-not-allowed'
                         }`}
                       >
-                        {s.labelIst}
+                        {formatSlotTimeLocal(s.slotStartIso)}
                       </button>
                     ))}
                   </div>
@@ -585,8 +594,12 @@ function BookConsultationContent() {
               </div>
               <div className="flex justify-between">
                 <span className="text-[#c5b49d]">Timing</span>
-                <span className="text-white font-semibold">
-                  {isInstant ? 'Instant Sanctuary' : `${selectedDate}`}
+                <span className="text-white font-semibold text-right">
+                  {isInstant
+                    ? 'Instant Sanctuary'
+                    : selectedSlot
+                      ? `${formatIstDateLabel(selectedDate)} • ${formatSlotTimeLocal(selectedSlot)}`
+                      : `${formatIstDateLabel(selectedDate)} (IST)`}
                 </span>
               </div>
               <div className="flex justify-between">
