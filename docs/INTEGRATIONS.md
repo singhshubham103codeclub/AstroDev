@@ -1,6 +1,6 @@
 # External Integrations & Provider Boundaries
 
-> **Last Verified**: `2026-12-11`
+> **Last Verified**: `2026-12-15`
 > Every external dependency is abstracted behind interfaces in [`providers.interface.ts`](../apps/api/src/integrations/interfaces/providers.interface.ts) and wired in [`integrations.module.ts`](../apps/api/src/integrations/integrations.module.ts).
 > **Classification Rule**: Console loggers, static imagery, local filesystem mocks, unverified manual token builders, and logging-only worker stubs are NEVER classified as **Production verified**.
 
@@ -18,7 +18,7 @@ Allowed status values: `Production verified` | `Implemented but not live verifie
 | **Audio / Video RTC** | LiveKit / Agora | `default-providers.adapter.ts` (`RtcMediaAdapter`), `modules/consultations/consultations.service.ts`, `apps/web/src/app/consultation/[id]/call/page.tsx` | **Partially implemented** | No |
 | **Object Storage** | S3 / Cloudflare R2 / MinIO | `default-providers.adapter.ts` (`LocalDiskStorageAdapter`) | **Development adapter only** *(S3/R2: **Not implemented**)* | No |
 | **Astrology Calculation Engine** | Local `astronomy-engine` + Lahiri Ayanamsa | `packages/utils/src/vedic-engine.ts`, `modules/astrology/astrology.service.ts` | **Implemented but not live verified** *(Engine)* / **Partially implemented** *(API endpoints)* | Unit tests only (`vedic-engine.test.ts`) |
-| **Redis Caching & Rate State** | Redis 7 (`ioredis`) | `database/redis.service.ts`, `modules/services/services.module.ts`, `modules/astrology/astrology.service.ts` | **Partially implemented** | Not verified locally (CI Redis 7 configures it) |
+| **Redis Caching, Session Revocation & Rate State** | Redis 7 (`ioredis`) | `database/redis.service.ts`, `modules/auth/session-security.service.ts`, `common/throttling/redis-throttler.storage.ts` | **Implemented for Auth/Throttling** *(CI verified via Redis 7; catalog invalidation & Socket.IO adapter remain pending)* | Verified via live Redis 7 in CI (`auth-security.pg.spec.ts`); local Redis daemon absent |
 | **BullMQ Background Workers** | Redis-backed BullMQ | `jobs/jobs.module.ts` (`JobsService`), `apps/worker/src/main.ts` | **Development adapter only** | No |
 
 ---
@@ -104,15 +104,19 @@ Allowed status values: `Production verified` | `Implemented but not live verifie
 
 ---
 
-### 2.7 Redis Caching & Shared State
+### 2.7 Redis Caching, Revocation & Shared Rate State
 - **Provider Name**: `RedisService` (`ioredis`) on `REDIS_URL` (default `redis://localhost:6379`).
-- **Implementation Files**: `apps/api/src/database/redis.service.ts`, `apps/api/src/modules/health/health.module.ts`, `services/services.module.ts`, `astrology/astrology.service.ts`.
-- **Environment Variables**: `REDIS_URL`, `SKIP_REDIS_CONNECT`.
-- **Status**: **Partially implemented**.
-- **Development Fallback Behavior**: When `SKIP_REDIS_CONNECT === 'true'` or Redis is offline, `RedisService` fails open (`getJson` returns `null`, `setJson` becomes no-op, `checkHealth` reports `'down'`).
-- **Error Handling**: Swallows get/set network errors gracefully to avoid crashing public catalog/Panchang reads; logs warning.
-- **Verification Status**: `SKIP_REDIS_CONNECT=true` tested cleanly in offline Vitest suite; live Redis 7 configured in `.github/workflows/ci.yml` **but not running locally on `localhost:6379`**.
-- **Remaining Work**: Add cache invalidation methods (`del` / `delByPrefix`) and call them from Admin/Astrologer mutations (`services:list:*`, `platform:config`); add Redis token/session revocation checks in `JwtAuthGuard`; switch `ThrottlerModule` to Redis storage and Socket.IO to `@socket.io/redis-adapter`.
+- **Implementation Files**:
+  - `apps/api/src/database/redis.service.ts` (`getString`, `setString`, `del`, `tryAcquireLock`, `releaseLock`, `evalScript`, `getJson`, `setJson`, `checkHealth`)
+  - `apps/api/src/modules/auth/session-security.service.ts` (`auth:revoked:session:<id>` fast cross-instance revocation cache with authoritative PostgreSQL fallback)
+  - `apps/api/src/modules/auth/auth.service.ts` (`auth:pwfail:<digest>` cross-instance login failure lockout tracking)
+  - `apps/api/src/common/throttling/redis-throttler.storage.ts` (atomic Lua fixed-window + blockDuration throttling for `@nestjs/throttler`)
+- **Environment Variables**: `REDIS_URL`, `SKIP_REDIS_CONNECT`, `RATE_LIMIT_FAIL_CLOSED`.
+- **Fallback Behavior**:
+  - **Session Validation (`AuthSessionValidatorService`)**: **Fail-closed on authorization** — if Redis misses or is unavailable (`SKIP_REDIS_CONNECT=true` or outage), PostgreSQL `UserSession` + live `User` (`isActive`, `deletedAt`, `role.code`) verification runs authoritatively.
+  - **Rate Limiting (`RedisThrottlerStorage`)**: Falls back cleanly to per-instance in-memory `ThrottlerStorageService` by default (with rate-limited warnings), or rejects requests with `503 RATE_LIMIT_BACKEND_UNAVAILABLE` when `RATE_LIMIT_FAIL_CLOSED=true`.
+- **Verification Status**: Simulated cross-instance revocation & throttling covered offline (`auth-security.spec.ts`); real multi-instance PostgreSQL 16 + Redis 7 suite (`auth-security.pg.spec.ts`) wired to run via `test:db` in GitHub Actions CI (`redis:7-alpine` + `postgres:16-alpine`).
+- **Remaining Work**: Add domain cache key invalidation (`services:list:*`, `platform:config`, `astrologer:primary`) in Phase 2C mutations and add `@socket.io/redis-adapter` for cross-instance WebSocket room fan-out when scaling WebSockets horizontally.
 
 ---
 

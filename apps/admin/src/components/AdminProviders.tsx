@@ -1,10 +1,10 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '@astrodev/ui';
 import { UserRole } from '@astrodev/types';
-import { adminRequest, type AdminUser } from '@/lib/admin-api';
+import { adminRequest, configureAdminAuthHandlers, type AdminUser } from '@/lib/admin-api';
 
 const ADMIN_TOKEN_KEY = 'astrodev_admin_token';
 const ADMIN_PREVIEW_KEY = 'astrodev_admin_preview';
@@ -28,6 +28,61 @@ function AdminAuthProviderInner({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AdminUser | null>(null);
   const [previewMode, setPreviewMode] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const tokenRef = useRef<string | null>(null);
+  tokenRef.current = token;
+
+  const clearLocalAuth = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+        window.sessionStorage.removeItem(ADMIN_PREVIEW_KEY);
+      } catch {
+        // Ignore storage cleanup errors
+      }
+    }
+    tokenRef.current = null;
+    setToken(null);
+    setUser(null);
+    setPreviewMode(false);
+  }, []);
+
+  useEffect(() => {
+    configureAdminAuthHandlers({
+      getAccessToken: () => {
+        if (tokenRef.current) return tokenRef.current;
+        if (typeof window === 'undefined') return null;
+        try {
+          return window.sessionStorage.getItem(ADMIN_TOKEN_KEY);
+        } catch {
+          return null;
+        }
+      },
+      onSessionRefreshed: (session) => {
+        const refreshedUser = session.user as AdminUser | undefined;
+        if (refreshedUser && refreshedUser.role !== UserRole.ADMIN) {
+          clearLocalAuth();
+          return;
+        }
+        if (typeof window !== 'undefined') {
+          try {
+            window.sessionStorage.setItem(ADMIN_TOKEN_KEY, session.accessToken);
+            window.sessionStorage.removeItem(ADMIN_PREVIEW_KEY);
+          } catch {
+            // Ignore storage errors
+          }
+        }
+        tokenRef.current = session.accessToken;
+        setToken(session.accessToken);
+        if (refreshedUser) {
+          setUser(refreshedUser);
+        }
+        setPreviewMode(false);
+      },
+      onRefreshFailed: () => {
+        clearLocalAuth();
+      },
+    });
+  }, [clearLocalAuth]);
 
   useEffect(() => {
     let active = true;
@@ -36,21 +91,7 @@ function AdminAuthProviderInner({ children }: { children: React.ReactNode }) {
       const savedToken = window.sessionStorage.getItem(ADMIN_TOKEN_KEY);
       const savedPreview = window.sessionStorage.getItem(ADMIN_PREVIEW_KEY) === 'true';
 
-      if (savedToken) {
-        try {
-          const me = await adminRequest<AdminUser>('/auth/me', savedToken);
-          if (!active) return;
-          if (me.role === UserRole.ADMIN) {
-            setToken(savedToken);
-            setUser(me);
-            setPreviewMode(false);
-          } else {
-            window.sessionStorage.removeItem(ADMIN_TOKEN_KEY);
-          }
-        } catch {
-          window.sessionStorage.removeItem(ADMIN_TOKEN_KEY);
-        }
-      } else if (savedPreview) {
+      if (savedPreview && !savedToken) {
         setPreviewMode(true);
         setUser({
           id: 'preview-admin',
@@ -58,6 +99,26 @@ function AdminAuthProviderInner({ children }: { children: React.ReactNode }) {
           email: 'admin@astrodev.in',
           role: UserRole.ADMIN,
         });
+        if (active) setHydrated(true);
+        return;
+      }
+
+      try {
+        const me = await adminRequest<AdminUser>('/auth/me', savedToken);
+        if (!active) return;
+        if (me.role === UserRole.ADMIN) {
+          const resolvedToken = tokenRef.current ?? savedToken;
+          setToken(resolvedToken);
+          setUser(me);
+          setPreviewMode(false);
+        } else {
+          adminRequest('/auth/logout', tokenRef.current ?? savedToken, { method: 'POST' }).catch(
+            () => undefined,
+          );
+          clearLocalAuth();
+        }
+      } catch {
+        clearLocalAuth();
       }
       if (active) setHydrated(true);
     }
@@ -65,7 +126,7 @@ function AdminAuthProviderInner({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [clearLocalAuth]);
 
   const login = useCallback(async (identifier: string, password: string) => {
     const res = await adminRequest<{ accessToken: string; user: AdminUser }>('/auth/login', null, {
@@ -73,12 +134,16 @@ function AdminAuthProviderInner({ children }: { children: React.ReactNode }) {
       body: JSON.stringify({ identifier: identifier.trim(), password }),
     });
     if (res.user.role !== UserRole.ADMIN) {
+      await adminRequest('/auth/logout', res.accessToken, { method: 'POST' }).catch(
+        () => undefined,
+      );
       throw new Error('Access denied: Administrator privileges required.');
     }
     if (typeof window !== 'undefined') {
       window.sessionStorage.setItem(ADMIN_TOKEN_KEY, res.accessToken);
       window.sessionStorage.removeItem(ADMIN_PREVIEW_KEY);
     }
+    tokenRef.current = res.accessToken;
     setToken(res.accessToken);
     setUser(res.user);
     setPreviewMode(false);
@@ -89,6 +154,7 @@ function AdminAuthProviderInner({ children }: { children: React.ReactNode }) {
       window.sessionStorage.setItem(ADMIN_PREVIEW_KEY, 'true');
       window.sessionStorage.removeItem(ADMIN_TOKEN_KEY);
     }
+    tokenRef.current = null;
     setToken(null);
     setPreviewMode(true);
     setUser({
@@ -100,20 +166,15 @@ function AdminAuthProviderInner({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
-    if (token) {
-      adminRequest('/auth/logout', token, { method: 'POST' }).catch(() => undefined);
+    const activeToken = tokenRef.current;
+    if (!previewMode) {
+      adminRequest('/auth/logout', activeToken, { method: 'POST' }).catch(() => undefined);
     }
-    if (typeof window !== 'undefined') {
-      window.sessionStorage.removeItem(ADMIN_TOKEN_KEY);
-      window.sessionStorage.removeItem(ADMIN_PREVIEW_KEY);
-    }
-    setToken(null);
-    setUser(null);
-    setPreviewMode(false);
-  }, [token]);
+    clearLocalAuth();
+  }, [clearLocalAuth, previewMode]);
 
-  const isLiveBackend = Boolean(token);
-  const isAuthorized = isLiveBackend || previewMode;
+  const isLiveBackend = Boolean(token) && user?.role === UserRole.ADMIN;
+  const isAuthorized = (isLiveBackend && user?.role === UserRole.ADMIN) || previewMode;
 
   return (
     <AdminAuthContext.Provider

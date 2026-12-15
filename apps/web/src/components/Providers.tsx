@@ -17,7 +17,8 @@ function SessionHydrator() {
     fetchMe(token)
       .then((user) => {
         if (!cancelled) {
-          setSession(user, token ?? '');
+          const latestToken = useAuthStore.getState().accessToken ?? token ?? '';
+          setSession(user, latestToken);
         }
       })
       .catch(() => {

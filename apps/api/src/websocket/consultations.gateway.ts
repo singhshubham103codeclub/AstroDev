@@ -7,23 +7,42 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { Logger } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
 import type { Server, Socket } from 'socket.io';
-import { UserRole } from '@astrodev/types';
-import { getJwtAccessSecret } from '../config/env';
+import type { JwtUserPayload } from '../common/decorators/auth.decorators';
+import { getAllowedCorsOrigins } from '../config/env';
+import { AuthSessionValidatorService } from '../modules/auth/session-security.service';
 import { ConsultationsService } from '../modules/consultations/consultations.service';
 
-interface SocketUser {
-  sub: string;
-  role: UserRole;
+function extractAccessTokenFromCookieHeader(cookieHeader?: string): string | undefined {
+  if (!cookieHeader) return undefined;
+  for (const part of cookieHeader.split(';')) {
+    const [rawName, ...rest] = part.trim().split('=');
+    if (rawName === 'astrodev_access_token' && rest.length > 0) {
+      try {
+        return decodeURIComponent(rest.join('='));
+      } catch {
+        return rest.join('=');
+      }
+    }
+  }
+  return undefined;
 }
 
 @WebSocketGateway({
   namespace: '/consultations',
   cors: {
-    origin: (process.env.CORS_ORIGINS ?? 'http://localhost:3000,http://localhost:3001')
-      .split(',')
-      .map((origin) => origin.trim()),
+    origin: (origin, callback) => {
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+      const allowed = getAllowedCorsOrigins();
+      if (allowed.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error(`Origin "${origin}" is not allowed by CORS`));
+    },
     credentials: true,
   },
 })
@@ -34,22 +53,54 @@ export class ConsultationsGateway implements OnGatewayConnection {
   server!: Server;
 
   constructor(
-    private readonly jwtService: JwtService,
+    private readonly sessionValidator: AuthSessionValidatorService,
     private readonly consultationsService: ConsultationsService,
   ) {}
 
+  private extractSocketToken(client: Socket): string {
+    const authToken = typeof client.handshake.auth?.token === 'string'
+      ? client.handshake.auth.token.trim()
+      : '';
+    if (authToken) return authToken;
+
+    const rawAuthHeader = client.handshake.headers.authorization;
+    if (typeof rawAuthHeader === 'string' && rawAuthHeader.startsWith('Bearer ')) {
+      return rawAuthHeader.slice(7).trim();
+    }
+
+    const cookieHeader = typeof client.handshake.headers.cookie === 'string'
+      ? client.handshake.headers.cookie
+      : undefined;
+    return extractAccessTokenFromCookieHeader(cookieHeader) ?? '';
+  }
+
+  private async ensureLiveSocketUser(client: Socket): Promise<JwtUserPayload | null> {
+    const token =
+      (typeof client.data.accessToken === 'string' && client.data.accessToken) ||
+      this.extractSocketToken(client);
+    if (!token) {
+      client.disconnect(true);
+      return null;
+    }
+    try {
+      const user = await this.sessionValidator.validateAccessToken(token);
+      client.data.user = user;
+      return user;
+    } catch {
+      client.disconnect(true);
+      return null;
+    }
+  }
+
   async handleConnection(client: Socket) {
     try {
-      const token =
-        (client.handshake.auth?.token as string | undefined) ||
-        (client.handshake.headers.authorization?.replace('Bearer ', '') ?? '');
+      const token = this.extractSocketToken(client);
       if (!token) {
         client.disconnect(true);
         return;
       }
-      const payload = await this.jwtService.verifyAsync<SocketUser>(token, {
-        secret: getJwtAccessSecret(),
-      });
+      const payload = await this.sessionValidator.validateAccessToken(token);
+      client.data.accessToken = token;
       client.data.user = payload;
     } catch {
       this.logger.warn(`Rejected unauthenticated WS connection ${client.id}`);
@@ -62,7 +113,7 @@ export class ConsultationsGateway implements OnGatewayConnection {
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: { sessionId: string },
   ) {
-    const user = client.data.user as SocketUser | undefined;
+    const user = await this.ensureLiveSocketUser(client);
     if (!user || !payload?.sessionId) return;
     try {
       await this.consultationsService.getSession(payload.sessionId, user.sub, user.role);
@@ -87,7 +138,7 @@ export class ConsultationsGateway implements OnGatewayConnection {
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: { sessionId: string; content: string; messageType?: string },
   ) {
-    const user = client.data.user as SocketUser | undefined;
+    const user = await this.ensureLiveSocketUser(client);
     if (!user || !payload?.sessionId || !payload?.content?.trim()) return;
     try {
       const saved = await this.consultationsService.saveMessage(
@@ -111,7 +162,7 @@ export class ConsultationsGateway implements OnGatewayConnection {
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: { sessionId: string; isTyping: boolean },
   ) {
-    const user = client.data.user as SocketUser | undefined;
+    const user = client.data.user as JwtUserPayload | undefined;
     if (!user || !payload?.sessionId || !client.rooms.has(payload.sessionId)) return;
     client.to(payload.sessionId).emit('session:typing', {
       userId: user.sub,
@@ -124,7 +175,7 @@ export class ConsultationsGateway implements OnGatewayConnection {
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: { sessionId: string },
   ) {
-    const user = client.data.user as SocketUser | undefined;
+    const user = await this.ensureLiveSocketUser(client);
     if (!user || !payload?.sessionId) return;
     try {
       const snapshot = await this.consultationsService.getSession(

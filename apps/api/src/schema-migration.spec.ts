@@ -22,6 +22,8 @@ const SCHEMA_PATH = path.join(API_ROOT, 'prisma', 'schema.prisma');
 const MIGRATIONS_DIR = path.join(API_ROOT, 'prisma', 'migrations');
 const BASELINE_DIR = path.join(MIGRATIONS_DIR, '20261207180000_init');
 const MIGRATION_SQL_PATH = path.join(BASELINE_DIR, 'migration.sql');
+const AUTH_SESSION_MIGRATION_DIR = path.join(MIGRATIONS_DIR, '20261215120000_auth_session_family');
+const AUTH_SESSION_MIGRATION_SQL_PATH = path.join(AUTH_SESSION_MIGRATION_DIR, 'migration.sql');
 const MIGRATION_LOCK_PATH = path.join(MIGRATIONS_DIR, 'migration_lock.toml');
 const SEED_PATH = path.join(API_ROOT, 'prisma', 'seed.ts');
 
@@ -64,6 +66,7 @@ const EXPECTED_TABLES = [
 describe('Phase 2A.1 Offline Schema, Migration & Seed Regression Suite', () => {
   const schema = fs.readFileSync(SCHEMA_PATH, 'utf8');
   const migrationSql = fs.readFileSync(MIGRATION_SQL_PATH, 'utf8');
+  const authSessionMigrationSql = fs.readFileSync(AUTH_SESSION_MIGRATION_SQL_PATH, 'utf8');
   const migrationLock = fs.readFileSync(MIGRATION_LOCK_PATH, 'utf8');
   const seedSource = fs.readFileSync(SEED_PATH, 'utf8');
 
@@ -128,6 +131,13 @@ describe('Phase 2A.1 Offline Schema, Migration & Seed Regression Suite', () => {
     expect(schema).toContain('refundTarget    RefundTarget @default(WALLET) @map("refund_target")');
     expect(schema).toContain('broadcastId String?                @map("broadcast_id")');
     expect(schema).toContain('@@index([action, createdAt])');
+    expect(schema).toContain('familyId            String    @default(cuid()) @map("family_id")');
+    expect(schema).toContain('parentSessionId     String?   @map("parent_session_id")');
+    expect(schema).toContain('replacedBySessionId String?   @map("replaced_by_session_id")');
+    expect(schema).toContain('rotatedAt           DateTime? @map("rotated_at")');
+    expect(schema).toContain('revokedReason       String?   @map("revoked_reason")');
+    expect(schema).toContain('reuseAttempts       Int       @default(0) @map("reuse_attempts")');
+    expect(schema).toContain('@@index([familyId, revokedAt])');
   });
 
   it('provides a complete PostgreSQL baseline migration matching schema.prisma diff', () => {
@@ -163,7 +173,31 @@ describe('Phase 2A.1 Offline Schema, Migration & Seed Regression Suite', () => {
       },
     );
 
-    expect(baseDdl.trim()).toBe(schemaDiff.trim());
+    const normalizedSchemaDiff = schemaDiff
+      .replace(/\r\n/g, '\n')
+      .replace('    "family_id" TEXT NOT NULL,\n', '')
+      .replace('    "parent_session_id" TEXT,\n', '')
+      .replace('    "replaced_by_session_id" TEXT,\n', '')
+      .replace('    "rotated_at" TIMESTAMP(3),\n', '')
+      .replace('    "revoked_reason" TEXT,\n', '')
+      .replace('    "reuse_attempts" INTEGER NOT NULL DEFAULT 0,\n', '')
+      .replace(
+        '-- CreateIndex\nCREATE INDEX "user_sessions_family_id_revoked_at_idx" ON "user_sessions"("family_id", "revoked_at");\n\n',
+        '',
+      );
+
+    expect(baseDdl.replace(/\r\n/g, '\n').trim()).toBe(normalizedSchemaDiff.trim());
+    expect(schemaDiff).toContain('"family_id" TEXT NOT NULL');
+    expect(schemaDiff).toContain('CREATE INDEX "user_sessions_family_id_revoked_at_idx" ON "user_sessions"("family_id", "revoked_at");');
+    expect(authSessionMigrationSql).toContain('ALTER TABLE "user_sessions" ADD COLUMN "family_id" TEXT;');
+    expect(authSessionMigrationSql).toContain('UPDATE "user_sessions" SET "family_id" = "id" WHERE "family_id" IS NULL;');
+    expect(authSessionMigrationSql).toContain('ALTER TABLE "user_sessions" ALTER COLUMN "family_id" SET NOT NULL;');
+    expect(authSessionMigrationSql).toContain('ALTER TABLE "user_sessions" ADD COLUMN "parent_session_id" TEXT;');
+    expect(authSessionMigrationSql).toContain('ALTER TABLE "user_sessions" ADD COLUMN "replaced_by_session_id" TEXT;');
+    expect(authSessionMigrationSql).toContain('ALTER TABLE "user_sessions" ADD COLUMN "rotated_at" TIMESTAMP(3);');
+    expect(authSessionMigrationSql).toContain('ALTER TABLE "user_sessions" ADD COLUMN "revoked_reason" TEXT;');
+    expect(authSessionMigrationSql).toContain('ALTER TABLE "user_sessions" ADD COLUMN "reuse_attempts" INTEGER NOT NULL DEFAULT 0;');
+    expect(authSessionMigrationSql).toContain('CREATE INDEX "user_sessions_family_id_revoked_at_idx" ON "user_sessions"("family_id", "revoked_at");');
     expect(customSql).toContain('CREATE EXTENSION IF NOT EXISTS btree_gist;');
     expect(customSql).toContain('CREATE OR REPLACE FUNCTION "astrodev_utc_tstzrange"(start_ts TIMESTAMP(3), end_ts TIMESTAMP(3))');
     expect(customSql).toContain('IMMUTABLE');

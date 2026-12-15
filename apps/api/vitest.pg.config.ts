@@ -7,5 +7,6 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.pg.{test,spec}.ts'],
     exclude: [],
+    fileParallelism: false,
   },
 });

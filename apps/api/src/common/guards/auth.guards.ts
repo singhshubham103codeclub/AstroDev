@@ -6,15 +6,14 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { JwtService } from '@nestjs/jwt';
-import { getJwtAccessSecret } from '../../config/env';
-import { IS_PUBLIC_KEY, JwtUserPayload, ROLES_KEY } from '../decorators/auth.decorators';
 import type { UserRole } from '@astrodev/types';
+import { AuthSessionValidatorService } from '../../modules/auth/session-security.service';
+import { IS_PUBLIC_KEY, JwtUserPayload, ROLES_KEY } from '../decorators/auth.decorators';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
   constructor(
-    private readonly jwtService: JwtService,
+    private readonly sessionValidator: AuthSessionValidatorService,
     private readonly reflector: Reflector,
   ) {}
 
@@ -32,7 +31,7 @@ export class JwtAuthGuard implements CanActivate {
     }>();
 
     const authHeader = request.headers.authorization;
-    const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : undefined;
+    const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
     const cookieToken = request.cookies?.astrodev_access_token;
     const token = bearerToken || cookieToken;
 
@@ -43,18 +42,8 @@ export class JwtAuthGuard implements CanActivate {
       });
     }
 
-    try {
-      const payload = await this.jwtService.verifyAsync<JwtUserPayload>(token, {
-        secret: getJwtAccessSecret(),
-      });
-      request.user = payload;
-      return true;
-    } catch {
-      throw new UnauthorizedException({
-        code: 'INVALID_TOKEN',
-        message: 'Session expired or invalid token',
-      });
-    }
+    request.user = await this.sessionValidator.validateAccessToken(token);
+    return true;
   }
 }
 

@@ -27,6 +27,12 @@ function isInsecureProductionSecret(value: unknown): boolean {
 }
 
 const envSchema = z.object({
+  ALLOWED_ORIGINS_CHECK: z.string().optional(),
+  TRUST_PROXY: z.string().default('false'),
+  COOKIE_DOMAIN: z.string().optional(),
+  AUTH_REFRESH_REUSE_GRACE_MS: z.coerce.number().int().min(0).max(30000).default(5000),
+  OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(0).max(600).default(30),
+  RATE_LIMIT_FAIL_CLOSED: z.string().default('false'),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(4000),
   DATABASE_URL: z
@@ -84,6 +90,14 @@ export function validateEnv(config: Record<string, unknown>): AppEnv {
     if (parsed.data.ALLOW_DEV_SANDBOX_GATEWAY === 'true') {
       errors.push('ALLOW_DEV_SANDBOX_GATEWAY cannot be enabled in production');
     }
+    try {
+      const origins = parseAllowedCorsOrigins(parsed.data.CORS_ORIGINS);
+      if (origins.length === 0) {
+        errors.push('CORS_ORIGINS must configure at least one explicit production origin');
+      }
+    } catch (err) {
+      errors.push((err as Error).message);
+    }
     if (errors.length > 0) {
       throw new Error(`Production security validation failed: ${errors.join('; ')}`);
     }
@@ -112,6 +126,77 @@ export function getOtpHashSecret(): string {
     return secret;
   }
   return secret || DEV_OTP_SECRET;
+}
+
+export function parseAllowedCorsOrigins(raw = process.env.CORS_ORIGINS): string[] {
+  const value = (raw ?? 'http://localhost:3000,http://localhost:3001').trim();
+  if (!value) return [];
+  const origins = value
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  for (const origin of origins) {
+    if (origin === '*' || origin.includes('*')) {
+      throw new Error(`CORS_ORIGINS cannot contain wildcard origin "${origin}"`);
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      throw new Error(`Invalid CORS origin URL: "${origin}"`);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(`Unsupported CORS origin protocol for "${origin}"`);
+    }
+  }
+  return origins;
+}
+
+export function getAllowedCorsOrigins(): string[] {
+  try {
+    return parseAllowedCorsOrigins(process.env.CORS_ORIGINS);
+  } catch {
+    return [];
+  }
+}
+
+export function parseTrustProxySetting(): boolean | number | string {
+  const raw = process.env.TRUST_PROXY?.trim();
+  if (!raw || raw.toLowerCase() === 'false') return false;
+  if (raw.toLowerCase() === 'true') return true;
+  if (/^\d+$/.test(raw)) return Number.parseInt(raw, 10);
+  return raw;
+}
+
+export function getCookieDomain(): string | undefined {
+  const domain = process.env.COOKIE_DOMAIN?.trim();
+  return domain ? domain : undefined;
+}
+
+export function getRefreshReuseGraceMs(): number {
+  const parsed = Number.parseInt(process.env.AUTH_REFRESH_REUSE_GRACE_MS ?? '5000', 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 5000;
+}
+
+export function getOtpResendCooldownSeconds(): number {
+  const parsed = Number.parseInt(process.env.OTP_RESEND_COOLDOWN_SECONDS ?? '30', 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 30;
+}
+
+export function isRateLimitFailClosed(): boolean {
+  return process.env.RATE_LIMIT_FAIL_CLOSED === 'true';
+}
+
+export function getJwtRefreshSecret(): string {
+  const secret = process.env.JWT_REFRESH_SECRET?.trim();
+  if (process.env.NODE_ENV === 'production') {
+    if (!secret || isInsecureProductionSecret(secret)) {
+      throw new Error('JWT_REFRESH_SECRET is missing or insecure in production');
+    }
+    return secret;
+  }
+  return secret || DEV_REFRESH_SECRET;
 }
 
 export function maskSensitiveUrl(rawUrl: string): string {
