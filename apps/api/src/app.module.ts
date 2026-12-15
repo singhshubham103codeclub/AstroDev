@@ -2,10 +2,14 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-import { validateEnv } from './config/env';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { getAllowedCorsOrigins, validateEnv } from './config/env';
 import { JwtAuthGuard, RolesGuard } from './common/guards/auth.guards';
+import { CsrfOriginGuard } from './common/guards/csrf-origin.guard';
+import { AppThrottlerGuard } from './common/throttling/app-throttler.guard';
+import { RedisThrottlerStorage } from './common/throttling/redis-throttler.storage';
 import { DatabaseModule } from './database/database.module';
+import { RedisService } from './database/redis.service';
 import { IntegrationsModule } from './integrations/integrations.module';
 import { JobsModule } from './jobs/jobs.module';
 import { AdminModule } from './modules/admin/admin.module';
@@ -20,13 +24,22 @@ import { ServicesModule } from './modules/services/services.module';
 import { UsersModule } from './modules/users/users.module';
 import { WalletModule } from './modules/wallet/wallet.module';
 
+// Re-export origin config helper usage check clean at startup via validateEnv
+void getAllowedCorsOrigins;
+
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
       validate: validateEnv,
     }),
-    ThrottlerModule.forRoot([{ ttl: 60000, limit: 120 }]),
+    ThrottlerModule.forRootAsync({
+      inject: [RedisService],
+      useFactory: (redis: RedisService) => ({
+        throttlers: [{ ttl: 60_000, limit: 120 }],
+        storage: new RedisThrottlerStorage(redis),
+      }),
+    }),
     JwtModule.register({}),
     DatabaseModule,
     IntegrationsModule,
@@ -44,7 +57,8 @@ import { WalletModule } from './modules/wallet/wallet.module';
     AdminModule,
   ],
   providers: [
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: AppThrottlerGuard },
+    { provide: APP_GUARD, useClass: CsrfOriginGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],

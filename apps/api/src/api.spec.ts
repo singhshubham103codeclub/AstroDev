@@ -65,6 +65,43 @@ describe('AstroDev API Integration', () => {
       user: {
         count: vi.fn().mockResolvedValue(1),
       },
+      userSession: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
+          if (where.id === 'sess_cust_1') {
+            return {
+              id: 'sess_cust_1',
+              userId: 'cust_1',
+              expiresAt: new Date(Date.now() + 60_000),
+              revokedAt: null,
+              user: {
+                id: 'cust_1',
+                email: 'cust@astrodev.in',
+                phone: null,
+                isActive: true,
+                deletedAt: null,
+                role: { code: UserRole.CUSTOMER },
+              },
+            };
+          }
+          if (where.id === 'sess_admin_1') {
+            return {
+              id: 'sess_admin_1',
+              userId: 'admin_1',
+              expiresAt: new Date(Date.now() + 60_000),
+              revokedAt: null,
+              user: {
+                id: 'admin_1',
+                email: 'admin@astrodev.in',
+                phone: null,
+                isActive: true,
+                deletedAt: null,
+                role: { code: UserRole.ADMIN },
+              },
+            };
+          }
+          return null;
+        }),
+      },
       booking: {
         count: vi.fn().mockResolvedValue(0),
       },
@@ -81,6 +118,12 @@ describe('AstroDev API Integration', () => {
       checkHealth: vi.fn().mockResolvedValue({ status: 'up', latencyMs: 1 }),
       getJson: vi.fn().mockResolvedValue(null),
       setJson: vi.fn().mockResolvedValue(undefined),
+      getString: vi.fn().mockResolvedValue(null),
+      setString: vi.fn().mockResolvedValue(false),
+      del: vi.fn().mockResolvedValue(undefined),
+      evalScript: vi.fn().mockResolvedValue({ ok: false, error: 'SKIP_REDIS_CONNECT' }),
+      tryAcquireLock: vi.fn().mockResolvedValue('unavailable'),
+      releaseLock: vi.fn().mockResolvedValue(undefined),
     };
 
     const moduleRef = await Test.createTestingModule({
@@ -139,13 +182,23 @@ describe('AstroDev API Integration', () => {
     const jwtService = app.get(JwtService);
     const secret = getJwtAccessSecret();
     const customerToken = await jwtService.signAsync(
-      { sub: 'cust_1', role: UserRole.CUSTOMER },
+      { sub: 'cust_1', role: UserRole.CUSTOMER, sessionId: 'sess_cust_1' },
       { secret },
     );
     const adminToken = await jwtService.signAsync(
-      { sub: 'admin_1', role: UserRole.ADMIN },
+      { sub: 'admin_1', role: UserRole.ADMIN, sessionId: 'sess_admin_1' },
       { secret },
     );
+    const legacyNoSessionToken = await jwtService.signAsync(
+      { sub: 'cust_1', role: UserRole.CUSTOMER },
+      { secret },
+    );
+
+    const legacyRes = await request(app.getHttpServer())
+      .get('/api/v1/wallet')
+      .set('Authorization', `Bearer ${legacyNoSessionToken}`)
+      .expect(401);
+    expect(legacyRes.body.error.code).toBe('INVALID_TOKEN');
 
     const invalidRes = await request(app.getHttpServer())
       .get('/api/v1/wallet')

@@ -1,55 +1,19 @@
-import type { ApiErrorResponse, ApiPaginationMeta, ApiSuccessResponse } from '@astrodev/types';
+import type { ApiPaginationMeta } from '@astrodev/types';
+import type { AuthFetchRequestInit } from '@astrodev/utils';
+import { API_BASE_URL, ApiClientError, webRequestWithMeta } from './web-auth-client';
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
-
-export class ApiClientError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly code: string,
-    message: string,
-    public readonly details?: unknown,
-  ) {
-    super(message);
-  }
-}
+export { API_BASE_URL, ApiClientError };
 
 export async function apiRequestWithMeta<T>(
   path: string,
-  options: RequestInit & { token?: string | null } = {},
+  options: AuthFetchRequestInit = {},
 ): Promise<{ data: T; meta?: ApiPaginationMeta }> {
-  const { token, headers, ...rest } = options;
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    ...rest,
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...headers,
-    },
-  });
-
-  const payload = (await res.json().catch(() => null)) as
-    | ApiSuccessResponse<T>
-    | ApiErrorResponse
-    | null;
-
-  if (!res.ok || !payload || !payload.success) {
-    const err = payload && !payload.success ? payload.error : undefined;
-    throw new ApiClientError(
-      res.status,
-      err?.code ?? 'REQUEST_FAILED',
-      err?.message ?? `Request failed (${res.status})`,
-      err?.details,
-    );
-  }
-
-  return { data: payload.data, meta: payload.meta };
+  return webRequestWithMeta<T>(path, options);
 }
 
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit & { token?: string | null } = {},
+  options: AuthFetchRequestInit = {},
 ): Promise<T> {
   const result = await apiRequestWithMeta<T>(path, options);
   return result.data;

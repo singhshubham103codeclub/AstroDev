@@ -12,6 +12,7 @@ interface AuthState {
   language: 'en' | 'hi';
   hydrated: boolean;
   setSession: (user: AuthUserSummary, accessToken: string) => void;
+  setAccessToken: (accessToken: string, user?: AuthUserSummary) => void;
   setUser: (user: AuthUserSummary | null) => void;
   updateWalletBalance: (balancePaise: number) => void;
   toggleLanguage: () => void;
@@ -29,12 +30,28 @@ export const useAuthStore = create<AuthState>((set) => ({
   setSession: (user, accessToken) => {
     if (typeof window !== 'undefined') {
       try {
-        window.sessionStorage.setItem(TOKEN_KEY, accessToken);
+        if (accessToken) {
+          window.sessionStorage.setItem(TOKEN_KEY, accessToken);
+        }
       } catch {
         // Ignore storage errors in restricted environments
       }
     }
     set({ user, accessToken, language: user.preferredLanguage ?? 'en', hydrated: true });
+  },
+  setAccessToken: (accessToken, user) => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem(TOKEN_KEY, accessToken);
+      } catch {
+        // Ignore storage errors in restricted environments
+      }
+    }
+    set((state) => ({
+      accessToken,
+      ...(user ? { user, language: user.preferredLanguage ?? state.language } : {}),
+      hydrated: true,
+    }));
   },
   setUser: (user) => set({ user }),
   updateWalletBalance: (balancePaise) =>

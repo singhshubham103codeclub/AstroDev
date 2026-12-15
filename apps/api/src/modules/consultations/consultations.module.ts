@@ -5,6 +5,7 @@ import { postMessageSchema, type PostMessageInput } from '@astrodev/validations'
 import { CurrentUser, JwtUserPayload } from '../../common/decorators/auth.decorators';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { ConsultationsGateway } from '../../websocket/consultations.gateway';
+import { AuthModule } from '../auth/auth.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { ConsultationsService } from './consultations.service';
 
@@ -55,7 +56,7 @@ export class ConsultationsController {
 }
 
 @Module({
-  imports: [WalletModule, JwtModule.register({})],
+  imports: [WalletModule, AuthModule, JwtModule.register({})],
   controllers: [ConsultationsController],
   providers: [ConsultationsService, ConsultationsGateway],
   exports: [ConsultationsService],

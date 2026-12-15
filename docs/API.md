@@ -1,6 +1,6 @@
 # AstroDev — REST & WebSocket API Reference
 
-> **Last Verified**: `2026-12-11`
+> **Last Verified**: `2026-12-15`
 > **Base Path**: `/api/v1` (configured via NestJS `app.setGlobalPrefix('api')` + URI versioning `defaultVersion: '1'` in `apps/api/src/main.ts`)
 > **Swagger UI**: `http://localhost:4000/api/docs` (Swagger routes are framework-generated docs and are excluded from the 56 REST endpoint count)
 > **WebSocket Namespace**: `/consultations` (Socket.IO on port `4000`)
@@ -21,12 +21,12 @@ From source inspection of `apps/api/src/modules/` and `apps/api/src/websocket/co
 
 ## 2. Global Conventions, Envelopes & Pagination
 
-### 2.1 Authentication & RBAC
-- **Global Guards** (`apps/api/src/app.module.ts`): `ThrottlerGuard`, `JwtAuthGuard`, `RolesGuard` are bound as `APP_GUARD`.
-- **Rate Limiting**: Global `ThrottlerModule` allows `120` requests per `60_000 ms` TTL using Nest's default in-memory store (not Redis-backed; no route-specific stricter OTP/login throttles exist yet).
-- **JWT Transport** (`JwtAuthGuard`): Reads either `Authorization: Bearer <accessToken>` header or `astrodev_access_token` HTTP-only cookie. Routes decorated with `@Public()` bypass `JwtAuthGuard`.
-- **Session Revocation Gap**: `JwtAuthGuard` verifies the JWT signature and expiry cleanly (`JWT_ACCESS_TTL ?? '15m'`), **but** does not query Redis or `UserSession.revokedAt` / `User.isActive` during normal requests. Revoked or suspended users retain access until their short-lived access JWT expires.
-- **Roles**: Protected routes decorated with `@Roles(...)` require `req.user.role` to match (`CUSTOMER`, `ASTROLOGER`, `ADMIN`). Failure returns `403` (`FORBIDDEN_ROLE`).
+### 2.1 Authentication, Authorization & Rate Limiting
+- **Global Guards** (`apps/api/src/app.module.ts`): `AppThrottlerGuard`, `CsrfOriginGuard`, `JwtAuthGuard`, and `RolesGuard` are bound as `APP_GUARD` in that exact execution order.
+- **Rate Limiting**: Global `ThrottlerModule` allows `120` requests per `60_000 ms` TTL backed by **`RedisThrottlerStorage`** (`apps/api/src/common/throttling/redis-throttler.storage.ts`) using an atomic Redis Lua `EVAL` script. Sensitive auth routes apply stricter per-route `@Throttle` limits tracked simultaneously by trusted client IP (`TRUST_PROXY`-governed `req.ip`, never raw `X-Forwarded-For`), normalized identifier hash (email/phone), refresh-token digest, and user/session ID when present. When Redis is unavailable, requests fall back to bounded in-memory throttling by default, or return `503 RATE_LIMIT_BACKEND_UNAVAILABLE` if `RATE_LIMIT_FAIL_CLOSED=true`.
+- **JWT & Session Lifecycle** (`AuthSessionValidatorService` + `JwtAuthGuard`): Reads `Authorization: Bearer <accessToken>` or `astrodev_access_token` HTTP-only cookie, verifies JWT signature and expiry (`JWT_ACCESS_TTL ?? '15m'`), requires a `sessionId` claim, checks fast cross-instance Redis revocation (`auth:revoked:session:<id>`), and authoritatively verifies persisted `UserSession` (`revokedAt`, `expiresAt`) and live `User` (`isActive`, `deletedAt`, live `role.code`) against PostgreSQL so role downgrades, suspensions, soft deletes, and logouts take effect immediately without failing open during Redis outages.
+- **Browser, Cookie & CSRF Security**: `TRUST_PROXY` governs `req.ip`; CORS allows only explicit `CORS_ORIGINS` (wildcard `*` rejected in production `validateEnv`); auth cookies (`astrodev_access_token`, `astrodev_refresh_token`) use uniform `httpOnly: true`, `sameSite: 'lax'`, `path: '/'`, optional `COOKIE_DOMAIN`, and `secure: NODE_ENV === 'production'`. `CsrfOriginGuard` rejects disallowed `Origin`/`Referer` headers and `Sec-Fetch-Site: cross-site` requests, and requires explicit `application/json` or `X-Requested-With` / `X-CSRF-Token` headers on cookie-authenticated state-changing requests without `Bearer` auth.
+- **Roles**: Protected routes decorated with `@Roles(...)` match against the live PostgreSQL role resolved onto `request.user.role` (`CUSTOMER`, `ASTROLOGER`, `ADMIN`). Mismatch returns `403` (`FORBIDDEN_ROLE`).
 
 ### 2.2 Global Response Envelope (`ResponseEnvelopeInterceptor`)
 Unless returning raw binary streams (`@Res()` PDF download) or already containing `{ success, timestamp }`, all JSON responses are wrapped automatically:
@@ -64,7 +64,7 @@ Unless returning raw binary streams (`@Res()` PDF download) or already containin
 
 - Zod validation failures throw `400 BadRequestException` with `code: "VALIDATION_ERROR"` and `details: ZodIssue[]`.
 - Unhandled `500` errors mask raw exception details when `NODE_ENV === 'production'`.
-- Common guard errors across all protected endpoints: `401 AUTH_REQUIRED`, `401 INVALID_TOKEN`, `403 FORBIDDEN_ROLE`, `429 ThrottlerException`.
+- Common guard errors across protected endpoints: `401 AUTH_REQUIRED`, `401 INVALID_TOKEN`, `401 SESSION_EXPIRED`, `401 SESSION_REVOKED`, `401 ACCOUNT_DISABLED`, `403 FORBIDDEN_ROLE`, `403 CSRF_ORIGIN_FORBIDDEN`, `403 CSRF_HEADER_REQUIRED`, `429 TOO_MANY_REQUESTS`, `503 RATE_LIMIT_BACKEND_UNAVAILABLE`.
 
 ---
 
@@ -111,60 +111,59 @@ Auth cookie setter sets `astrodev_access_token` (`15m`, `httpOnly`, `sameSite: '
 ```
 
 #### `POST /api/v1/auth/otp/request`
-- **Description**: Generates a 6-digit OTP (`300s` TTL), hashes via HMAC-SHA256, invalidates prior unconsumed OTPs for the identifier, and dispatches via SMS (`SmsOtpProvider`) or Email (`EmailProvider`).
-- **Auth / Role**: `@Public()` / None.
+- **Description**: Generates a 6-digit OTP (`300s` TTL), hashes via HMAC-SHA256 (`OTP_HASH_SECRET`), enforces an active-OTP cooldown (`OTP_RESEND_COOLDOWN_SECONDS`, default `30s`), invalidates prior unconsumed OTPs for the identifier, and dispatches via SMS (`SmsOtpProvider`) or Email (`EmailProvider`).
+- **Auth / Role / Throttle**: `@Public()` / None / `@Throttle(5 req / 60s, blockDuration 300s)` keyed by client IP + normalized identifier hash.
 - **Validation**: `requestOtpSchema`: `{ identifier: string (min 5), channel?: "SMS" | "EMAIL" (default "SMS") }`.
 - **Response (`data`)**: `{ sent: true, identifier, expiresInSeconds: 300, devOtpPreview? }` (`devOtpPreview` returned only when `NODE_ENV !== 'production'`).
-- **Error Codes**: `400 VALIDATION_ERROR`, `503 SMS_PROVIDER_UNCONFIGURED | SMS_PROVIDER_DELIVERY_FAILED | SMS_PROVIDER_UNSUPPORTED | EMAIL_PROVIDER_UNCONFIGURED | EMAIL_PROVIDER_DELIVERY_FAILED | EMAIL_PROVIDER_UNSUPPORTED`.
-- **Limitations**: **External provider dependent**. Only `ConsoleSmsOtpAdapter` (dev console fallback) and `msg91` (unverified live, missing DLT template ID) exist for SMS; only `resend` and dev console exist for email; no per-identifier/IP OTP rate throttling beyond global `120/min`.
+- **Error Codes**: `400 VALIDATION_ERROR`, `429 OTP_COOLDOWN`, `429 TOO_MANY_REQUESTS`, `503 SMS_PROVIDER_UNCONFIGURED | SMS_PROVIDER_DELIVERY_FAILED | SMS_PROVIDER_UNSUPPORTED | EMAIL_PROVIDER_UNCONFIGURED | EMAIL_PROVIDER_DELIVERY_FAILED | EMAIL_PROVIDER_UNSUPPORTED`.
+- **Limitations**: **External provider dependent**. `ConsoleSmsOtpAdapter` `msg91` integration lacks Indian DLT `template_id` and has not been verified live; `ConsoleEmailAdapter` implements Resend only (ignores `SMTP_*`).
 
 #### `POST /api/v1/auth/otp/verify`
-- **Description**: Verifies 6-digit OTP atomically, creates user + `Wallet` if new phone/email, creates `UserSession`, and sets auth cookies + returns JWT pair.
-- **Auth / Role**: `@Public()` / None.
+- **Description**: Verifies 6-digit OTP atomically in constant time (`attempts < maxAttempts = 5`), creates user + `Wallet` if new phone/email, creates root `UserSession` with lineage `familyId`, sets HTTP-only cookies, and returns JWT pair.
+- **Auth / Role / Throttle**: `@Public()` / None / `@Throttle(10 req / 60s, blockDuration 300s)`.
 - **Validation**: `verifyOtpSchema`: `{ identifier: string (min 5), code: /^\d{6}$/, fullName?: string (2..100) }`.
 - **Response (`data`)**: `{ accessToken, refreshToken, user: AuthUserSummary }` + HTTP-only cookies.
-- **Error Codes**: `400 VALIDATION_ERROR`, `401 OTP_EXPIRED`, `401 OTP_LOCKED`, `401 OTP_INVALID`, `401 ACCOUNT_DISABLED`.
-- **Limitations**: Auto-created users are always assigned `CUSTOMER`; `fullName` lacks extra HTML stripping; frontend lacks token auto-refresh interceptor on 401.
+- **Error Codes**: `400 VALIDATION_ERROR`, `401 OTP_EXPIRED`, `401 OTP_LOCKED`, `401 OTP_INVALID`, `401 ACCOUNT_DISABLED`, `429 TOO_MANY_REQUESTS`.
+- **Limitations**: Auto-created users are always assigned `CUSTOMER`.
 
 #### `POST /api/v1/auth/register`
-- **Description**: Registers a password-based customer account with bcrypt hash, initial `Wallet`, and active session.
-- **Auth / Role**: `@Public()` / None.
+- **Description**: Registers a password-based customer account with normalized email/phone, bcrypt hash, initial `Wallet`, and active root session.
+- **Auth / Role / Throttle**: `@Public()` / None / `@Throttle(5 req / 300s, blockDuration 600s)`.
 - **Validation**: `registerSchema`: `{ fullName (2..100), email, phone? (/^\+?[1-9]\d{9,14}$/), password (8..128) }`.
 - **Response (`data`)**: `{ accessToken, refreshToken, user: AuthUserSummary }` + HTTP-only cookies.
-- **Error Codes**: `400 VALIDATION_ERROR`, `409 USER_EXISTS`.
-- **Limitations**: No post-signup email verification flow or email/phone uniqueness pre-check beyond conflict lookup.
+- **Error Codes**: `400 VALIDATION_ERROR`, `409 USER_EXISTS`, `429 TOO_MANY_REQUESTS`.
+- **Limitations**: No post-signup email verification confirmation step yet.
 
 #### `POST /api/v1/auth/login`
-- **Description**: Authenticates email or phone + password against active non-deleted account (`isActive: true`, `deletedAt: null`) and issues tokens.
-- **Auth / Role**: `@Public()` / None.
+- **Description**: Authenticates email or phone + password against non-deleted accounts (`bcrypt.compare` always runs including dummy hash mitigation before checking `isActive`), tracks consecutive password failures in Redis (`MAX_PASSWORD_FAILURES = 5`, 15m lockout), and issues a root `UserSession`.
+- **Auth / Role / Throttle**: `@Public()` / None / `@Throttle(10 req / 60s, blockDuration 300s)`.
 - **Validation**: `loginSchema`: `{ identifier (min 3), password (min 8) }`.
 - **Response (`data`)**: `{ accessToken, refreshToken, user: AuthUserSummary }` + HTTP-only cookies.
-- **Error Codes**: `400 VALIDATION_ERROR`, `401 INVALID_CREDENTIALS`.
-- **Limitations**: No per-account login brute-force lockout; `apps/admin` omits `credentials: 'include'`, relying solely on bearer token storage.
+- **Error Codes**: `400 VALIDATION_ERROR`, `401 INVALID_CREDENTIALS`, `401 ACCOUNT_DISABLED`, `429 TOO_MANY_LOGIN_ATTEMPTS`, `429 TOO_MANY_REQUESTS`.
+- **Limitations**: Login brute-force protection verified against simulated/CI Redis; live external alert notifications on lockout not enabled yet.
 
 #### `POST /api/v1/auth/refresh`
-- **Description**: Rotates refresh token atomically (revokes old `UserSession`, issues new `UserSession`, new JWT pair, and sets updated cookies).
-- **Auth / Role**: `@Public()` / None.
-- **Request Body / Cookies**: Optional body `{ refreshToken?: string }` or cookie `astrodev_refresh_token`.
-- **Response (`data`)**: `{ accessToken, refreshToken, user: AuthUserSummary }` + cookies.
-- **Validation**: Manual check (throws `400 REFRESH_REQUIRED` if neither body nor cookie provided).
-- **Error Codes**: `400 REFRESH_REQUIRED`, `401 SESSION_EXPIRED`.
-- **Limitations**: **Implemented but not connected to frontend** (`apps/web` and `apps/admin` never call `/auth/refresh`); no token-family reuse revocation if an already-revoked token is presented again.
+- **Description**: Atomically rotates a refresh token (`HMAC-SHA256` with `JWT_REFRESH_SECRET`), creates child `UserSession` preserving `familyId` + `parentSessionId`, sets `replacedBySessionId` & `rotatedAt`, marks old session revoked in PostgreSQL and Redis (`auth:revoked:session:<id>`), handles simultaneous in-flight races without creating duplicate sessions, tolerates at most 1 matching-IP/UA retry within `AUTH_REFRESH_REUSE_GRACE_MS` while child is untouched, and revokes the entire session family (`REUSE_DETECTED`) on any genuine reuse or stolen replay.
+- **Auth / Role / Throttle**: `@Public()` (protected by `CsrfOriginGuard` on cookie/origin requests) / None / `@Throttle(30 req / 60s, blockDuration 60s)`.
+- **Request Body / Cookies**: Optional body `{ refreshToken?: string }` or HTTP-only cookie `astrodev_refresh_token`.
+- **Response (`data`)**: `{ accessToken, refreshToken, user: AuthUserSummary }` + updated cookies.
+- **Error Codes**: `400 REFRESH_REQUIRED | VALIDATION_ERROR`, `401 SESSION_EXPIRED`, `401 REFRESH_ALREADY_ROTATED`, `401 SESSION_REVOKED`, `401 ACCOUNT_DISABLED`, `403 CSRF_ORIGIN_FORBIDDEN | CSRF_HEADER_REQUIRED`, `429 TOO_MANY_REQUESTS`.
+- **Client Integration**: `apps/web` (`apiRequest`) and `apps/admin` (`adminRequest`) share `createAuthFetchClient` (`@astrodev/utils`) for single-flight `401 -> /auth/refresh` retries (max 1 retry; auth endpoints excluded; non-idempotent POST/PATCH without `idempotencyKey` never replayed blindly; refresh tokens never stored in `localStorage`/`sessionStorage`).
 
 #### `POST /api/v1/auth/logout`
-- **Description**: Clears `astrodev_access_token` / `astrodev_refresh_token` cookies and revokes matching `UserSession` when a refresh token is passed.
-- **Auth / Role**: Authenticated (`JwtAuthGuard`) / Any authenticated role.
-- **Request Body / Cookies**: Optional `{ refreshToken?: string }` or cookie `astrodev_refresh_token`.
+- **Description**: Clears `astrodev_access_token` and `astrodev_refresh_token` cookies using matching path/SameSite/Secure/Domain attributes, extracts `sessionId` from either refresh token (body or cookie) OR access JWT (signature-verified with `ignoreExpiration: true` so expired access tokens still log out cleanly), revokes matching `UserSession` (`revokedReason = 'LOGOUT'`) in PostgreSQL and Redis, and returns `{ loggedOut: true }` idempotently without leaking token validity.
+- **Auth / Role / Throttle**: `@Public()` (protected against cross-site logout CSRF via `CsrfOriginGuard`) / `@Throttle(30 req / 60s)`.
+- **Request Body / Cookies / Headers**: Optional `{ refreshToken?: string }`, cookie `astrodev_refresh_token` / `astrodev_access_token`, and/or `Authorization: Bearer <token>`.
 - **Response (`data`)**: `{ loggedOut: true }`.
-- **Error Codes**: `401 AUTH_REQUIRED`, `401 INVALID_TOKEN`.
-- **Limitations**: Route is not `@Public()`, so callers with an already-expired access token get `401` and fail to clear cookies/session; `apps/admin` omits `credentials: 'include'` and body `refreshToken`, leaving admin `UserSession` active in DB.
+- **Error Codes**: `400 VALIDATION_ERROR`, `403 CSRF_ORIGIN_FORBIDDEN | CSRF_HEADER_REQUIRED`, `429 TOO_MANY_REQUESTS`.
+- **Limitations**: None for HTTP/DB/Redis session revocation; active WebSocket rooms validate live sessions on connection & room actions (`ensureLiveSocketUser`), though cross-pod Socket.IO adapter broadcast still awaits `@socket.io/redis-adapter`.
 
 #### `GET /api/v1/auth/me`
-- **Description**: Returns current user's fresh `AuthUserSummary` (wallet balance, trial flag, role, language).
-- **Auth / Role**: Authenticated (`JwtAuthGuard`) / Any authenticated role.
+- **Description**: Returns current user's fresh `AuthUserSummary` (wallet balance, trial flag, live DB role, language).
+- **Auth / Role**: Authenticated (`JwtAuthGuard` + `AuthSessionValidatorService`) / Any authenticated role with active non-revoked session.
 - **Response (`data`)**: `AuthUserSummary`.
-- **Error Codes**: `401 AUTH_REQUIRED`, `401 INVALID_TOKEN`, `401 USER_NOT_FOUND`.
-- **Limitations**: Customer web `Providers.tsx` calls `/auth/me` unconditionally on mount even for guests, causing an expected `401` in guest browser network logs.
+- **Error Codes**: `401 AUTH_REQUIRED`, `401 INVALID_TOKEN`, `401 SESSION_EXPIRED`, `401 SESSION_REVOKED`, `401 ACCOUNT_DISABLED`.
+- **Limitations**: Guest initial hydration in `apps/web` `Providers.tsx` and `apps/admin` `AdminProviders.tsx` probes `/auth/me` once on mount so cross-tab HTTP-only cookie sessions still restore automatically.
 
 ---
 

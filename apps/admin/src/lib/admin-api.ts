@@ -1,7 +1,27 @@
 import { PaymentStatus, ServiceCategory, UserRole } from '@astrodev/types';
+import { AuthHttpError, createAuthFetchClient, type RefreshedSessionData } from '@astrodev/utils';
 
 export const ADMIN_API_URL =
   process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
+
+interface AdminAuthHandlers {
+  getAccessToken?: () => string | null | undefined;
+  onSessionRefreshed?: (session: RefreshedSessionData) => void;
+  onRefreshFailed?: () => void;
+}
+
+let adminAuthHandlers: AdminAuthHandlers = {};
+
+export function configureAdminAuthHandlers(handlers: AdminAuthHandlers): void {
+  adminAuthHandlers = handlers;
+}
+
+const adminAuthClient = createAuthFetchClient({
+  baseUrl: ADMIN_API_URL,
+  getAccessToken: () => adminAuthHandlers.getAccessToken?.(),
+  onSessionRefreshed: (session) => adminAuthHandlers.onSessionRefreshed?.(session),
+  onRefreshFailed: () => adminAuthHandlers.onRefreshFailed?.(),
+});
 
 export interface AdminUser {
   id: string;
@@ -181,23 +201,8 @@ export async function adminRequest<T>(
   token?: string | null,
   init?: RequestInit,
 ): Promise<T> {
-  const res = await fetch(`${ADMIN_API_URL}${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(init?.headers ?? {}),
-    },
-  });
-  const json = (await res.json().catch(() => null)) as {
-    success?: boolean;
-    data?: T;
-    error?: { message?: string };
-  } | null;
-  if (!res.ok || !json?.success) {
-    throw new Error(json?.error?.message ?? `Admin request failed (${res.status})`);
-  }
-  return json.data as T;
+  const result = await adminRequestWithMeta<T>(path, token, init);
+  return result.data;
 }
 
 export async function adminRequestWithMeta<T, M = Record<string, unknown>>(
@@ -205,24 +210,17 @@ export async function adminRequestWithMeta<T, M = Record<string, unknown>>(
   token?: string | null,
   init?: RequestInit,
 ): Promise<{ data: T; meta?: M }> {
-  const res = await fetch(`${ADMIN_API_URL}${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(init?.headers ?? {}),
-    },
-  });
-  const json = (await res.json().catch(() => null)) as {
-    success?: boolean;
-    data?: T;
-    meta?: M;
-    error?: { message?: string };
-  } | null;
-  if (!res.ok || !json?.success) {
-    throw new Error(json?.error?.message ?? `Admin request failed (${res.status})`);
+  try {
+    return await adminAuthClient.requestWithMeta<T, M>(path, {
+      ...init,
+      token,
+    });
+  } catch (error) {
+    if (error instanceof AuthHttpError) {
+      throw new AuthHttpError(error.status, error.code, error.message, error.details);
+    }
+    throw error;
   }
-  return { data: json.data as T, meta: json.meta };
 }
 
 // ---------- Fallback Seed Dataset (used cleanly in Sandbox Preview or offline mode) ----------
