@@ -107,52 +107,35 @@ For full request/response contracts of the `56` already-implemented REST routes 
 ### 2.3 Wallet Auto-Recharge (`WalletController`)
 
 #### 3. `GET /api/v1/wallet/auto-recharge`
-- **Implementation Status**: `NOT_IMPLEMENTED` (`AutoRechargeConfig` model in `schema.prisma` and `AutoRechargeConfigSummary` in `@astrodev/types` are ready; controller route not implemented yet).
+- **Implementation Status**: `IMPLEMENTED_PREFERENCE_ONLY` (`Phase 2B.2` — persisted in PostgreSQL `AutoRechargeConfig`; off-session recurring mandate execution remains disabled until recurring gateway mandates are configured).
 - **Business Purpose**: Retrieve authenticated customer's persisted low-balance auto-recharge preferences.
 - **Auth & RBAC**: Authenticated (`CUSTOMER`, `ASTROLOGER`, `ADMIN`).
 - **Resource Ownership & Idempotency**: Strictly owner-scoped (`where: { userId: user.sub }`); safe/idempotent `GET`.
-- **Shared TypeScript Types & Zod Validation**: `AutoRechargeConfigSummary` exported in `@astrodev/types`; no request validation needed.
+- **Shared TypeScript Types & Zod Validation**: `AutoRechargeConfigResponse` (`AutoRechargeExecutionStatus`) exported in `@astrodev/types`; no request validation needed.
 - **Request**: None.
-- **Response (`data`)**:
-  ```json
-  {
-    "enabled": false,
-    "thresholdInr": 100,
-    "topupInr": 499,
-    "paymentMethod": "UPI"
-  }
-  ```
-- **Validation**: None.
-- **Database Operations**: `prisma.autoRechargeConfig.findUnique({ where: { userId: user.sub } })` (returns defaults if not yet configured).
+- **Response (`data`)**: `{ enabled, thresholdInr, topupInr, thresholdPaise, topupPaise, paymentMethod, executionAvailable: false, executionStatus: 'PREFERENCE_ONLY_UNCONFIGURED', updatedAt }`.
+- **Database Operations**: `prisma.autoRechargeConfig.findUnique({ where: { userId: user.sub } })` + `PlatformSetting` (`minRechargeInr` default bound fallback).
 - **Transactions / Pagination / Filtering**: Read-only; N/A.
-- **Rate Limit**: `60 req / 60s`.
+- **Rate Limit**: Global `120 req / 60s`.
 - **Error Codes**: `401 AUTH_REQUIRED`.
-- **Acceptance Criteria**: Returns default config if row absent; matches saved config after `PUT`.
-- **Required Tests**: Integration test for default fallback and persisted read.
+- **Acceptance Criteria**: Returns defaults if row absent, persisted values after `PUT`, and explicitly reports `executionAvailable: false` when no mandate exists.
+- **Verification**: Offline Supertest + PostgreSQL integration specs in `wallet-payments.spec.ts`.
 
 #### 4. `PUT /api/v1/wallet/auto-recharge`
-- **Implementation Status**: `NOT_IMPLEMENTED` (`AutoRechargeConfig` model in `schema.prisma` and `autoRechargeConfigSchema` in `packages/validations` are ready; controller route not implemented yet).
-- **Business Purpose**: Persist customer's low-balance auto-recharge configuration (replaces `astrodev_wallet_autorecharge` `localStorage` mock).
+- **Implementation Status**: `IMPLEMENTED_PREFERENCE_ONLY` (`Phase 2B.2` — persisted in PostgreSQL `AutoRechargeConfig`).
+- **Business Purpose**: Persist customer's low-balance auto-recharge preference (live `wallet/page.tsx` persists to API rather than `localStorage`).
 - **Auth & RBAC**: Authenticated (`JwtAuthGuard`).
 - **Resource Ownership & Idempotency**: Strictly owner-scoped (`where: { userId: user.sub }`); idempotent `PUT` state replacement via `upsert`.
 - **Shared TypeScript Types & Zod Validation**: `AutoRechargeConfigUpdateRequest` / `AutoRechargeConfigResponse` in `@astrodev/types` and `autoRechargeConfigSchema` (`AutoRechargeConfigInput`) in `@astrodev/validations`.
-- **Request Body (`autoRechargeConfigSchema`)**:
-  ```json
-  {
-    "enabled": true,
-    "thresholdInr": 100,
-    "topupInr": 499,
-    "paymentMethod": "UPI"
-  }
-  ```
-- **Validation Rules**: `enabled` boolean; `thresholdInr` int `50..10000`; `topupInr` int `>= minRechargeInr` and `<= 100000`; `paymentMethod` enum `'UPI' | 'CARD'`.
-- **Response (`data`)**: `{ enabled, thresholdInr, topupInr, paymentMethod, updatedAt }`.
+- **Request Body (`autoRechargeConfigSchema`)**: `{ enabled, thresholdInr, topupInr, paymentMethod }`.
+- **Validation Rules**: `enabled` boolean; `thresholdInr` int `50..10000`; `topupInr` int `>= PlatformSetting.minRechargeInr` and `<= 100000`; `paymentMethod` enum `'UPI' | 'CARD'`.
+- **Response (`data`)**: `{ enabled, thresholdInr, topupInr, thresholdPaise, topupPaise, paymentMethod, executionAvailable: false, executionStatus: 'PREFERENCE_ONLY_UNCONFIGURED', updatedAt }`.
 - **Database Operations**: `prisma.autoRechargeConfig.upsert({ where: { userId }, update: {...}, create: {...} })`.
 - **Transactions / Pagination / Filtering**: Single row upsert; N/A.
-- **Rate Limit**: `20 req / 60s`.
-- **Error Codes**: `400 VALIDATION_ERROR`, `401 AUTH_REQUIRED`.
-- **Acceptance Criteria**: Validates minimum top-up against `PlatformSetting.minRechargeInr`; persists across sessions/devices.
-- **Required Tests**: Unit validation test + Supertest persistence test.
+- **Rate Limit**: Global `120 req / 60s`.
+- **Error Codes**: `400 VALIDATION_ERROR`, `400 RECHARGE_BELOW_MINIMUM`, `401 AUTH_REQUIRED`.
+- **Acceptance Criteria**: Validates minimum top-up against `PlatformSetting.minRechargeInr`; persists across sessions without silently triggering recurring charges.
+- **Verification**: Unit validation + Supertest isolation/persistence tests in `wallet-payments.spec.ts`.
 
 ---
 
@@ -624,20 +607,19 @@ For full request/response contracts of the `56` already-implemented REST routes 
 - **Required Tests**: Integration filter & pagination test.
 
 #### 30. `GET /api/v1/admin/refunds`
-- **Implementation Status**: `NOT_IMPLEMENTED` *(Note: refund issuance lives at `POST /api/v1/admin/refunds`, whereas `/api/v1/admin/refunds` GET ledger is still missing)*.
-- **Business Purpose**: Paginated refund history across all payments (avoids missing older refunds beyond top 50 payments).
-- **Auth & RBAC**: `ADMIN`.
+- **Implementation Status**: `IMPLEMENTED` (`Phase 2B.2` — implemented in `AdminController.listRefunds`).
+- **Business Purpose**: Paginated refund history across all payments (`WALLET` and `SOURCE_GATEWAY`).
+- **Auth & RBAC**: `ADMIN` (`@Roles(UserRole.ADMIN)`).
 - **Resource Ownership & Idempotency**: Admin-global read across `Refund`; safe/idempotent `GET`.
-- **Shared TypeScript Types & Zod Validation**: `RefundTarget`, `AdminRefundsFilterQuery`, and `AdminRefundItem` in `@astrodev/types`; `adminRefundsQuerySchema` / `paginationSchema` in `@astrodev/validations`.
-- **Query Params**: `page?`, `limit?`, `status?`, `paymentId?`.
+- **Shared TypeScript Types & Zod Validation**: `RefundTarget`, `AdminRefundsFilterQuery`, and `AdminRefundItem` in `@astrodev/types`; `adminRefundsQuerySchema` in `@astrodev/validations`.
+- **Query Params**: `page?`, `limit?`, `status?`, `paymentId?`, `refundTarget?`.
 - **Response (`data` + `meta`)**: Paginated `Refund[]` with `payment: { id, gatewayOrderId, amountPaise }` and `user: { id, fullName, email }`.
-- **Validation Rules**: `paginationSchema`.
+- **Validation Rules**: `adminRefundsQuerySchema`.
 - **Database Operations**: `prisma.refund.findMany` + `count`.
 - **Transactions / Pagination / Filtering**: Read-only; paginated & filtered.
-- **Rate Limit**: `120 req / 60s`.
+- **Rate Limit**: Global `120 req / 60s`.
 - **Error Codes**: `401`, `403 FORBIDDEN_ROLE`.
-- **Acceptance Criteria**: Lists all processed & gateway-pending refunds chronologically.
-- **Required Tests**: Pagination & filter test.
+- **Verification**: Offline Supertest + PostgreSQL integration specs in `wallet-payments.spec.ts` and `wallet-payments.pg.spec.ts`.
 
 #### 31. `GET /api/v1/admin/reviews`
 - **Implementation Status**: `NOT_IMPLEMENTED` (`Review.moderationStatus` & `ReviewModerationStatus` enum added locally in Phase 2A.1 `schema.prisma`; admin list endpoint & shared enum export missing).
@@ -856,12 +838,12 @@ The following existing endpoints remain `PARTIALLY_IMPLEMENTED` or `EXTERNAL_PRO
 | `GET /api/v1/users/me/kundli-reports` | Hardcodes `take: 20` and returns full `calculationJson` + `birthSnapshot` blobs per list item. | Add `page`, `limit` pagination; omit heavy `calculationJson` from list response (fetch via `GET /astrology/kundli/:id`). | Existing auth |
 | `GET /api/v1/astrologers/:id/slots` | **Phase 2B.1 implemented**: `AvailabilityService` validates query via `astrologerSlotQuerySchema` (`slotMinutes` 15..120), resolves `Asia/Kolkata` calendar date, returns `slots: []` when any `isActive: false` rule disables the day (with 0 active rules), iterates sorted multi-shifts, marks past and full-interval-overlapping `BookingSlot` intervals (`existing.start < requested.end && existing.end > requested.start`) as `available: false`, and returns UTC `slotStartIso` + `labelIst`. | Existing behavior enforced (`PATCH /astrologer-panel/availability` also rejects overlapping shifts via `OVERLAPPING_AVAILABILITY_RULES`). | `120 req / 60s` (`@Public()`) |
 | `POST /api/v1/bookings` & `PATCH /bookings/:id/reschedule` & `/cancel` | **Phase 2B.1 implemented**: (1) `resolveOwnedBirthProfileId` verifies `birthProfileId` ownership (`403`/`404`) + preserves inline `birthDetails`; (2) `AvailabilityService` enforces active shifts & `400 ASTROLOGER_UNAVAILABLE`; (3) `assertAstrologerBookable` enforces active/verified astrologer & `400 ASTROLOGER_OFFLINE` for instant calls; (4) persists `Booking.holdPaise` and releases exact persisted hold via `WalletTransactionType.BOOKING_RELEASE` (free trial hold `0`); (5) translates Prisma `P2002` + PostgreSQL SQLSTATE `23P01` (`booking_slots_no_overlap_excl`) to `409 SLOT_ALREADY_BOOKED` on create & reschedule; (6) collision-resistant `bookingCode`. **Remaining**: check `PlatformSetting.freeTrialEnabled` / single-trial eligibility (Phase 2B.2). | Wire `PlatformSetting.freeTrialEnabled` / single-free-trial eligibility in Phase 2B.2. | `20 req / 60s`; `createBookingSchema`, `rescheduleBookingSchema`, `cancelBookingSchema` |
-| `GET /api/v1/bookings` & `GET /api/v1/wallet/transactions` | Only support `page` & `limit` (`normalizePagination`); omit `status`, `search`, and transaction `type`/direction filters. | Add query filters: `status?` & `search?` on `GET /bookings`; `filter?` (`ALL | CREDIT | DEBIT | REFUND`) on `GET /wallet/transactions`. | Existing auth |
-| `POST /api/v1/payments/recharge/initiate` & `/verify` | Hardcodes `VEDIC150`/`WELCOME100` instead of querying seeded `PromoCode` table; returns Razorpay `checkoutConfig` without sandbox `devSignatureHint`/`sampleGatewayPaymentId` expected by web UI fallback; `/verify` performs local HMAC verification without gateway capture API confirmation. | Validate `amountInr >= PlatformSetting.minRechargeInr`; resolve promos from DB `PromoCode` / pack rules; return consistent `checkoutConfig` (and only include `devSignatureHint` when `ALLOW_DEV_SANDBOX_GATEWAY=true && NODE_ENV !== 'production'`); in `/verify`, query gateway API (`GET /v1/payments/:id`) when in `'real'` mode to confirm status `'captured'` and matching amount before crediting wallet. | `20 req / 60s`; `initiateRechargeSchema`, `verifyPaymentSchema` |
-| `POST /api/v1/payments/webhooks/:provider` | Expects custom `{ eventId, eventType, gatewayOrderId, gatewayPaymentId }` payload rather than native Razorpay/Stripe event shapes; ignores `payment.failed` and refund events. | Parse native Razorpay (`x-razorpay-event-id`, `event`, `payload.payment.entity`) and Stripe payloads in adapter layer; handle `payment.captured`, `payment.failed`, `refund.processed`; verify raw body HMAC strictly per provider. | `@Public()` + raw-body HMAC |
+| `GET /api/v1/bookings` & `GET /api/v1/wallet/transactions` | **Phase 2B.2 partial**: `GET /wallet/transactions` now validates `walletTransactionsQuerySchema` (`filter`: `ALL \| CREDIT \| DEBIT \| REFUND`, `type`); `GET /bookings` still omits `status` & `search`. | Add `status?` & `search?` filters on `GET /bookings` (`Phase 2C`). | Existing auth |
+| `POST /api/v1/payments/recharge/initiate` & `/verify` | **Phase 2B.2 implemented (mocked/sandbox verified; awaiting live Razorpay keys)**: `initiate` enforces `PlatformSetting.minRechargeInr`, validates DB `PromoCode` (`isActive`, `validUntil`, `minAmountPaise`, `maxRedemptions`, per-user duplicate check), persists `Payment.promoCode` + integer `bonusPaise`, and rejects idempotency param drift (`409`); `/verify` verifies HMAC + calls Razorpay `GET /v1/payments/:id` (`captured`, `order_id`, `amount`, `currency`), blocks `gatewayPaymentId` reuse, and emits dev hints ONLY in `sandbox` non-prod mode (`wallet/page.tsx` loads Razorpay Checkout JS SDK in `real` mode). | Verify end-to-end against live Razorpay test/prod keys. | `initiateRechargeSchema`, `verifyPaymentSchema` |
+| `POST /api/v1/payments/webhooks/:provider` | **Phase 2B.2 implemented (`razorpay` native)**: verifies raw-body HMAC, rejects unsupported providers (`'stripe'`), parses native Razorpay events (`x-razorpay-event-id`, `event`, `payload.payment.entity`, `payload.refund.entity`), handles `payment.captured`, `payment.failed` (never downgrading `CAPTURED`), `refund.created`, `refund.processed`, and `refund.failed` idempotently. | Verify live Razorpay webhook delivery in staging/prod. | `@Public()` + raw-body HMAC |
 | `POST /api/v1/consultations/:id/messages`, `/end`, `/start` | (1) `saveMessage` queries `id` only (`404` on `bookingId`), doesn't emit WS event, allows messages when `SCHEDULED`/`WAITING`, and lets `CUSTOMER` submit `REMEDY`/`SYSTEM`; (2) `endSession` waives debt above `availablePaise`, ignores Phase 2A.1 `totalPausedSeconds` & `freeTrialSeconds`, ignores free-trial 300s cap, lacks Zod pipe on `summaryNote`, doesn't increment `totalConsultations`, and doesn't emit `session:end`; (3) `startSession` has no scheduled time window guard. | (1) `saveMessage` resolves `OR: [{ id }, { bookingId }]`, validates `status === 'ACTIVE'`, restricts `REMEDY`/`SYSTEM` to `ASTROLOGER`/`ADMIN`, and emits WS `session:message`; (2) `endSession` subtracts `totalPausedSeconds`, caps free trial at `300` seconds (billing remaining minutes at `ratePaisePerMin` or ending via `session:tick`), increments `Astrologer.totalConsultations`, validates `summaryNote` via Zod, and emits WS `session:end`; (3) `startSession` enforces reasonable join window (`>= scheduledStartAt - 15m` for scheduled slots). | Existing participant auth + `postMessageSchema` |
 | `POST /api/v1/astrology/kundli` & `GET /kundli/:id/pdf` | Anonymous `POST /astrology/kundli` inserts permanent orphan `KundliReport` (`userId: null`); `/kundli/:id/pdf` is `@Public()` (IDOR on saved user reports) and generates PDFKit stream inline bypassing `ObjectStorageProvider` and `pdfStorageKey`. | Stop inserting permanent orphan `KundliReport` rows for anonymous preview calculations (or set TTL / return ephemeral signed or client-stateless result unless authenticated); persist PDFs via `ObjectStorageProvider` (`pdfStorageKey`); enforce ownership check on `/kundli/:id/pdf` when `report.userId !== null`. | `30 req / 60s` for PDF/Kundli; `birthDetailsSchema` |
-| `GET /api/v1/astrology/panchang`, `/horoscope`, `/calculators/:slug`, `/tarot`, `/pooja` | (1) `panchang` uses Varanasi coordinates for all cities & skips `PanchangEntry` table; (2) `horoscope` fallback ignores `period`, returns fixed `84/88/86` scores and object `transitContext`; (3) `calculators/:slug` ignores `:slug`; (4) `tarot` draws 5 cards on `CELTIC_CROSS` (UI draws 6) using string-length sort; (5) `seed.ts` seeds all 6 Poojas (`navagraha-shanti-pooja` at `310000` vs web fallback `710000`) & 3 Dossiers and Phase 2A.2 `poojaOrderSchema` now requires `idempotencyKey`, **but** `AstrologyService.createPoojaOrder` still does not persist `PoojaOrder.idempotencyKey`. | (1) `panchang`: resolve city coordinates/timezone + read/cache `PanchangEntry` + compute real Night Choghadiya; (2) `horoscope`: differentiate `DAILY`/`WEEKLY`/`MONTHLY`/`YEARLY` & per-sign scores, return `transitContext` as `string`; (3) `calculators/:slug`: validate slug whitelist and return tailored payload (including Gemstone/Ratna); (4) `tarot`: crypto-random draw from full deck, 6 cards for `CELTIC_CROSS` (matching UI); (5) `pooja`: persist & enforce `PoojaOrder.idempotencyKey` in `AstrologyService` and reconcile service pricing with storefront constants. | `60 req / 60s`; `poojaOrderSchema` (`idempotencyKey` required) |
+| `GET /api/v1/astrology/panchang`, `/horoscope`, `/calculators/:slug`, `/tarot`, `/pooja` | (1) `panchang` uses Varanasi coords & skips `PanchangEntry`; (2) `horoscope` fallback static scores/object `transitContext`; (3) `calculators/:slug` ignores `:slug`; (4) `tarot` draws 5 cards; (5) **Phase 2B.2 fixed `POST /pooja`**: persists & enforces `PoojaOrder.idempotencyKey`, rejects param mismatch (`409`), aligns `navagraha-shanti-pooja` fallback price (`310000`). **Remaining**: `GET /astrology/pooja` history route. | Complete `panchang`, `horoscope`, `calculators/:slug`, `tarot`, and `GET /astrology/pooja` in Phase 2C. | `60 req / 60s`; `poojaOrderSchema` (`idempotencyKey` required) |
 | `GET /api/v1/reviews` & `POST /api/v1/reviews` | `GET /reviews` omits filters (`rating`/`topic`/`format`/`sort`) and histogram summary; `POST /reviews` skips `bookingId` ownership/status checks, hardcodes `isVerified: true, isPublished: true`, and never updates `Astrologer.ratingAvg` (Phase 2A.1 added `@@unique([userId, bookingId])` & `moderationStatus` in schema only). | `GET /reviews`: add `rating`, `topic`, `format`, `sort` filters + rating histogram summary; `POST /reviews`: verify `bookingId` ownership + `COMPLETED` status + handle uniqueness (`409` duplicate), set `isVerified: Boolean(validBooking)`, update `Astrologer.ratingAvg`, enqueue admin alert on 1–2★ ratings. | `5 req / 10min` on POST; `createReviewSchema` |
 | `PATCH /api/v1/astrologer-panel/status`, `/availability`, `/sessions/:sessionId/remedies` | All 3 mutation handlers lack Zod validation pipes in the controller (even though Phase 2A.2 schemas `updateAstrologerStatusSchema`, `updateAvailabilitySchema`, and `prescribeRemediesSchema` now exist in `@astrodev/validations`); `/remedies` lacks ownership check (`astrologerId`) and throws `500` on missing session. | Wire `ZodValidationPipe` with `updateAstrologerStatusSchema`, `updateAvailabilitySchema`, and `prescribeRemediesSchema` in `AstrologerPanelController`; verify `session.astrologerId === astrologer.id` on `/remedies`; notify seeker + broadcast WS update on remedies. | `30 req / 60s` + `@Roles(ASTROLOGER, ADMIN)` |
 | `GET /api/v1/admin/analytics`, `/customers`, `/bookings`, `/payments`, `POST /refunds`, `POST /services`, `PATCH /services/:id/toggle` | `/bookings` & `/payments` capped at `take: 50` without pagination/filters; `/customers` lacks `search`/`status`; `/analytics` omits chart time-series, format mix, active sessions, open tickets; `/services` mutations skip Redis invalidation; `POST /admin/refunds` skips external gateway refund (`Refund.refundTarget` / `Refund.idempotencyKey` schema fields unwired); audit logs miss `beforeJson` & `ipAddress`. | Add pagination + filters on `/customers`, `/bookings`, `/payments`; return 7-day & 6-month revenue series + format mix + open tickets + active sessions in `/analytics`; invalidate Redis `services:list:*` on `/services` mutations; wire gateway refund option (`RefundTarget`) + `Refund.idempotencyKey` in `POST /admin/refunds`; record `beforeJson` and `ipAddress` in all `AdminAuditLog` entries. | `ADMIN` role (`@Roles(UserRole.ADMIN)`) |

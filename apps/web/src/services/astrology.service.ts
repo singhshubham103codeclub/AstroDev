@@ -222,9 +222,9 @@ export const FALLBACK_SERVICES: CatalogService[] = [
     slug: 'navagraha-shanti-pooja',
     name: 'Navagraha Shanti Anushthan',
     category: 'POOJA' as ServiceCategory,
-    description: 'Nine-planet Vedic pacification ritual calibrated to your afflicted Mahadasha & Doshas.',
-    durationMinutes: 120,
-    pricePaise: 710000,
+    description: 'Nine-planet pacification ritual tailored to afflicted Dashas and Graha Doshas.',
+    durationMinutes: 90,
+    pricePaise: 310000,
     ratePerMinPaise: null,
   },
   {

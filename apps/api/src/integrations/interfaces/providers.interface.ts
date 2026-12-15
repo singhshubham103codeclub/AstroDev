@@ -16,6 +16,36 @@ export interface PaymentGatewayOrderResponse {
   checkoutConfig: Record<string, unknown>;
 }
 
+export interface GatewayPaymentVerificationResult {
+  verified: boolean;
+  mode: ProviderMode;
+  gatewayPaymentId: string;
+  gatewayOrderId: string;
+  status: string;
+  amountPaise: number;
+  currency: string;
+}
+
+export interface GatewayRefundResult {
+  mode: ProviderMode;
+  gatewayRefundId: string;
+  gatewayPaymentId: string;
+  amountPaise: number;
+  status: 'processed' | 'pending' | 'failed';
+}
+
+export interface ParsedGatewayWebhookEvent {
+  provider: string;
+  eventId: string;
+  eventType: string;
+  gatewayOrderId?: string;
+  gatewayPaymentId?: string;
+  gatewayRefundId?: string;
+  amountPaise?: number;
+  currency?: string;
+  isNativeFormat: boolean;
+}
+
 export interface PaymentGatewayProvider {
   readonly providerName: string;
   getMode(): ProviderMode;
@@ -25,7 +55,24 @@ export interface PaymentGatewayProvider {
     gatewayPaymentId: string;
     gatewaySignature: string;
   }): boolean;
+  verifyPaymentStatus(input: {
+    gatewayOrderId: string;
+    gatewayPaymentId: string;
+    expectedAmountPaise: number;
+    currency: string;
+  }): Promise<GatewayPaymentVerificationResult>;
+  createRefund(input: {
+    gatewayPaymentId: string;
+    amountPaise: number;
+    reason: string;
+    idempotencyKey?: string;
+  }): Promise<GatewayRefundResult>;
   verifyWebhookSignature(rawBody: string, signatureHeader: string): boolean;
+  parseWebhookEvent(input: {
+    provider: string;
+    headers: Record<string, string | undefined>;
+    payload: Record<string, unknown>;
+  }): ParsedGatewayWebhookEvent;
 }
 
 export interface SmsOtpProvider {

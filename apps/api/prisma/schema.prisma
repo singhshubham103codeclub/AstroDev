@@ -454,6 +454,7 @@ model Payment {
   gatewayPaymentId String?       @unique @map("gateway_payment_id")
   amountPaise      Int           @map("amount_paise")
   bonusPaise       Int           @default(0) @map("bonus_paise")
+  promoCode        String?       @map("promo_code")
   currency         String        @default("INR")
   status           PaymentStatus @default(INITIATED)
   paymentMethod    String        @default("UPI") @map("payment_method")
@@ -467,6 +468,8 @@ model Payment {
   refunds       Refund[]
 
   @@index([userId, status])
+  @@index([userId, promoCode, status])
+  @@index([promoCode, status])
   @@map("payments")
 }
 

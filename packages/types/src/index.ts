@@ -326,12 +326,22 @@ export interface NotificationMarkAllReadResponse {
 
 export type AutoRechargePaymentMethod = 'UPI' | 'CARD';
 
+export type AutoRechargeExecutionStatus = 'PREFERENCE_ONLY_UNCONFIGURED' | 'ACTIVE';
+
+/** Dynamic wallet recharge policy hydrated from PlatformSetting and active PromoCode rules. */
+export interface WalletPolicySummary {
+  minRechargeInr: number;
+  activePromos: PublicPromoSummary[];
+}
+
 /** Customer low-balance auto-recharge preference summary. */
 export interface AutoRechargeConfigSummary {
   enabled: boolean;
   thresholdInr: number;
   topupInr: number;
   paymentMethod: AutoRechargePaymentMethod;
+  executionAvailable?: boolean;
+  executionStatus?: AutoRechargeExecutionStatus;
   updatedAt?: string;
 }
 
@@ -938,6 +948,7 @@ export interface AdminPaymentsFilterQuery extends PaginationQuery {
 export interface AdminRefundsFilterQuery extends PaginationQuery {
   status?: string;
   paymentId?: string;
+  refundTarget?: RefundTarget;
 }
 
 /** Request payload for issuing an Admin payment refund. */

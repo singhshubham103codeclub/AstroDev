@@ -12,7 +12,7 @@ Allowed status values: `Production verified` | `Implemented but not live verifie
 
 | Integration Domain | Primary Provider Target | Implementation Files | Current Status | Live Verified? |
 |---|---|---|---|---|
-| **Payment Gateway** | Razorpay (HTTP Order API + HMAC) | `integrations/adapters/default-providers.adapter.ts` (`HmacPaymentGatewayAdapter`), `modules/wallet/wallet.service.ts` | **Partially implemented** | No |
+| **Payment Gateway** | Razorpay (Order API, Verify Lookup, Webhooks, Refunds + Checkout SDK) | `integrations/adapters/default-providers.adapter.ts` (`HmacPaymentGatewayAdapter`), `modules/wallet/wallet.service.ts`, `modules/admin/admin.module.ts`, `apps/web/src/lib/razorpay.ts` | **Implemented but not live verified** *(mocked HTTP & dev sandbox verified)* | No *(live keys absent)* |
 | **SMS & OTP** | MSG91 | `default-providers.adapter.ts` (`ConsoleSmsOtpAdapter`), `modules/auth/auth.service.ts` | **Partially implemented** | No |
 | **Email** | Resend (SMTP unimplemented) | `default-providers.adapter.ts` (`ConsoleEmailAdapter`), `modules/auth/auth.service.ts` | **Partially implemented** | No |
 | **Audio / Video RTC** | LiveKit / Agora | `default-providers.adapter.ts` (`RtcMediaAdapter`), `modules/consultations/consultations.service.ts`, `apps/web/src/app/consultation/[id]/call/page.tsx` | **Partially implemented** | No |
@@ -36,12 +36,12 @@ Allowed status values: `Production verified` | `Implemented but not live verifie
 - **Status**: **Partially implemented**.
 - **Development Fallback Behavior**: When credentials are empty and `NODE_ENV !== 'production' && ALLOW_DEV_SANDBOX_GATEWAY === 'true'`, `createOrder()` synthesizes `order_sandbox_<hex>` (`mode: 'development'`) and `verifyPaymentSignature()` validates HMAC-SHA256 using `'astrodev-sandbox-secret'`.
 - **Error Handling**: Throws `503 ServiceUnavailableException` with `PAYMENT_PROVIDER_UNCONFIGURED`, `PAYMENT_GATEWAY_UNREACHABLE`, `PAYMENT_GATEWAY_ERROR`, or `PAYMENT_PROVIDER_UNSUPPORTED`; `WalletService` throws `401 PAYMENT_SIGNATURE_INVALID` / `401 WEBHOOK_SIGNATURE_INVALID`.
-- **Verification Status**: Unit/integration tests cover HMAC verification (`api.spec.ts`) and concurrent verify/webhook capture idempotency (`booking-wallet.spec.ts`); **never verified against live Razorpay sandbox/production keys**.
-- **Remaining Work (Production Requirements)**:
-  1. Call Razorpay `GET /v1/payments/:id` inside `/payments/recharge/verify` to confirm payment status `'captured'` and exact amount instead of trusting client HMAC alone.
-  2. Parse native Razorpay webhook payloads (`x-razorpay-event-id`, `event`, `payload.payment.entity`) and Stripe events, handling `payment.failed` and `refund.*`.
-  3. Add external gateway refund execution (`POST /v1/payments/:id/refund`) in `AdminController.processRefund` matching `RefundTarget.SOURCE_GATEWAY`.
-  4. Integrate Razorpay Checkout JS SDK into `apps/web/src/app/wallet/page.tsx` and `consultation/[id]/page.tsx` (replacing custom manual verify modal metadata assumptions).
+- **Verification Status**: Unit/HTTP/PostgreSQL suites (`api.spec.ts`, `booking-wallet.spec.ts`, `wallet-payments.spec.ts`, `wallet-payments.pg.spec.ts`) verify HMAC verification, mocked Razorpay `GET /v1/payments/:id` capture lookup, native webhook parsing (`payment.captured`, `payment.failed`, `refund.*`), `SOURCE_GATEWAY` refund flow, and concurrent PG idempotency; **never verified against live Razorpay sandbox/production keys**.
+- **Remaining Work (Live Merchant Requirements)**:
+  1. Execute an end-to-end test payment, webhook, and source refund against real Razorpay test/production credentials (`PAYMENT_KEY_ID`, `PAYMENT_KEY_SECRET`, `PAYMENT_WEBHOOK_SECRET`).
+  2. Implement Stripe native verification/webhook parsing if Stripe is enabled beyond Razorpay.
+  3. Add recurring payment mandate authorization (`UPI Autopay` / Razorpay Subscriptions) before turning on automated off-session `AutoRechargeConfig` execution (`executionAvailable` stays `false`).
+  4. Wire BullMQ `apps/worker` `reconciliationQueue` consumer to query `PaymentGatewayProvider.verifyPaymentStatus` for lingering `PENDING`/`INITIATED` records.
 
 ---
 

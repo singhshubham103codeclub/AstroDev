@@ -1,6 +1,6 @@
 # AstroDev — Complete Backend API Inventory
 
-> **Last Verified**: `2026-12-11` | **Commit**: `bad373dbb7d161c8eebf09e6ac65fe0ef7e57bb4` (+ uncommitted local Phase 2A.1 schema/migration/test additions)
+> **Last Verified**: `2026-12-15` | **Commit Baseline**: `d41f18d` + Phase 2B.2 Wallet, Payments & Refund Safety (`feat/phase-2b2-wallet-payments`)
 > **Base Path**: `/api/v1` | **WebSocket Namespace**: `/consultations`
 > Audited directly against `apps/api/src/modules/`, `apps/api/src/websocket/`, `apps/api/src/integrations/`, `apps/web/src/`, `apps/admin/src/`, `packages/validations/`, and `apps/api/src/*.spec.ts`.
 > *(Framework-generated Swagger documentation routes at `/api/docs` are excluded from all counts.)*
@@ -21,19 +21,19 @@
 
 | Category | Count | Notes & Reconciliation |
 |---|---:|---|
-| **Total Existing REST Endpoints** | **56** | `14 + 36 + 0 + 2 + 4 = 56` across 11 active NestJS modules |
-| **Fully implemented** | **14** | Production-aligned logic + connected to frontend |
-| **Partially implemented** | **36** | Remaining functional, validation, IDOR, concurrency, caching, or contract gaps |
+| **Total Existing REST Endpoints** | **59** | `56` baseline + **3** Phase 2B.2 routes (`GET /wallet/auto-recharge`, `PUT /wallet/auto-recharge`, `GET /admin/refunds`) across 11 active NestJS modules |
+| **Implemented (`Non-External` Core + Phase 2A.3–2B.2 Connected)** | **17+** | Includes newly wired `GET`/`PUT /wallet/auto-recharge`, `GET /admin/refunds`, and hardened auth/booking/wallet flows (exact granular re-audit continues through Phase 2C) |
+| **Remaining Partially Implemented / External Provider Dependent** | **40** | Includes external provider endpoints (`otp/request`, `payments/recharge/initiate`, `payments/recharge/verify`, `payments/webhooks/:provider`, `consultations/:id/media-token`, `admin/refunds` `SOURCE_GATEWAY` path) awaiting live third-party sandbox/production keys |
 | **Mock implementation** | **0** | Backend REST controllers contain 0 pure mock routes |
-| **Implemented but not connected** | **2** | `POST /api/v1/auth/refresh`, `GET /api/v1/bookings/:id` |
-| **External provider dependent** | **4** | `POST /api/v1/auth/otp/request`, `POST /api/v1/payments/recharge/initiate`, `POST /api/v1/payments/recharge/verify`, `POST /api/v1/consultations/:id/media-token` *(plus secondary gateway/storage dependencies on webhooks, refunds, and PDF storage)* |
-| **Missing REST Endpoints** | **42** | Required across customer web, astrologer panel, and admin portal |
+| **Implemented but not connected** | **1** | `GET /api/v1/bookings/:id` (`POST /auth/refresh` and `GET`/`PUT /wallet/auto-recharge` and `GET /admin/refunds` are now connected) |
+| **External provider dependent** | **4+** | `POST /api/v1/auth/otp/request`, `POST /api/v1/payments/recharge/initiate`, `POST /api/v1/payments/recharge/verify`, `POST /api/v1/consultations/:id/media-token` *(plus `POST /payments/webhooks/:provider`, `POST /admin/refunds` `SOURCE_GATEWAY`, and PDF object storage)* |
+| **Missing REST Endpoints** | **39** | Reduced from `42` after implementing `#3 GET /wallet/auto-recharge`, `#4 PUT /wallet/auto-recharge`, and `#30 GET /admin/refunds` in Phase 2B.2 |
 | **Implemented WebSocket Events (`/consultations`)** | **4** | Client handlers: `session:join`, `session:message`, `session:typing`, `session:reconnect` *(emitting 5 server payloads)* |
 | **Missing WebSocket Events** | **2** | `session:tick`, `session:end` |
 
 ---
 
-## 2. Existing REST Endpoints Inventory (`56` Endpoints)
+## 2. Existing REST Endpoints Inventory (`59` Endpoints)
 
 ### 2.1 Health (`1` Endpoint)
 
@@ -101,17 +101,19 @@ Controller: `apps/api/src/modules/bookings/bookings.module.ts` (`BookingsControl
 
 ---
 
-### 2.6 Wallet & Payments (`5` Endpoints)
+### 2.6 Wallet & Payments (`7` Endpoints)
 
 Controller: `apps/api/src/modules/wallet/wallet.module.ts` (`WalletController`) | Service: `apps/api/src/modules/wallet/wallet.service.ts`
 
 | Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `GET` | `/api/v1/wallet` | `wallet.module.ts` (`getSummary`) | `wallet.service.ts` (`getWalletSummary`) | `JwtAuthGuard` | Owner (`user.sub`) | None | `Wallet`, `WalletTransaction` | `wallet/page.tsx`, `dashboard/page.tsx` | `api.spec.ts` (401/200 auth guard) | **Fully implemented** | Upserts wallet cleanly and computes `availablePaise = max(0, balance - locked)`. |
-| `GET` | `/api/v1/wallet/transactions` | `wallet.module.ts` (`listTransactions`) | `wallet.service.ts` (`listTransactions`) | `JwtAuthGuard` | Owner (`user.sub`) | Query `page`, `limit` | `WalletTransaction` | `apps/web/src/app/wallet/page.tsx` | None | **Partially implemented** | Missing server-side `type` / direction (`CREDIT`/`DEBIT`/`REFUND`) query filters (`wallet/page.tsx` filters current page client-side only). |
-| `POST` | `/api/v1/payments/recharge/initiate` | `wallet.module.ts` (`initiateRecharge`) | `wallet.service.ts` (`initiateRecharge`) | `JwtAuthGuard` | Owner (`user.sub`) | `initiateRechargeSchema` | `Payment` (`PaymentGatewayProvider`) | `wallet/page.tsx`, `consultation/[id]/page.tsx` | None (unit test seeds `Payment` directly) | **External provider dependent** | Only Razorpay order API + dev sandbox supported; hardcodes `VEDIC150`/`WELCOME100` ignoring DB `PromoCode` table & pack bonuses; `apps/web` expects sandbox hints missing in Razorpay/non-sandbox responses. |
-| `POST` | `/api/v1/payments/recharge/verify` | `wallet.module.ts` (`verifyRecharge`) | `wallet.service.ts` (`verifyAndCaptureRecharge`) | `JwtAuthGuard` | Owner (`user.sub`) | `verifyPaymentSchema` | `Payment`, `Wallet`, `WalletTransaction`, BullMQ `reconciliationQueue` | `wallet/page.tsx`, `consultation/[id]/page.tsx` | `booking-wallet.spec.ts` (concurrent webhook race) | **External provider dependent** | Verifies HMAC locally only without querying gateway payment capture status/amount; BullMQ reconciliation consumer logs only. |
-| `POST` | `/api/v1/payments/webhooks/:provider` | `wallet.module.ts` (`handleWebhook`) | `wallet.service.ts` (`processWebhook`) | `@Public()` | Gateway raw-body HMAC | None (raw body required + `eventId`) | `PaymentWebhookEvent`, `Payment`, `Wallet`, `WalletTransaction` | External gateway webhook | `api.spec.ts` (rawBody HMAC), `booking-wallet.spec.ts` (concurrency + replay) | **Partially implemented** | Expects custom `{ eventId, eventType, gatewayOrderId, gatewayPaymentId }` rather than real Razorpay (`payload.payment.entity`) or Stripe shapes; ignores `payment.failed` and `refund.*`. |
+| `GET` | `/api/v1/wallet` | `wallet.module.ts` (`getSummary`) | `wallet.service.ts` (`getWalletSummary`) | `JwtAuthGuard` | Owner (`user.sub`) | None | `Wallet`, `WalletTransaction`, `PlatformSetting`, `PromoCode` | `wallet/page.tsx`, `dashboard/page.tsx` | `api.spec.ts`, `wallet-payments.spec.ts` | **Fully implemented** | Returns live balance/locked/available + DB `policy` (`minRechargeInr` + active `PromoCode`s). |
+| `GET` | `/api/v1/wallet/transactions` | `wallet.module.ts` (`listTransactions`) | `wallet.service.ts` (`listTransactions`) | `JwtAuthGuard` | Owner (`user.sub`) | `walletTransactionsQuerySchema` (`page`, `limit`, `filter`, `type`) | `WalletTransaction` | `apps/web/src/app/wallet/page.tsx` | `wallet-payments.spec.ts` | **Fully implemented** | Supports paginated `ALL`/`CREDIT`/`DEBIT`/`REFUND` and explicit `type` filtering. |
+| `GET` | `/api/v1/wallet/auto-recharge` | `wallet.module.ts` (`getAutoRecharge`) | `wallet.service.ts` (`getAutoRechargeConfig`) | `JwtAuthGuard` | Owner (`user.sub`) | None | `AutoRechargeConfig`, `PlatformSetting` | `apps/web/src/app/wallet/page.tsx` | `wallet-payments.spec.ts` | **Implemented (Preferences Only)** | Returns persisted preference + `executionAvailable: false, executionStatus: 'PREFERENCE_ONLY_UNCONFIGURED'` (no recurring mandate auto-charge active). |
+| `PUT` | `/api/v1/wallet/auto-recharge` | `wallet.module.ts` (`updateAutoRecharge`) | `wallet.service.ts` (`updateAutoRechargeConfig`) | `JwtAuthGuard` | Owner (`user.sub`) | `autoRechargeConfigSchema` | `AutoRechargeConfig`, `PlatformSetting` | `apps/web/src/app/wallet/page.tsx` | `wallet-payments.spec.ts` | **Implemented (Preferences Only)** | Validates `topupInr >= minRechargeInr`; stores exact paise atomically; off-session debit disabled until recurring mandate setup. |
+| `POST` | `/api/v1/payments/recharge/initiate` | `wallet.module.ts` (`initiateRecharge`) | `wallet.service.ts` (`initiateRecharge`) | `JwtAuthGuard` | Owner (`user.sub`) | `initiateRechargeSchema` | `Payment` (`promoCode`), `PlatformSetting`, `PromoCode` (`PaymentGatewayProvider`) | `wallet/page.tsx`, `consultation/[id]/page.tsx` | `wallet-payments.spec.ts`, `wallet-payments.pg.spec.ts` | **External provider dependent** *(DB/promo policy wired & sandbox tested)* | Reads `PlatformSetting.minRechargeInr` & DB `PromoCode` rules (`maxRedemptions`, per-user duplicate check); awaits live Razorpay keys for live production verification. |
+| `POST` | `/api/v1/payments/recharge/verify` | `wallet.module.ts` (`verifyRecharge`) | `wallet.service.ts` (`verifyAndCaptureRecharge`) | `JwtAuthGuard` | Owner (`user.sub`) | `verifyPaymentSchema` | `Payment`, `Wallet`, `WalletTransaction`, BullMQ `reconciliationQueue` | `wallet/page.tsx`, `consultation/[id]/page.tsx` | `booking-wallet.spec.ts`, `wallet-payments.spec.ts`, `wallet-payments.pg.spec.ts` | **External provider dependent** *(Mocked-gateway & PG concurrency verified)* | Verifies HMAC + calls Razorpay `GET /v1/payments/:id` (`captured`, `order_id`, `amount`, `currency`), guards duplicate `gatewayPaymentId`; BullMQ consumer still logs only. |
+| `POST` | `/api/v1/payments/webhooks/:provider` | `wallet.module.ts` (`handleWebhook`) | `wallet.service.ts` (`processWebhook`) | `@Public()` | Raw-body HMAC | Native Razorpay + provider guard (`razorpay` only) | `PaymentWebhookEvent`, `Payment`, `Refund`, `Wallet`, `WalletTransaction` | External gateway webhook | `api.spec.ts`, `booking-wallet.spec.ts`, `wallet-payments.spec.ts`, `wallet-payments.pg.spec.ts` | **External provider dependent** *(Sandbox & PG verified)* | Parses native Razorpay `payment.captured`, `payment.failed`, `refund.*` with out-of-order protection (`stripe` explicitly rejected as unsupported); awaits live Razorpay delivery check. |
 
 ---
 
@@ -144,7 +146,7 @@ Controller: `apps/api/src/modules/astrology/astrology.module.ts` (`AstrologyCont
 | `POST` | `/api/v1/astrology/love-compatibility` | `astrology.module.ts` (`loveCompatibility`) | `astrology.service.ts` (`loveCompatibility`) | `@Public()` | Public | `loveCalculatorSchema` | None | `apps/web/src/app/love-calculator/page.tsx` | `packages/utils` (`vedic-engine.test.ts`) | **Fully implemented** | Clean deterministic computation + Zod schema + frontend consumer match. |
 | `POST` | `/api/v1/astrology/calculators/:slug` | `astrology.module.ts` (`calculator`) | `astrology.service.ts` (`runCalculator`) | `@Public()` | Public | `birthDetailsSchema` | None | `apps/web/src/app/calculators/page.tsx` | None | **Partially implemented** | Ignores `:slug` completely (returns identical generic chart blob across all 9 UI calculators; lacks Gemstone/Ratna recommendation rules). |
 | `POST` | `/api/v1/astrology/tarot` | `astrology.module.ts` (`createTarot`) | `astrology.service.ts` (`createTarotReading`) | `JwtAuthGuard` | Owner (`user.sub`) | `tarotOrderSchema` | `TarotOrder` | `apps/web/src/app/tarot/page.tsx` | None | **Partially implemented** | Deterministic string-length sort over 8 cards; `CELTIC_CROSS` returns 5 cards while UI draws 6; hardcodes `amountPaise: 0`; missing `GET /astrology/tarot` (`tarot/page.tsx` uses `localStorage`). |
-| `POST` | `/api/v1/astrology/pooja` | `astrology.module.ts` (`createPooja`) | `astrology.service.ts` (`createPoojaOrder`) | `JwtAuthGuard` | Owner (`user.sub`) | `poojaOrderSchema` | `Service`, `PoojaOrder`, `Wallet`, `WalletTransaction` | `apps/web/src/app/pooja/page.tsx` | None *(uncommitted `schema-migration.spec.ts` verifies 6 seeded poojas)* | **Partially implemented** | Missing `idempotencyKey` input/service check (double-submit creates duplicate orders & double-debits — Phase 2A.1 schema added nullable `PoojaOrder.idempotencyKey` locally but service/validator do not wire it yet); missing `GET /astrology/pooja` (`pooja/page.tsx` uses `localStorage`); uncommitted `seed.ts` sets `navagraha-shanti-pooja` `310000` vs web fallback `710000`. |
+| `POST` | `/api/v1/astrology/pooja` | `astrology.module.ts` (`createPooja`) | `astrology.service.ts` (`createPoojaOrder`) | `JwtAuthGuard` | Owner (`user.sub`) | `poojaOrderSchema` | `Service`, `PoojaOrder`, `Wallet`, `WalletTransaction` | `apps/web/src/app/pooja/page.tsx` | `schema-migration.spec.ts`, `wallet-payments.spec.ts`, `wallet-payments.pg.spec.ts` | **Partially implemented** | **Phase 2B.2 fixed**: persists & enforces `PoojaOrder.idempotencyKey`, rejects parameter mismatch (`409`), rolls back debit atomically, and aligns `navagraha-shanti-pooja` fallback price (`310000`). **Remaining**: `GET /astrology/pooja` history route (`pooja/page.tsx` still reads `localStorage` order list). |
 
 ---
 
@@ -172,7 +174,7 @@ Controller: `apps/api/src/modules/astrologer-panel/astrologer-panel.module.ts` (
 
 ---
 
-### 2.11 Admin Portal (`7` Endpoints)
+### 2.11 Admin Portal (`8` Endpoints)
 
 Controller: `apps/api/src/modules/admin/admin.module.ts` (`AdminController`, inline Prisma)
 
@@ -182,7 +184,8 @@ Controller: `apps/api/src/modules/admin/admin.module.ts` (`AdminController`, inl
 | `GET` | `/api/v1/admin/customers` | `admin.module.ts` (`listCustomers`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | Query `page`, `limit` (`normalizePagination`) | `User`, `Role`, `Wallet` | `admin/customers/page.tsx`, `admin/wallets/page.tsx` | None | **Partially implemented** | Missing server-side `search`, `role`, and `status` (`isActive`) filters (`admin/customers` filters current page only). |
 | `GET` | `/api/v1/admin/bookings` | `admin.module.ts` (`listBookings`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | None | `Booking`, `User`, `Service`, `Astrologer`, `ConsultationSession` | `admin/bookings/page.tsx`, `admin/consultations/page.tsx`, `admin/reports/page.tsx` | None | **Partially implemented** | Hardcoded `take: 50`; missing pagination (`page`, `limit`), `status`, `format`, and `search` filters. |
 | `GET` | `/api/v1/admin/payments` | `admin.module.ts` (`listPayments`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | None | `Payment`, `User`, `Refund` | `admin/payments/page.tsx`, `admin/refunds/page.tsx` | None | **Partially implemented** | Hardcoded `take: 50`; missing pagination (`page`, `limit`), `status`, and `search` filters. |
-| `POST` | `/api/v1/admin/refunds` | `admin.module.ts` (`processRefund`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | `processRefundSchema` | `Payment` (locked), `Refund`, `Wallet`, `WalletTransaction`, `AdminAuditLog` | `admin/refunds/page.tsx` | `booking-wallet.spec.ts` (partial refund cap + idempotency) | **Partially implemented** | Credits internal wallet only (no external Razorpay/Stripe refund API call); `idempotencyKey` optional & Phase 2A.1 `Refund.idempotencyKey` / `refundTarget` DB fields not wired by controller yet; audit log omits `beforeJson` and `ipAddress`. |
+| `GET` | `/api/v1/admin/refunds` | `admin.module.ts` (`listRefunds`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | `adminRefundsQuerySchema` | `Refund`, `Payment`, `User` | `admin/refunds/page.tsx` | `wallet-payments.spec.ts`, `wallet-payments.pg.spec.ts` | **Fully implemented** | Server-paginated & filtered by `status`, `paymentId`, and `refundTarget`. |
+| `POST` | `/api/v1/admin/refunds` | `admin.module.ts` (`processRefund`) | Inline Prisma + `PaymentGatewayProvider` | `JwtAuthGuard` | `@Roles(ADMIN)` | `processRefundSchema` | `Payment` (locked), `Refund`, `Wallet`, `WalletTransaction`, `AdminAuditLog` | `admin/refunds/page.tsx` | `booking-wallet.spec.ts`, `wallet-payments.spec.ts`, `wallet-payments.pg.spec.ts` | **Partially implemented** *(WALLET implemented; `SOURCE_GATEWAY` awaiting live Razorpay keys)* | Supports `RefundTarget.WALLET` & `SOURCE_GATEWAY` (`POST /v1/payments/:id/refund` pending/processed/failed without wallet double-credit) + `Refund.idempotencyKey` + `beforeJson`; `ipAddress` logging & live Razorpay test remain. |
 | `POST` | `/api/v1/admin/services` | `admin.module.ts` (`upsertService`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | `upsertServiceSchema` | `Service`, `AdminAuditLog` | `admin/services/page.tsx` | None | **Partially implemented** | **Cache Bug**: does not invalidate Redis `services:list:*`; audit log omits `beforeJson` & `ipAddress`. |
 | `PATCH` | `/api/v1/admin/services/:id/toggle` | `admin.module.ts` (`toggleService`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | None | `Service`, `AdminAuditLog` | `admin/services/page.tsx` | None | **Partially implemented** | **Cache + UI Bug**: does not invalidate Redis `services:list:*`; admin portal refreshes via public `GET /services`, hiding deactivated services; audit log omits `ipAddress`. |
 
@@ -203,12 +206,14 @@ Namespace: `/consultations` | Handshake Auth: JWT verified from `handshake.auth.
 
 ---
 
-## 4. Complete List of Missing REST Endpoints (`42` Endpoints)
+## 4. Remaining Missing REST Endpoints (`39` Endpoints)
+
+*(Implemented in Phase 2B.2 and moved to Section 2 above: `GET /api/v1/wallet/auto-recharge`, `PUT /api/v1/wallet/auto-recharge`, `GET /api/v1/admin/refunds`.)*
 
 1. `GET /api/v1/platform/config` — Public platform configuration (`maintenanceMode`, `maintenanceBanner`, `minRechargeInr`, `freeTrialEnabled`, recharge packs & promo rules).
 2. `PATCH /api/v1/users/me/notifications/read-all` — Mark all authenticated user notifications as read.
-3. `GET /api/v1/wallet/auto-recharge` — Fetch user auto-recharge configuration (`AutoRechargeConfig` added locally in Phase 2A.1 schema).
-4. `PUT /api/v1/wallet/auto-recharge` — Save/update user auto-recharge configuration.
+3. ~~`GET /api/v1/wallet/auto-recharge`~~ *(Implemented in Phase 2B.2 — see Section 2.6).*
+4. ~~`PUT /api/v1/wallet/auto-recharge`~~ *(Implemented in Phase 2B.2 — see Section 2.6).*
 5. `POST /api/v1/support/tickets` — Submit customer support ticket (`SupportTicket` added locally in Phase 2A.1 schema).
 6. `GET /api/v1/support/tickets` — List authenticated customer's support tickets.
 7. `GET /api/v1/admin/tickets` — List & filter all support tickets (`ADMIN`).
@@ -234,7 +239,7 @@ Namespace: `/consultations` | Handshake Auth: JWT verified from `handshake.auth.
 27. `PATCH /api/v1/admin/consultations/:id/moderation` — Attach moderator note & safety flag to session (`isFlagged`/`moderatorNote` added locally in Phase 2A.1 schema).
 28. `POST /api/v1/admin/wallets/:userId/adjust` — Atomic `ADMIN_ADJUSTMENT` credit or debit.
 29. `GET /api/v1/admin/wallets/adjustments` — Paginated `ADMIN_ADJUSTMENT` ledger history.
-30. `GET /api/v1/admin/refunds` — Paginated refunds ledger.
+30. ~~`GET /api/v1/admin/refunds`~~ *(Implemented in Phase 2B.2 — see Section 2.11).*
 31. `GET /api/v1/admin/reviews` — List all reviews including `FLAGGED` and `HIDDEN`.
 32. `PATCH /api/v1/admin/reviews/:id/moderation` — Approve / flag / hide review & recalculate `Astrologer.ratingAvg`.
 33. `GET /api/v1/admin/notifications/broadcasts` — List platform notification broadcasts (`NotificationBroadcast` added locally in Phase 2A.1 schema).

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import PDFDocument from 'pdfkit';
 import * as crypto from 'crypto';
@@ -250,34 +250,98 @@ export class AstrologyService {
       throw new NotFoundException({ code: 'POOJA_NOT_FOUND', message: 'Selected Vedic Pooja not found' });
     }
 
-    const orderRef = crypto.randomUUID();
-    return this.prisma.$transaction(async (tx) => {
-      const order = await tx.poojaOrder.create({
-        data: {
-          userId,
-          serviceId: service.id,
-          sankalpName: input.sankalpName,
-          gotra: input.gotra,
-          preferredDate: input.preferredDate,
-          specialIntention: input.specialIntention,
-          amountPaise: service.pricePaise,
-          status: 'CONFIRMED',
-        },
-        include: { service: true },
-      });
+    const assertMatchesOrder = (existing: {
+      userId: string;
+      serviceId: string;
+      sankalpName: string;
+      preferredDate: string;
+      amountPaise: number;
+      gotra?: string | null;
+      specialIntention?: string | null;
+      deliveryAddress?: string | null;
+    }) => {
+      if (
+        existing.userId !== userId ||
+        existing.serviceId !== service.id ||
+        existing.sankalpName !== input.sankalpName ||
+        existing.preferredDate !== input.preferredDate ||
+        existing.amountPaise !== service.pricePaise ||
+        (existing.gotra ?? null) !== (input.gotra ?? null) ||
+        (existing.specialIntention ?? null) !== (input.specialIntention ?? null) ||
+        (existing.deliveryAddress ?? null) !== (input.deliveryAddress ?? null)
+      ) {
+        throw new ConflictException({
+          code: 'IDEMPOTENCY_KEY_CONFLICT',
+          message: 'Idempotency key already used for a different Pooja order.',
+        });
+      }
+    };
 
-      await this.walletService.debitWalletInTx(
-        tx,
-        userId,
-        service.pricePaise,
-        WalletTransactionType.POOJA_DEBIT,
-        'POOJA_ORDER',
-        order.id,
-        `Vedic Anushthan: ${service.name}`,
-        `pooja_${orderRef}`,
-      );
-
-      return order;
+    const existingPre = await this.prisma.poojaOrder.findUnique({
+      where: { idempotencyKey: input.idempotencyKey },
+      include: { service: true },
     });
+    if (existingPre) {
+      assertMatchesOrder(existingPre);
+      return existingPre;
+    }
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const existingInTx = await tx.poojaOrder.findUnique({
+          where: { idempotencyKey: input.idempotencyKey },
+          include: { service: true },
+        });
+        if (existingInTx) {
+          assertMatchesOrder(existingInTx);
+          return existingInTx;
+        }
+
+        const order = await tx.poojaOrder.create({
+          data: {
+            userId,
+            serviceId: service.id,
+            sankalpName: input.sankalpName,
+            gotra: input.gotra,
+            preferredDate: input.preferredDate,
+            specialIntention: input.specialIntention,
+            deliveryAddress: input.deliveryAddress,
+            amountPaise: service.pricePaise,
+            status: 'CONFIRMED',
+            idempotencyKey: input.idempotencyKey,
+          },
+          include: { service: true },
+        });
+
+        await this.walletService.debitWalletInTx(
+          tx,
+          userId,
+          service.pricePaise,
+          WalletTransactionType.POOJA_DEBIT,
+          'POOJA_ORDER',
+          order.id,
+          `Vedic Anushthan: ${service.name}`,
+          `pooja_${order.id}`,
+        );
+
+        return order;
+      });
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? (err as { code?: unknown }).code
+          : undefined;
+      if (code === 'P2002') {
+        const concurrent = await this.prisma.poojaOrder.findUnique({
+          where: { idempotencyKey: input.idempotencyKey },
+          include: { service: true },
+        });
+        if (concurrent) {
+          assertMatchesOrder(concurrent);
+          return concurrent;
+        }
+      }
+      throw err;
+    }
   }
 }

@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Badge,
   Button,
@@ -16,25 +16,32 @@ import {
   Tabs,
   useToast,
 } from '@astrodev/ui';
+import type { AutoRechargeConfigUpdateRequest } from '@astrodev/types';
 import { formatInrFromPaise, formatIstDateTime } from '@astrodev/utils';
-import { initiateRechargeSchema } from '@astrodev/validations';
+import { autoRechargeConfigSchema, initiateRechargeSchema } from '@astrodev/validations';
 import { PublicShell } from '@/components/layout/PublicShell';
 import { apiRequest } from '@/lib/api';
+import { openRazorpayCheckout } from '@/lib/razorpay';
 import {
+  computePromoBonusPreviewPaise,
+  FALLBACK_WALLET_POLICY,
+  isSandboxCheckoutOrder,
+  type InitiatedPaymentMetadata,
+} from '@/lib/wallet-helpers';
+import {
+  fetchAutoRechargeConfig,
   fetchWalletSummary,
   fetchWalletTransactions,
-  getAutoRechargeConfig,
-  saveAutoRechargeConfig,
-  type AutoRechargeConfig,
+  updateAutoRechargeConfig,
 } from '@/services/sanctuary.service';
 import { useAuthStore } from '@/store/auth.store';
 
 const PACKS = [
-  { amount: 99, bonus: '+₹10 Bonus', tag: 'Quick Intro' },
-  { amount: 199, bonus: '+₹30 Bonus', tag: '10 mins chat' },
-  { amount: 499, bonus: '+₹150 Bonus (VEDIC150)', tag: 'Most Popular', featured: true },
-  { amount: 999, bonus: '+₹250 Bonus', tag: 'Best Value' },
-  { amount: 1999, bonus: '+₹600 Bonus', tag: 'Anushthan Ready' },
+  { amount: 199, tag: '10 mins chat' },
+  { amount: 499, tag: 'Most Popular', featured: true },
+  { amount: 999, tag: 'Extended reading' },
+  { amount: 1999, tag: 'Anushthan Ready' },
+  { amount: 4999, tag: 'Annual Sankalp' },
 ];
 
 interface InitiatedOrder {
@@ -43,13 +50,7 @@ interface InitiatedOrder {
   provider: string;
   amountPaise: number;
   bonusPaise: number;
-  metadata?: {
-    checkoutConfig?: {
-      mode?: string;
-      devSignatureHint?: string;
-      sampleGatewayPaymentId?: string;
-    };
-  };
+  metadata?: InitiatedPaymentMetadata;
 }
 
 export default function WalletPage() {
@@ -77,16 +78,18 @@ export default function WalletPage() {
 
   // Auto-recharge modal state
   const [autoModalOpen, setAutoModalOpen] = useState(false);
-  const [autoConfig, setAutoConfig] = useState<AutoRechargeConfig>({
+  const [autoError, setAutoError] = useState<string | null>(null);
+  const [autoConfig, setAutoConfig] = useState<AutoRechargeConfigUpdateRequest>({
     enabled: false,
     thresholdInr: 100,
     topupInr: 499,
     paymentMethod: 'UPI',
   });
+  const attemptIdemKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    setAutoConfig(getAutoRechargeConfig());
-  }, []);
+    attemptIdemKeyRef.current = null;
+  }, [selectedAmount, promoCode, paymentMethod]);
 
   const walletQuery = useQuery({
     queryKey: ['wallet-summary'],
@@ -95,9 +98,48 @@ export default function WalletPage() {
   });
 
   const txQuery = useQuery({
-    queryKey: ['wallet-transactions', txPage],
-    queryFn: () => fetchWalletTransactions(accessToken!, txPage, 10),
+    queryKey: ['wallet-transactions', txPage, txFilter],
+    queryFn: () => fetchWalletTransactions(accessToken!, txPage, 10, txFilter),
     enabled: Boolean(accessToken),
+  });
+
+  const autoRechargeQuery = useQuery({
+    queryKey: ['wallet-auto-recharge'],
+    queryFn: () => fetchAutoRechargeConfig(accessToken!),
+    enabled: Boolean(accessToken),
+  });
+
+  useEffect(() => {
+    if (autoRechargeQuery.data) {
+      setAutoConfig({
+        enabled: autoRechargeQuery.data.enabled,
+        thresholdInr: autoRechargeQuery.data.thresholdInr,
+        topupInr: autoRechargeQuery.data.topupInr,
+        paymentMethod: autoRechargeQuery.data.paymentMethod,
+      });
+    }
+  }, [autoRechargeQuery.data]);
+
+  const policy = walletQuery.data?.policy ?? FALLBACK_WALLET_POLICY;
+  const previewBonusPaise = useMemo(
+    () => computePromoBonusPreviewPaise(selectedAmount, promoCode, policy.activePromos),
+    [selectedAmount, promoCode, policy.activePromos],
+  );
+
+  const saveAutoRechargeMutation = useMutation({
+    mutationFn: (payload: AutoRechargeConfigUpdateRequest) =>
+      updateAutoRechargeConfig(accessToken!, payload),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(['wallet-auto-recharge'], saved);
+      setAutoError(null);
+      setAutoModalOpen(false);
+      toast.success('Auto-recharge preference saved.');
+    },
+    onError: (err) => {
+      const msg = err instanceof Error ? err.message : 'Unable to save auto-recharge preference.';
+      setAutoError(msg);
+      toast.error(msg);
+    },
   });
 
   useEffect(() => {
@@ -106,18 +148,33 @@ export default function WalletPage() {
     }
   }, [walletQuery.data?.balancePaise, updateWalletBalance]);
 
-  const rawTxs = useMemo(
+  const filteredTxs = useMemo(
     () => txQuery.data?.items ?? walletQuery.data?.recentTransactions ?? [],
     [txQuery.data?.items, walletQuery.data?.recentTransactions],
   );
-  const filteredTxs = useMemo(() => {
-    return rawTxs.filter((tx) => {
-      if (txFilter === 'ALL') return true;
-      if (txFilter === 'REFUND') return tx.type.includes('REFUND');
-      if (txFilter === 'CREDIT') return tx.amountPaise > 0 && !tx.type.includes('REFUND');
-      return tx.amountPaise < 0;
-    });
-  }, [rawTxs, txFilter]);
+
+  async function finalizeVerifiedCapture(payload: {
+    paymentId: string;
+    gatewayOrderId: string;
+    gatewayPaymentId: string;
+    gatewaySignature: string;
+  }) {
+    if (!accessToken) return;
+    const verified = await apiRequest<{ wallet: { balancePaise: number } }>(
+      '/payments/recharge/verify',
+      {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify(payload),
+      },
+    );
+    updateWalletBalance(verified.wallet.balancePaise);
+    attemptIdemKeyRef.current = null;
+    setCheckoutOrder(null);
+    queryClient.invalidateQueries({ queryKey: ['wallet-summary'] });
+    queryClient.invalidateQueries({ queryKey: ['wallet-transactions'] });
+    toast.success('Wallet credited & audited in double-entry passbook!');
+  }
 
   async function handleInitiateRecharge() {
     setErrorMessage(null);
@@ -126,11 +183,20 @@ export default function WalletPage() {
       return;
     }
 
+    if (selectedAmount < policy.minRechargeInr) {
+      setErrorMessage(`Minimum recharge is ₹${policy.minRechargeInr} per platform policy.`);
+      return;
+    }
+
+    if (!attemptIdemKeyRef.current) {
+      attemptIdemKeyRef.current = `web_rcg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+
     const parsed = initiateRechargeSchema.safeParse({
       amountInr: selectedAmount,
       ...(promoCode.trim() ? { promoCode: promoCode.trim() } : {}),
       paymentMethod,
-      idempotencyKey: `web_rcg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      idempotencyKey: attemptIdemKeyRef.current,
     });
 
     if (!parsed.success) {
@@ -145,12 +211,41 @@ export default function WalletPage() {
         token: accessToken,
         body: JSON.stringify(parsed.data),
       });
-      setCheckoutOrder(order);
-      setGwPaymentId(
-        order.metadata?.checkoutConfig?.sampleGatewayPaymentId ?? `pay_gw_${Date.now()}`,
-      );
-      setGwSignature(order.metadata?.checkoutConfig?.devSignatureHint ?? '');
-      toast.info(`Order ${order.gatewayOrderId} initiated.`);
+
+      if (isSandboxCheckoutOrder(order.metadata)) {
+        setCheckoutOrder(order);
+        setGwPaymentId(order.metadata?.checkoutConfig?.sampleGatewayPaymentId ?? '');
+        setGwSignature(order.metadata?.checkoutConfig?.devSignatureHint ?? '');
+        toast.info(`Development sandbox order ${order.gatewayOrderId} ready.`);
+        return;
+      }
+
+      const keyId = order.metadata?.checkoutConfig?.keyId;
+      if (!keyId) {
+        throw new Error('Gateway checkout key is unavailable.');
+      }
+
+      const rzpPayload = await openRazorpayCheckout({
+        key: keyId,
+        amount: order.amountPaise,
+        currency: 'INR',
+        name: 'AstroDev Sanctuary',
+        description: 'Vedic Dakshina Wallet Recharge',
+        order_id: order.gatewayOrderId,
+        prefill: {
+          name: user?.fullName,
+          email: user?.email ?? undefined,
+          contact: user?.phone ?? undefined,
+        },
+        theme: { color: '#f08a2c' },
+      });
+
+      await finalizeVerifiedCapture({
+        paymentId: order.id,
+        gatewayOrderId: rzpPayload.razorpay_order_id || order.gatewayOrderId,
+        gatewayPaymentId: rzpPayload.razorpay_payment_id,
+        gatewaySignature: rzpPayload.razorpay_signature,
+      });
     } catch (err) {
       const msg = (err as Error).message;
       setErrorMessage(msg);
@@ -165,24 +260,12 @@ export default function WalletPage() {
     if (!checkoutOrder || !accessToken) return;
     setVerifying(true);
     try {
-      const verified = await apiRequest<{ wallet: { balancePaise: number } }>(
-        '/payments/recharge/verify',
-        {
-          method: 'POST',
-          token: accessToken,
-          body: JSON.stringify({
-            paymentId: checkoutOrder.id,
-            gatewayOrderId: checkoutOrder.gatewayOrderId,
-            gatewayPaymentId: gwPaymentId.trim(),
-            gatewaySignature: gwSignature.trim(),
-          }),
-        },
-      );
-      updateWalletBalance(verified.wallet.balancePaise);
-      setCheckoutOrder(null);
-      queryClient.invalidateQueries({ queryKey: ['wallet-summary'] });
-      queryClient.invalidateQueries({ queryKey: ['wallet-transactions'] });
-      toast.success('Wallet credited & audited in double-entry passbook!');
+      await finalizeVerifiedCapture({
+        paymentId: checkoutOrder.id,
+        gatewayOrderId: checkoutOrder.gatewayOrderId,
+        gatewayPaymentId: gwPaymentId.trim(),
+        gatewaySignature: gwSignature.trim(),
+      });
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -227,76 +310,85 @@ export default function WalletPage() {
           </div>
         </div>
 
-        {/* Promo Banners */}
+        {/* Dynamic DB-Backed Promo Banners */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="rounded-2xl bg-gradient-to-r from-[#281b0a] to-[#1f1506] border border-[#f08a2c]/50 p-5 flex items-center justify-between gap-4">
-            <div>
-              <span className="text-label-sm text-[#f7ee7a]">NEW SEEKER OFFER</span>
-              <h2 className="font-headline-md text-title text-white mt-1">
-                Get 100% Extra Credits up to ₹200
-              </h2>
-              <p className="text-body-sm text-[#c5b49d] mt-1">Code: WELCOME100 on ₹200+ packs</p>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setPromoCode('WELCOME100');
-                toast.info('Applied WELCOME100 promo code.');
-              }}
+          {policy.activePromos.map((promo, idx) => (
+            <div
+              key={promo.code}
+              className={`rounded-2xl bg-gradient-to-r from-[#281b0a] to-[#1f1506] border ${
+                idx % 2 === 0 ? 'border-[#f08a2c]/50' : 'border-[#f7ee7a]/50'
+              } p-5 flex items-center justify-between gap-4`}
             >
-              Apply
-            </Button>
-          </div>
-          <div className="rounded-2xl bg-gradient-to-r from-[#281b0a] to-[#1f1506] border border-[#f7ee7a]/50 p-5 flex items-center justify-between gap-4">
-            <div>
-              <span className="text-label-sm text-[#5edf7e]">SANCTUARY BONUS</span>
-              <h2 className="font-headline-md text-title text-white mt-1">
-                Flat +₹150 Vedic Credits on ₹499+
-              </h2>
-              <p className="text-body-sm text-[#c5b49d] mt-1">Code: VEDIC150</p>
+              <div>
+                <span
+                  className={`text-label-sm ${idx % 2 === 0 ? 'text-[#f7ee7a]' : 'text-[#5edf7e]'}`}
+                >
+                  VERIFIED PROMO • MIN ₹{Math.ceil(promo.minAmountPaise / 100)}
+                </span>
+                <h2 className="font-headline-md text-title text-white mt-1">
+                  {promo.description || `Code ${promo.code}`}
+                </h2>
+                <p className="text-body-sm text-[#c5b49d] mt-1">Code: {promo.code}</p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setPromoCode(promo.code);
+                  toast.info(`Applied ${promo.code} promo code.`);
+                }}
+              >
+                Apply
+              </Button>
             </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setPromoCode('VEDIC150');
-                toast.info('Applied VEDIC150 promo code.');
-              }}
-            >
-              Apply
-            </Button>
-          </div>
+          ))}
         </div>
 
         {/* Recharge Packs & Payment Method */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           <Card className="lg:col-span-7 space-y-5">
-            <h2 className="font-headline-md text-headline-md text-white">Select Recharge Pack</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-headline-md text-headline-md text-white">Select Recharge Pack</h2>
+              <span className="text-xs text-[#c5b49d]">Min recharge: ₹{policy.minRechargeInr}</span>
+            </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
               {PACKS.map((p) => {
                 const active = selectedAmount === p.amount;
+                const belowMin = p.amount < policy.minRechargeInr;
+                const packBonus = computePromoBonusPreviewPaise(
+                  p.amount,
+                  promoCode,
+                  policy.activePromos,
+                );
                 return (
                   <button
                     key={p.amount}
                     type="button"
+                    disabled={belowMin}
                     onClick={() => {
                       setSelectedAmount(p.amount);
                       setCustomAmount(String(p.amount));
                     }}
                     className={`rounded-2xl p-4 text-left border transition-all ${
-                      active
-                        ? 'bg-[#281b0a] border-[#f7ee7a] shadow-[0_0_16px_rgba(247,238,122,0.2)]'
-                        : 'bg-[#150d01] border-[#3f301d] hover:border-[#f08a2c]/60'
+                      belowMin
+                        ? 'opacity-50 cursor-not-allowed bg-[#150d01] border-[#3f301d]'
+                        : active
+                          ? 'bg-[#281b0a] border-[#f7ee7a] shadow-[0_0_16px_rgba(247,238,122,0.2)]'
+                          : 'bg-[#150d01] border-[#3f301d] hover:border-[#f08a2c]/60'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="font-display text-headline-md text-white">₹{p.amount}</span>
                       {p.featured ? <Badge tone="saffron">Popular</Badge> : null}
                     </div>
-                    <div className="text-label-sm text-[#5edf7e] mt-2">{p.bonus}</div>
+                    <div className="text-label-sm text-[#5edf7e] mt-2">
+                      {belowMin
+                        ? `Min ₹${policy.minRechargeInr}`
+                        : packBonus > 0
+                          ? `+${formatInrFromPaise(packBonus)} Bonus (${promoCode})`
+                          : 'Standard credit'}
+                    </div>
                     <div className="text-xs text-[#c5b49d]">{p.tag}</div>
                   </button>
                 );
@@ -397,8 +489,12 @@ export default function WalletPage() {
                 <span className="text-white font-semibold">₹{selectedAmount}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#c5b49d]">Promo Code</span>
-                <span className="text-[#5edf7e]">{promoCode || 'None'}</span>
+                <span className="text-[#c5b49d]">Estimated Server Bonus</span>
+                <span className="text-[#5edf7e]">
+                  {promoCode
+                    ? `${promoCode} (${previewBonusPaise > 0 ? `+${formatInrFromPaise(previewBonusPaise)}` : 'Check eligibility at checkout'})`
+                    : 'None'}
+                </span>
               </div>
             </div>
 
@@ -427,7 +523,10 @@ export default function WalletPage() {
             </h2>
             <Tabs
               value={txFilter}
-              onChange={setTxFilter}
+              onChange={(nextFilter) => {
+                setTxPage(1);
+                setTxFilter(nextFilter);
+              }}
               items={[
                 { key: 'ALL', label: 'All' },
                 { key: 'CREDIT', label: 'Credits' },
@@ -495,14 +594,18 @@ export default function WalletPage() {
           )}
         </Card>
 
-        {/* Payment Verification Modal */}
+        {/* Development Sandbox Payment Verification Modal (never used in production real gateway flows) */}
         <Modal
           open={Boolean(checkoutOrder)}
           onClose={() => setCheckoutOrder(null)}
-          title="Verify Gateway Checkout"
+          title="Development Sandbox Verification"
         >
           {checkoutOrder ? (
             <form onSubmit={handleVerifyCheckout} className="space-y-4">
+              <div className="rounded-xl bg-[#2a1d0c] border border-[#f08a2c]/50 p-3 text-xs text-[#f7ee7a]">
+                Simulated gateway checkout (<code>ALLOW_DEV_SANDBOX_GATEWAY=true</code>). Production
+                environments verify payments natively via Razorpay Checkout &amp; gateway capture lookup.
+              </div>
               <div className="rounded-xl bg-surface-container-low border border-outline-variant p-4 space-y-1 text-body-sm">
                 <div className="flex justify-between">
                   <span className="text-on-surface-variant">Gateway Order ID</span>
@@ -522,16 +625,16 @@ export default function WalletPage() {
               </div>
 
               <Input
-                label="Gateway Payment ID"
+                label="Sandbox Payment ID"
                 value={gwPaymentId}
                 onChange={(e) => setGwPaymentId(e.target.value)}
                 required
               />
               <Input
-                label="Gateway Signature (HMAC)"
+                label="Sandbox Verification Signature (HMAC)"
                 value={gwSignature}
                 onChange={(e) => setGwSignature(e.target.value)}
-                placeholder="Paste gateway verification signature"
+                placeholder="Sandbox HMAC verification token"
                 required
               />
               <div className="flex justify-end gap-3">
@@ -539,7 +642,7 @@ export default function WalletPage() {
                   Cancel
                 </Button>
                 <Button type="submit" size="sm" isLoading={verifying}>
-                  Verify & Credit Wallet
+                  Verify Sandbox &amp; Credit Wallet
                 </Button>
               </div>
             </form>
@@ -549,12 +652,25 @@ export default function WalletPage() {
         {/* Auto-Recharge Modal */}
         <Modal
           open={autoModalOpen}
-          onClose={() => setAutoModalOpen(false)}
-          title="Configure Auto-Recharge (Preview)"
+          onClose={() => {
+            setAutoError(null);
+            setAutoModalOpen(false);
+          }}
+          title="Configure Auto-Recharge Preferences"
         >
           <div className="space-y-4">
+            <div className="rounded-xl bg-[#191004] border border-[#3f301d] p-3 text-xs text-[#c5b49d]">
+              Status:{' '}
+              <strong className="text-[#f7ee7a]">
+                {autoRechargeQuery.data?.executionAvailable
+                  ? 'Active Recurring Mandate'
+                  : 'Preference Saved Only (Recurring Mandate Inactive)'}
+              </strong>
+              . Automatic card/UPI top-up charges do not execute until a provider-authorized recurring
+              mandate is enabled.
+            </div>
             <label className="flex items-center justify-between p-3 rounded-xl bg-surface-container-low border border-outline-variant cursor-pointer">
-              <span className="text-body-sm font-semibold text-white">Enable Low-Balance Guard</span>
+              <span className="text-body-sm font-semibold text-white">Enable Low-Balance Preference</span>
               <input
                 type="checkbox"
                 checked={autoConfig.enabled}
@@ -565,26 +681,64 @@ export default function WalletPage() {
               label="Trigger Threshold (₹)"
               type="number"
               min={50}
+              max={10000}
               value={autoConfig.thresholdInr}
               onChange={(e) => setAutoConfig((c) => ({ ...c, thresholdInr: Number(e.target.value) }))}
             />
             <Input
-              label="Auto Top-up Pack (₹)"
+              label={`Auto Top-up Pack (₹, min ₹${policy.minRechargeInr})`}
               type="number"
-              min={100}
+              min={policy.minRechargeInr}
+              max={100000}
               value={autoConfig.topupInr}
               onChange={(e) => setAutoConfig((c) => ({ ...c, topupInr: Number(e.target.value) }))}
             />
+            <div className="space-y-1.5">
+              <span className="text-label-md text-on-surface font-semibold">Preferred Method</span>
+              <div className="grid grid-cols-2 gap-2">
+                {(['UPI', 'CARD'] as const).map((method) => (
+                  <button
+                    key={method}
+                    type="button"
+                    onClick={() => setAutoConfig((c) => ({ ...c, paymentMethod: method }))}
+                    className={`rounded-xl py-2 px-3 border text-xs font-semibold ${
+                      autoConfig.paymentMethod === method
+                        ? 'bg-[#281b0a] border-[#f7ee7a] text-white'
+                        : 'bg-[#150d01] border-[#3f301d] text-[#c5b49d]'
+                    }`}
+                  >
+                    {method}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {autoError ? (
+              <div className="rounded-xl bg-error-container/60 border border-error/40 p-2.5 text-xs text-on-error-container">
+                {autoError}
+              </div>
+            ) : null}
             <div className="flex justify-end gap-3">
               <Button variant="outline" size="sm" onClick={() => setAutoModalOpen(false)}>
                 Cancel
               </Button>
               <Button
                 size="sm"
+                isLoading={saveAutoRechargeMutation.isPending}
                 onClick={() => {
-                  saveAutoRechargeConfig(autoConfig);
-                  setAutoModalOpen(false);
-                  toast.success('Auto-recharge preference saved.');
+                  if (!accessToken) {
+                    setAutoError('Sign in first to save auto-recharge preferences.');
+                    return;
+                  }
+                  const parsed = autoRechargeConfigSchema.safeParse(autoConfig);
+                  if (!parsed.success) {
+                    setAutoError(parsed.error.issues[0]?.message ?? 'Invalid auto-recharge values.');
+                    return;
+                  }
+                  if (parsed.data.topupInr < policy.minRechargeInr) {
+                    setAutoError(`Auto top-up pack must be at least ₹${policy.minRechargeInr}.`);
+                    return;
+                  }
+                  saveAutoRechargeMutation.mutate(parsed.data);
                 }}
               >
                 Save Preference
