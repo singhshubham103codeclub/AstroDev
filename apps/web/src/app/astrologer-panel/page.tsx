@@ -990,10 +990,12 @@ export default function AstrologerPanelPage() {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {pagedBookings.map((booking) => {
                   const remedies = extractRemediesList(booking.session?.remediesJson);
-                  const joinHref =
-                    booking.format === 'CHAT'
-                      ? `/consultation/${booking.id}`
-                      : `/consultation/${booking.id}/call?mode=${booking.format}`;
+                  const canonicalSessionId = booking.session?.id ?? null;
+                  const joinHref = canonicalSessionId
+                    ? booking.format === 'CHAT'
+                      ? `/consultation/${canonicalSessionId}`
+                      : `/consultation/${canonicalSessionId}/call?mode=${booking.format}`
+                    : null;
                   return (
                     <Card key={booking.id} className="space-y-4 flex flex-col justify-between">
                       <div className="space-y-3">
@@ -1092,21 +1094,31 @@ export default function AstrologerPanelPage() {
                         </div>
 
                         {['CONFIRMED', 'LIVE', 'RESCHEDULED'].includes(booking.effectiveStatus) ? (
-                          <Link href={joinHref}>
-                            <Button type="button" size="sm">
-                              <MaterialIcon
-                                name={
-                                  booking.format === 'VIDEO'
-                                    ? 'videocam'
-                                    : booking.format === 'AUDIO'
-                                    ? 'call'
-                                    : 'chat'
-                                }
-                                className="text-[16px]"
-                              />
-                              Join Room
+                          joinHref ? (
+                            <Link href={joinHref}>
+                              <Button type="button" size="sm">
+                                <MaterialIcon
+                                  name={
+                                    booking.format === 'VIDEO'
+                                      ? 'videocam'
+                                      : booking.format === 'AUDIO'
+                                      ? 'call'
+                                      : 'chat'
+                                  }
+                                  className="text-[16px]"
+                                />
+                                {booking.session?.status === 'PAUSED'
+                                  ? 'Resume Room'
+                                  : booking.session?.status === 'ACTIVE'
+                                    ? 'Rejoin Live'
+                                    : 'Join Room'}
+                              </Button>
+                            </Link>
+                          ) : (
+                            <Button type="button" size="sm" variant="outline" disabled>
+                              Session Unavailable
                             </Button>
-                          </Link>
+                          )
                         ) : null}
                       </div>
                     </Card>

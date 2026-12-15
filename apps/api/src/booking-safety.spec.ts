@@ -328,6 +328,7 @@ function createStatefulBookingHarness() {
         findFirst: async ({ where, include }: any) => {
           for (const a of state.astrologers.values()) {
             const match =
+              (where.userId && a.userId === where.userId) ||
               (where.slug && a.slug === where.slug) ||
               where.OR?.some((c: any) => c.id === a.id || c.slug === a.slug || (c.userId && c.userId === a.userId));
             if (match) {

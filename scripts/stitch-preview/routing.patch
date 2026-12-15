@@ -31,12 +31,14 @@
      } catch (err) {
 --- a/apps/web/src/app/astrologer-panel/page.tsx
 +++ b/apps/web/src/app/astrologer-panel/page.tsx
-@@ -993,6 +993,6 @@
-                   const joinHref =
-                     booking.format === 'CHAT'
--                      ? `/consultation/${booking.id}`
--                      : `/consultation/${booking.id}/call?mode=${booking.format}`;
-+                      ? `/consultation/session/?id=${encodeURIComponent(booking.session?.id ?? booking.id)}`
-+                      : `/consultation/session/call/?id=${encodeURIComponent(booking.session?.id ?? booking.id)}&mode=${booking.format}`;
+@@ -992,7 +992,7 @@
+                   const canonicalSessionId = booking.session?.id ?? null;
+                   const joinHref = canonicalSessionId
+                     ? booking.format === 'CHAT'
+-                      ? `/consultation/${canonicalSessionId}`
+-                      : `/consultation/${canonicalSessionId}/call?mode=${booking.format}`
++                      ? `/consultation/session/?id=${encodeURIComponent(canonicalSessionId)}`
++                      : `/consultation/session/call/?id=${encodeURIComponent(canonicalSessionId)}&mode=${booking.format}`
+                     : null;
                    return (
                      <Card key={booking.id} className="space-y-4 flex flex-col justify-between">

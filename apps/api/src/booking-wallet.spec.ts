@@ -164,6 +164,12 @@ function createTransactionalMockPrisma() {
           }
           return { ...w };
         },
+        findUnique: async ({ where }: any) => {
+          const w = where.id
+            ? [...state.wallets.values()].find((x) => x.id === where.id)
+            : state.wallets.get(where.userId);
+          return w ? { ...w } : null;
+        },
         findUniqueOrThrow: async ({ where }: any) => {
           const w = state.wallets.get(where.userId);
           if (!w) throw new Error('Wallet not found');
@@ -211,6 +217,13 @@ function createTransactionalMockPrisma() {
             if (where.OR?.some((c: any) => c.id === a.id || c.slug === a.slug)) return a;
           }
           return null;
+        },
+        update: async ({ where, data }: any) => {
+          const a = state.astrologers.get(where.id);
+          if (data.totalConsultations?.increment) {
+            a.totalConsultations = (a.totalConsultations ?? 0) + data.totalConsultations.increment;
+          }
+          return { ...a };
         },
       },
       astrologerAvailability: {
@@ -326,7 +339,19 @@ function createTransactionalMockPrisma() {
       },
       consultationSession: {
         create: async ({ data }: any) => {
-          const rec = { id: nextId('sess'), status: ConsultationStatus.SCHEDULED, ...data };
+          const rec = {
+            id: nextId('sess'),
+            status: ConsultationStatus.SCHEDULED,
+            pausedAt: null,
+            totalPausedSeconds: 0,
+            freeTrialSeconds: 0,
+            paidContinuationAuthorizedAt: null,
+            endReason: null,
+            billedSeconds: 0,
+            totalChargedPaise: 0,
+            updatedAt: new Date(),
+            ...data,
+          };
           state.consultationSessions.set(rec.id, rec);
           return rec;
         },
@@ -334,6 +359,15 @@ function createTransactionalMockPrisma() {
           const s = [...state.consultationSessions.values()].find((item) =>
             where.OR.some((c: any) => (c.id && c.id === item.id) || (c.bookingId && c.bookingId === item.bookingId)),
           );
+          if (!s) return null;
+          return {
+            ...s,
+            booking: state.bookings.get(s.bookingId),
+            astrologer: state.astrologers.get(s.astrologerId),
+          };
+        },
+        findUnique: async ({ where }: any) => {
+          const s = state.consultationSessions.get(where.id);
           if (!s) return null;
           return {
             ...s,

@@ -26,6 +26,8 @@ const AUTH_SESSION_MIGRATION_DIR = path.join(MIGRATIONS_DIR, '20261215120000_aut
 const AUTH_SESSION_MIGRATION_SQL_PATH = path.join(AUTH_SESSION_MIGRATION_DIR, 'migration.sql');
 const PAYMENT_PROMO_MIGRATION_DIR = path.join(MIGRATIONS_DIR, '20261215150000_payment_promo_code');
 const PAYMENT_PROMO_MIGRATION_SQL_PATH = path.join(PAYMENT_PROMO_MIGRATION_DIR, 'migration.sql');
+const CONSULTATION_MIGRATION_DIR = path.join(MIGRATIONS_DIR, '20261215180000_consultation_billing_idempotency');
+const CONSULTATION_MIGRATION_SQL_PATH = path.join(CONSULTATION_MIGRATION_DIR, 'migration.sql');
 const MIGRATION_LOCK_PATH = path.join(MIGRATIONS_DIR, 'migration_lock.toml');
 const SEED_PATH = path.join(API_ROOT, 'prisma', 'seed.ts');
 
@@ -70,6 +72,7 @@ describe('Phase 2A.1 Offline Schema, Migration & Seed Regression Suite', () => {
   const migrationSql = fs.readFileSync(MIGRATION_SQL_PATH, 'utf8');
   const authSessionMigrationSql = fs.readFileSync(AUTH_SESSION_MIGRATION_SQL_PATH, 'utf8');
   const paymentPromoMigrationSql = fs.readFileSync(PAYMENT_PROMO_MIGRATION_SQL_PATH, 'utf8');
+  const consultationMigrationSql = fs.readFileSync(CONSULTATION_MIGRATION_SQL_PATH, 'utf8');
   const migrationLock = fs.readFileSync(MIGRATION_LOCK_PATH, 'utf8');
   const seedSource = fs.readFileSync(SEED_PATH, 'utf8');
 
@@ -120,11 +123,15 @@ describe('Phase 2A.1 Offline Schema, Migration & Seed Regression Suite', () => {
 
     expect(schema).toContain('verifiedStatus      AstrologerVerificationStatus @default(VERIFIED) @map("verified_status")');
     expect(schema).toContain('holdPaise        Int                @default(0) @map("hold_paise")');
-    expect(schema).toContain('pausedAt           DateTime?          @map("paused_at")');
-    expect(schema).toContain('totalPausedSeconds Int                @default(0) @map("total_paused_seconds")');
-    expect(schema).toContain('freeTrialSeconds   Int                @default(0) @map("free_trial_seconds")');
-    expect(schema).toContain('isFlagged          Boolean            @default(false) @map("is_flagged")');
-    expect(schema).toContain('moderatorNote      String?            @map("moderator_note")');
+    expect(schema).toMatch(/pausedAt\s+DateTime\?\s+@map\("paused_at"\)/);
+    expect(schema).toMatch(/totalPausedSeconds\s+Int\s+@default\(0\)\s+@map\("total_paused_seconds"\)/);
+    expect(schema).toMatch(/freeTrialSeconds\s+Int\s+@default\(0\)\s+@map\("free_trial_seconds"\)/);
+    expect(schema).toMatch(/paidContinuationAuthorizedAt\s+DateTime\?\s+@map\("paid_continuation_authorized_at"\)/);
+    expect(schema).toMatch(/endReason\s+String\?\s+@map\("end_reason"\)/);
+    expect(schema).toMatch(/isFlagged\s+Boolean\s+@default\(false\)\s+@map\("is_flagged"\)/);
+    expect(schema).toMatch(/moderatorNote\s+String\?\s+@map\("moderator_note"\)/);
+    expect(schema).toMatch(/clientMessageId\s+String\?\s+@map\("client_message_id"\)/);
+    expect(schema).toContain('@@unique([sessionId, clientMessageId])');
     expect(schema).toContain('orderCode        String   @unique @default(cuid()) @map("order_code")');
     expect(schema).toContain('livestreamUrl    String?  @map("livestream_url")');
     expect(schema).toContain('prasadTrackingId String?  @map("prasad_tracking_id")');
@@ -185,6 +192,13 @@ describe('Phase 2A.1 Offline Schema, Migration & Seed Regression Suite', () => {
       .replace('    "revoked_reason" TEXT,\n', '')
       .replace('    "reuse_attempts" INTEGER NOT NULL DEFAULT 0,\n', '')
       .replace('    "promo_code" TEXT,\n', '')
+      .replace('    "paid_continuation_authorized_at" TIMESTAMP(3),\n', '')
+      .replace('    "end_reason" TEXT,\n', '')
+      .replace('    "client_message_id" TEXT,\n', '')
+      .replace(
+        '-- CreateIndex\nCREATE UNIQUE INDEX "consultation_messages_session_id_client_message_id_key" ON "consultation_messages"("session_id", "client_message_id");\n\n',
+        '',
+      )
       .replace(
         '-- CreateIndex\nCREATE INDEX "user_sessions_family_id_revoked_at_idx" ON "user_sessions"("family_id", "revoked_at");\n\n',
         '',
@@ -199,6 +213,13 @@ describe('Phase 2A.1 Offline Schema, Migration & Seed Regression Suite', () => {
       );
 
     expect(baseDdl.replace(/\r\n/g, '\n').trim()).toBe(normalizedSchemaDiff.trim());
+    expect(schemaDiff).toContain('"paid_continuation_authorized_at" TIMESTAMP(3)');
+    expect(consultationMigrationSql).toContain(
+      'ALTER TABLE "consultation_sessions" ADD COLUMN "paid_continuation_authorized_at" TIMESTAMP(3);',
+    );
+    expect(consultationMigrationSql).toContain(
+      'ALTER TABLE "consultation_messages" ADD COLUMN "client_message_id" TEXT;',
+    );
     expect(schemaDiff).toContain('"promo_code" TEXT');
     expect(paymentPromoMigrationSql).toContain('ALTER TABLE "payments" ADD COLUMN "promo_code" TEXT;');
     expect(paymentPromoMigrationSql).toContain(
