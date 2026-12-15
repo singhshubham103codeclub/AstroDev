@@ -1,33 +1,86 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { BookingStatus, ConsultationFormat, ConsultationStatus } from '@astrodev/types';
+import * as crypto from 'crypto';
+import {
+  AstrologerVerificationStatus,
+  BookingStatus,
+  ConsultationFormat,
+  ConsultationStatus,
+  ServiceCategory,
+} from '@astrodev/types';
 import { normalizePagination } from '@astrodev/utils';
 import type { CreateBookingInput } from '@astrodev/validations';
 import { PrismaService } from '../../database/prisma.service';
 import { JobsService } from '../../jobs/jobs.module';
+import { AvailabilityService } from '../services/availability.service';
 import { WalletService } from '../wallet/wallet.service';
 
-function isPrismaUniqueConstraintError(err: unknown): boolean {
-  return (
-    typeof err === 'object' &&
-    err !== null &&
-    'code' in err &&
-    (err as { code?: unknown }).code === 'P2002'
-  );
+export function isPrismaUniqueConstraintError(err: unknown, depth = 0): boolean {
+  if (depth > 5 || typeof err !== 'object' || err === null) return false;
+  const record = err as { code?: unknown; cause?: unknown };
+  if (record.code === 'P2002') return true;
+  return record.cause ? isPrismaUniqueConstraintError(record.cause, depth + 1) : false;
+}
+
+export function isPostgresExclusionConstraintError(err: unknown, depth = 0): boolean {
+  if (depth > 5 || typeof err !== 'object' || err === null) return false;
+  const record = err as {
+    code?: unknown;
+    message?: unknown;
+    cause?: unknown;
+    meta?: {
+      code?: unknown;
+      message?: unknown;
+      driverAdapterError?: { cause?: { originalCode?: unknown; originalMessage?: unknown } };
+    };
+  };
+
+  if (
+    record.code === '23P01' ||
+    record.meta?.code === '23P01' ||
+    record.meta?.driverAdapterError?.cause?.originalCode === '23P01'
+  ) {
+    return true;
+  }
+
+  const text = [
+    typeof record.message === 'string' ? record.message : '',
+    typeof record.meta?.message === 'string' ? record.meta.message : '',
+    typeof record.meta?.driverAdapterError?.cause?.originalMessage === 'string'
+      ? record.meta.driverAdapterError.cause.originalMessage
+      : '',
+  ].join(' ');
+
+  if (/23P01|booking_slots_no_overlap_excl|exclusion constraint/i.test(text)) {
+    return true;
+  }
+
+  return record.cause ? isPostgresExclusionConstraintError(record.cause, depth + 1) : false;
+}
+
+export function isSlotConflictError(err: unknown): boolean {
+  return isPostgresExclusionConstraintError(err) || isPrismaUniqueConstraintError(err);
 }
 
 @Injectable()
 export class BookingsService {
+  private readonly availability: AvailabilityService;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jobs: JobsService,
     private readonly walletService: WalletService,
-  ) {}
+    @Optional() availabilityService?: AvailabilityService,
+  ) {
+    this.availability = availabilityService ?? new AvailabilityService(prisma);
+  }
 
   private async reserveSlotAtomically(
     tx: Prisma.TransactionClient,
@@ -52,24 +105,24 @@ export class BookingsService {
       });
     }
 
-    const claimed = await tx.bookingSlot.updateMany({
-      where: {
-        astrologerId,
-        slotStartUtc: slotStart,
-        isReserved: false,
-      },
-      data: {
-        isReserved: true,
-        bookingId,
-        slotEndUtc: slotEnd,
-      },
-    });
-
-    if (claimed.count > 0) {
-      return;
-    }
-
     try {
+      const claimed = await tx.bookingSlot.updateMany({
+        where: {
+          astrologerId,
+          slotStartUtc: slotStart,
+          isReserved: false,
+        },
+        data: {
+          isReserved: true,
+          bookingId,
+          slotEndUtc: slotEnd,
+        },
+      });
+
+      if (claimed.count > 0) {
+        return;
+      }
+
       await tx.bookingSlot.create({
         data: {
           astrologerId,
@@ -80,7 +133,7 @@ export class BookingsService {
         },
       });
     } catch (err) {
-      if (isPrismaUniqueConstraintError(err)) {
+      if (isSlotConflictError(err)) {
         throw new ConflictException({
           code: 'SLOT_ALREADY_BOOKED',
           message: 'This consultation slot has already been reserved. Please pick another time.',
@@ -88,6 +141,125 @@ export class BookingsService {
       }
       throw err;
     }
+  }
+
+  private getRateForFormat(
+    astrologer: {
+      chatRatePaisePerMin: number;
+      audioRatePaisePerMin: number;
+      videoRatePaisePerMin: number;
+    },
+    format: ConsultationFormat,
+  ): number {
+    if (!Object.values(ConsultationFormat).includes(format)) {
+      throw new BadRequestException({
+        code: 'INVALID_FORMAT',
+        message: 'Unsupported consultation format.',
+      });
+    }
+
+    const rate =
+      format === ConsultationFormat.VIDEO
+        ? astrologer.videoRatePaisePerMin
+        : format === ConsultationFormat.AUDIO
+          ? astrologer.audioRatePaisePerMin
+          : astrologer.chatRatePaisePerMin;
+
+    if (!Number.isInteger(rate) || rate <= 0) {
+      throw new BadRequestException({
+        code: 'INVALID_CONSULTATION_RATE',
+        message: 'Astrologer consultation rate is invalid.',
+      });
+    }
+    return rate;
+  }
+
+  private assertAstrologerBookable(
+    astrologer: {
+      id: string;
+      isOnline: boolean;
+      verifiedStatus?: string | null;
+      user?: { isActive: boolean; deletedAt: Date | null } | null;
+    } | null,
+    isInstant: boolean,
+  ): asserts astrologer is NonNullable<typeof astrologer> {
+    if (!astrologer) {
+      throw new NotFoundException({
+        code: 'ASTROLOGER_NOT_FOUND',
+        message: 'Astrologer not found',
+      });
+    }
+
+    if (
+      astrologer.verifiedStatus !== undefined &&
+      astrologer.verifiedStatus !== null &&
+      astrologer.verifiedStatus !== AstrologerVerificationStatus.VERIFIED
+    ) {
+      throw new BadRequestException({
+        code: 'ASTROLOGER_UNAVAILABLE',
+        message: 'Selected astrologer is not currently verified for bookings.',
+      });
+    }
+
+    if (astrologer.user && (!astrologer.user.isActive || astrologer.user.deletedAt !== null)) {
+      throw new BadRequestException({
+        code: 'ASTROLOGER_UNAVAILABLE',
+        message: 'Selected astrologer account is currently inactive.',
+      });
+    }
+
+    if (isInstant && !astrologer.isOnline) {
+      throw new BadRequestException({
+        code: 'ASTROLOGER_OFFLINE',
+        message: 'Astrologer is currently offline. Please select a scheduled slot or try later.',
+      });
+    }
+  }
+
+  private async resolveOwnedBirthProfileId(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    input: CreateBookingInput,
+  ): Promise<string | undefined> {
+    if (input.birthProfileId) {
+      const birthProfileDelegate = (tx as unknown as PrismaService).birthProfile;
+      const existingProfile =
+        typeof birthProfileDelegate.findFirst === 'function'
+          ? await birthProfileDelegate.findFirst({
+              where: { id: input.birthProfileId, deletedAt: null },
+            })
+          : await birthProfileDelegate.findUnique({
+              where: { id: input.birthProfileId },
+            });
+
+      if (!existingProfile || existingProfile.deletedAt) {
+        throw new NotFoundException({
+          code: 'BIRTH_PROFILE_NOT_FOUND',
+          message: 'Birth profile not found.',
+        });
+      }
+
+      if (existingProfile.userId !== userId) {
+        throw new ForbiddenException({
+          code: 'BIRTH_PROFILE_FORBIDDEN',
+          message: 'You do not have permission to use the selected birth profile.',
+        });
+      }
+
+      return existingProfile.id;
+    }
+
+    if (input.birthDetails) {
+      const createdProfile = await tx.birthProfile.create({
+        data: {
+          userId,
+          ...input.birthDetails,
+        },
+      });
+      return createdProfile.id;
+    }
+
+    return undefined;
   }
 
   async createBooking(userId: string, input: CreateBookingInput) {
@@ -122,37 +294,51 @@ export class BookingsService {
       },
     });
     if (!service) {
-      throw new NotFoundException({ code: 'SERVICE_NOT_FOUND', message: 'Selected service not found' });
+      throw new NotFoundException({
+        code: 'SERVICE_NOT_FOUND',
+        message: 'Selected service not found',
+      });
+    }
+    if (service.category !== ServiceCategory.CONSULTATION) {
+      throw new BadRequestException({
+        code: 'INVALID_CONSULTATION_SERVICE',
+        message: 'Selected service is not a consultation service.',
+      });
+    }
+    if (!Number.isInteger(service.durationMinutes) || service.durationMinutes < 15) {
+      throw new BadRequestException({
+        code: 'INVALID_DURATION',
+        message: 'Service consultation duration must be at least 15 minutes.',
+      });
     }
 
     const astrologer = await this.prisma.astrologer.findFirst({
       where: input.astrologerId
         ? { OR: [{ id: input.astrologerId }, { slug: input.astrologerId }] }
         : { slug: 'acharya-dev-sharma' },
+      include: {
+        user: {
+          select: { isActive: true, deletedAt: true },
+        },
+      },
     });
-    if (!astrologer) {
-      throw new NotFoundException({ code: 'ASTROLOGER_NOT_FOUND', message: 'Astrologer not found' });
+    this.assertAstrologerBookable(astrologer, input.isInstant);
+
+    const ratePerMin = this.getRateForFormat(astrologer, input.format);
+
+    const slotStart =
+      input.isInstant || !input.slotStartIso ? new Date() : new Date(input.slotStartIso);
+
+    if (!input.isInstant) {
+      await this.availability.assertSlotWithinAvailability(
+        this.prisma,
+        astrologer.id,
+        slotStart,
+        service.durationMinutes,
+      );
     }
 
-    const ratePerMin =
-      input.format === ConsultationFormat.VIDEO
-        ? astrologer.videoRatePaisePerMin
-        : input.format === ConsultationFormat.AUDIO
-          ? astrologer.audioRatePaisePerMin
-          : astrologer.chatRatePaisePerMin;
-
-    const slotStart = input.isInstant || !input.slotStartIso
-      ? new Date()
-      : new Date(input.slotStartIso);
-
-    if (!input.isInstant && slotStart.getTime() < Date.now() - 60_000) {
-      throw new BadRequestException({
-        code: 'SLOT_IN_PAST',
-        message: 'Scheduled consultation slot must be in the future.',
-      });
-    }
-
-    const slotEnd = new Date(slotStart.getTime() + service.durationMinutes * 60000);
+    const slotEnd = new Date(slotStart.getTime() + service.durationMinutes * 60_000);
 
     try {
       const booking = await this.prisma.$transaction(async (tx) => {
@@ -172,8 +358,26 @@ export class BookingsService {
           }
         }
 
+        const birthProfileId = await this.resolveOwnedBirthProfileId(tx, userId, input);
+
+        if (!input.isInstant) {
+          await this.availability.assertSlotWithinAvailability(
+            tx,
+            astrologer.id,
+            slotStart,
+            service.durationMinutes,
+          );
+        }
+
+        const platformDelegate = (tx as unknown as PrismaService).platformSetting;
+        const globalSetting =
+          platformDelegate && typeof platformDelegate.findUnique === 'function'
+            ? await platformDelegate.findUnique({ where: { id: 'global' } })
+            : null;
+        const freeTrialAllowed = globalSetting?.freeTrialEnabled ?? true;
+
         let isFreeTrial = false;
-        if (input.format === ConsultationFormat.CHAT && input.isInstant) {
+        if (input.format === ConsultationFormat.CHAT && input.isInstant && freeTrialAllowed) {
           const claimedTrial = await tx.user.updateMany({
             where: { id: userId, isFirstChatFreeUsed: false },
             data: { isFirstChatFreeUsed: true },
@@ -182,19 +386,8 @@ export class BookingsService {
         }
 
         const minimumHoldPaise = isFreeTrial ? 0 : ratePerMin * 5;
+        const bookingCode = `AST-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
-        let birthProfileId = input.birthProfileId;
-        if (!birthProfileId && input.birthDetails) {
-          const bp = await tx.birthProfile.create({
-            data: {
-              userId,
-              ...input.birthDetails,
-            },
-          });
-          birthProfileId = bp.id;
-        }
-
-        const bookingCode = `AST-${Date.now().toString(36).toUpperCase()}`;
         const created = await tx.booking.create({
           data: {
             bookingCode,
@@ -210,6 +403,7 @@ export class BookingsService {
             isInstant: input.isInstant,
             isFreeTrial,
             estimatedPaise: isFreeTrial ? 0 : ratePerMin * service.durationMinutes,
+            holdPaise: minimumHoldPaise,
             idempotencyKey: input.idempotencyKey,
             notes: input.notes,
           },
@@ -267,14 +461,20 @@ export class BookingsService {
 
       return booking;
     } catch (err) {
-      if (isPrismaUniqueConstraintError(err) && input.idempotencyKey) {
-        const existing = await this.prisma.booking.findUnique({
-          where: { idempotencyKey: input.idempotencyKey },
-          include: { service: true, astrologer: true, session: true },
-        });
-        if (existing && existing.userId === userId) {
-          return existing;
+      if (isSlotConflictError(err)) {
+        if (input.idempotencyKey && isPrismaUniqueConstraintError(err)) {
+          const existing = await this.prisma.booking.findUnique({
+            where: { idempotencyKey: input.idempotencyKey },
+            include: { service: true, astrologer: true, session: true },
+          });
+          if (existing && existing.userId === userId) {
+            return existing;
+          }
         }
+        throw new ConflictException({
+          code: 'SLOT_ALREADY_BOOKED',
+          message: 'This consultation slot has already been reserved. Please pick another time.',
+        });
       }
       throw err;
     }
@@ -321,74 +521,112 @@ export class BookingsService {
     return booking;
   }
 
-  async rescheduleBooking(userId: string, bookingId: string, newSlotStartIso: string, reason?: string) {
+  async rescheduleBooking(
+    userId: string,
+    bookingId: string,
+    newSlotStartIso: string,
+    reason?: string,
+  ) {
     const newStart = new Date(newSlotStartIso);
-    if (newStart.getTime() < Date.now() - 60_000) {
+    if (Number.isNaN(newStart.getTime())) {
+      throw new BadRequestException({
+        code: 'INVALID_SLOT',
+        message: 'Rescheduled timestamp is invalid.',
+      });
+    }
+    if (newStart.getTime() <= Date.now()) {
       throw new BadRequestException({
         code: 'SLOT_IN_PAST',
         message: 'Rescheduled slot must be in the future.',
       });
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const booking = await tx.booking.findFirst({
-        where: { id: bookingId, userId, deletedAt: null },
-        include: { service: true },
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const booking = await tx.booking.findFirst({
+          where: { id: bookingId, userId, deletedAt: null },
+          include: {
+            service: true,
+            astrologer: {
+              include: { user: { select: { isActive: true, deletedAt: true } } },
+            },
+          },
+        });
+        if (!booking) {
+          throw new NotFoundException({ code: 'BOOKING_NOT_FOUND', message: 'Booking not found' });
+        }
+        if (
+          booking.status !== BookingStatus.CONFIRMED &&
+          booking.status !== BookingStatus.RESCHEDULED
+        ) {
+          throw new BadRequestException({
+            code: 'BOOKING_IMMUTABLE',
+            message: `Bookings in status ${booking.status} cannot be rescheduled.`,
+          });
+        }
+
+        if (booking.astrologer) {
+          this.assertAstrologerBookable(booking.astrologer, false);
+        }
+
+        await this.availability.assertSlotWithinAvailability(
+          tx,
+          booking.astrologerId,
+          newStart,
+          booking.service.durationMinutes,
+        );
+
+        const newEnd = new Date(newStart.getTime() + booking.service.durationMinutes * 60_000);
+
+        await tx.bookingSlot.updateMany({
+          where: { bookingId: booking.id },
+          data: { isReserved: false, bookingId: null },
+        });
+
+        await this.reserveSlotAtomically(tx, booking.astrologerId, newStart, newEnd, booking.id);
+
+        const transitioned = await tx.booking.updateMany({
+          where: {
+            id: booking.id,
+            userId,
+            status: { in: [BookingStatus.CONFIRMED, BookingStatus.RESCHEDULED] },
+          },
+          data: {
+            status: BookingStatus.RESCHEDULED,
+            scheduledStartAt: newStart,
+            scheduledEndAt: newEnd,
+          },
+        });
+        if (transitioned.count === 0) {
+          throw new BadRequestException({
+            code: 'BOOKING_IMMUTABLE',
+            message: 'Booking state changed concurrently and could not be rescheduled.',
+          });
+        }
+
+        const updated = await tx.booking.findUniqueOrThrow({ where: { id: booking.id } });
+
+        await tx.bookingStatusHistory.create({
+          data: {
+            bookingId: booking.id,
+            fromStatus: booking.status,
+            toStatus: BookingStatus.RESCHEDULED,
+            reason: reason ?? 'Customer rescheduled slot',
+            changedBy: userId,
+          },
+        });
+
+        return updated;
       });
-      if (!booking) {
-        throw new NotFoundException({ code: 'BOOKING_NOT_FOUND', message: 'Booking not found' });
-      }
-      if (
-        booking.status !== BookingStatus.CONFIRMED &&
-        booking.status !== BookingStatus.RESCHEDULED
-      ) {
-        throw new BadRequestException({
-          code: 'BOOKING_IMMUTABLE',
-          message: `Bookings in status ${booking.status} cannot be rescheduled.`,
+    } catch (err) {
+      if (isSlotConflictError(err)) {
+        throw new ConflictException({
+          code: 'SLOT_ALREADY_BOOKED',
+          message: 'This consultation slot has already been reserved. Please pick another time.',
         });
       }
-
-      const newEnd = new Date(newStart.getTime() + booking.service.durationMinutes * 60000);
-
-      await tx.bookingSlot.updateMany({
-        where: { bookingId: booking.id },
-        data: { isReserved: false, bookingId: null },
-      });
-
-      await this.reserveSlotAtomically(tx, booking.astrologerId, newStart, newEnd, booking.id);
-
-      const transitioned = await tx.booking.updateMany({
-        where: {
-          id: booking.id,
-          status: { in: [BookingStatus.CONFIRMED, BookingStatus.RESCHEDULED] },
-        },
-        data: {
-          status: BookingStatus.RESCHEDULED,
-          scheduledStartAt: newStart,
-          scheduledEndAt: newEnd,
-        },
-      });
-      if (transitioned.count === 0) {
-        throw new BadRequestException({
-          code: 'BOOKING_IMMUTABLE',
-          message: 'Booking state changed concurrently and could not be rescheduled.',
-        });
-      }
-
-      const updated = await tx.booking.findUniqueOrThrow({ where: { id: booking.id } });
-
-      await tx.bookingStatusHistory.create({
-        data: {
-          bookingId: booking.id,
-          fromStatus: booking.status,
-          toStatus: BookingStatus.RESCHEDULED,
-          reason: reason ?? 'Customer rescheduled slot',
-          changedBy: userId,
-        },
-      });
-
-      return updated;
-    });
+      throw err;
+    }
   }
 
   async cancelBooking(userId: string, bookingId: string, reason: string) {
@@ -414,6 +652,7 @@ export class BookingsService {
       const transitioned = await tx.booking.updateMany({
         where: {
           id: booking.id,
+          userId,
           status: {
             in: [
               BookingStatus.PENDING_PAYMENT,
@@ -439,13 +678,12 @@ export class BookingsService {
         data: { isReserved: false, bookingId: null },
       });
 
-      const holdPaise =
-        booking.isFreeTrial || !booking.session ? 0 : booking.session.ratePaisePerMin * 5;
-      if (holdPaise > 0) {
+      const holdToReleasePaise = booking.isFreeTrial ? 0 : booking.holdPaise;
+      if (holdToReleasePaise > 0) {
         await this.walletService.releaseHoldInTx(
           tx,
           userId,
-          holdPaise,
+          holdToReleasePaise,
           booking.id,
           `Cancelled booking ${booking.bookingCode}`,
         );

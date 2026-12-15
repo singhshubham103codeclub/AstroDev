@@ -1,15 +1,22 @@
-import { Body, Controller, Get, Module, NotFoundException, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Module, NotFoundException, Optional, Param, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@astrodev/types';
+import { updateAvailabilitySchema, type UpdateAvailabilityInput } from '@astrodev/validations';
 import { CurrentUser, JwtUserPayload, Roles } from '../../common/decorators/auth.decorators';
+import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { PrismaService } from '../../database/prisma.service';
+import { AvailabilityService } from '../services/availability.service';
+import { ServicesModule } from '../services/services.module';
 
 @ApiTags('Astrologer Panel')
 @ApiBearerAuth()
 @Roles(UserRole.ASTROLOGER, UserRole.ADMIN)
 @Controller('astrologer-panel')
 export class AstrologerPanelController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly availabilityService?: AvailabilityService,
+  ) {}
 
   private async resolveAstrologer(userId: string) {
     const ast = await this.prisma.astrologer.findFirst({
@@ -67,16 +74,21 @@ export class AstrologerPanelController {
   @Patch('availability')
   async updateAvailability(
     @CurrentUser() user: JwtUserPayload,
-    @Body()
-    body: {
-      dayOfWeek: number;
-      startTimeIst: string;
-      endTimeIst: string;
-      slotMinutes?: number;
-      isActive?: boolean;
-    },
+    @Body(new ZodValidationPipe(updateAvailabilitySchema)) body: UpdateAvailabilityInput,
   ) {
     const astrologer = await this.resolveAstrologer(user.sub);
+    const existingRules = await this.prisma.astrologerAvailability.findMany({
+      where: { astrologerId: astrologer.id, dayOfWeek: body.dayOfWeek },
+    });
+    const checker = this.availabilityService ?? new AvailabilityService(this.prisma);
+    checker.assertNoRuleOverlapForUpdate(existingRules, {
+      dayOfWeek: body.dayOfWeek,
+      startTimeIst: body.startTimeIst,
+      endTimeIst: body.endTimeIst,
+      slotMinutes: body.slotMinutes,
+      isActive: body.isActive,
+    });
+
     return this.prisma.astrologerAvailability.upsert({
       where: {
         astrologerId_dayOfWeek_startTimeIst: {
@@ -117,6 +129,7 @@ export class AstrologerPanelController {
 }
 
 @Module({
+  imports: [ServicesModule],
   controllers: [AstrologerPanelController],
 })
 export class AstrologerPanelModule {}

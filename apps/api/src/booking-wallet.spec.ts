@@ -40,6 +40,8 @@ function createTransactionalMockPrisma() {
     walletTransactions: new Map<string, any>(),
     services: new Map<string, any>(),
     astrologers: new Map<string, any>(),
+    astrologerAvailability: [] as any[],
+    birthProfiles: new Map<string, any>(),
     bookingSlots: new Map<string, any>(),
     bookings: new Map<string, any>(),
     bookingStatusHistory: [] as any[],
@@ -85,7 +87,20 @@ function createTransactionalMockPrisma() {
     chatRatePaisePerMin: 2100,
     audioRatePaisePerMin: 3100,
     videoRatePaisePerMin: 4100,
+    isOnline: true,
+    verifiedStatus: 'VERIFIED',
   });
+  for (let day = 0; day <= 6; day++) {
+    state.astrologerAvailability.push({
+      id: `av_${day}`,
+      astrologerId: 'ast_1',
+      dayOfWeek: day,
+      startTimeIst: '09:00',
+      endTimeIst: '21:00',
+      slotMinutes: 30,
+      isActive: true,
+    });
+  }
   state.services.set('svc_chat', {
     id: 'svc_chat',
     slug: 'chat-consultation',
@@ -196,6 +211,24 @@ function createTransactionalMockPrisma() {
             if (where.OR?.some((c: any) => c.id === a.id || c.slug === a.slug)) return a;
           }
           return null;
+        },
+      },
+      astrologerAvailability: {
+        findMany: async ({ where }: any) => {
+          return state.astrologerAvailability.filter((r) => r.astrologerId === where.astrologerId);
+        },
+      },
+      birthProfile: {
+        findFirst: async ({ where }: any) => {
+          const bp = state.birthProfiles.get(where.id) ?? null;
+          if (!bp || (where.deletedAt === null && bp.deletedAt)) return null;
+          return bp;
+        },
+        findUnique: async ({ where }: any) => state.birthProfiles.get(where.id) ?? null,
+        create: async ({ data }: any) => {
+          const rec = { id: nextId('bp'), deletedAt: null, ...data };
+          state.birthProfiles.set(rec.id, rec);
+          return rec;
         },
       },
       bookingSlot: {
@@ -531,6 +564,14 @@ const mockJobs = {
   enqueuePaymentReconciliation: vi.fn().mockResolvedValue(undefined),
 } as unknown as JobsService;
 
+function tomorrowIstSlotIso(hourIst: number, minuteIst = 0): string {
+  const istNow = new Date(Date.now() + 330 * 60_000);
+  const utcTomorrowMidnightMs =
+    Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate() + 1) -
+    330 * 60_000;
+  return new Date(utcTomorrowMidnightMs + (hourIst * 60 + minuteIst) * 60_000).toISOString();
+}
+
 describe('Booking, Wallet, Payment & Security Safety', () => {
   it('prevents concurrent double-booking of the same scheduled slot', async () => {
     const { prisma, state } = createTransactionalMockPrisma();
@@ -540,7 +581,7 @@ describe('Booking, Wallet, Payment & Security Safety', () => {
     const walletService = new WalletService(prisma, mockJobs, gateway);
     const bookingsService = new BookingsService(prisma, mockJobs, walletService);
 
-    const futureSlot = new Date(Date.now() + 3600_000).toISOString();
+    const futureSlot = tomorrowIstSlotIso(10, 0);
     const results = await Promise.allSettled([
       bookingsService.createBooking('user_1', {
         serviceId: 'chat-consultation',
@@ -574,8 +615,8 @@ describe('Booking, Wallet, Payment & Security Safety', () => {
     const walletService = new WalletService(prisma, mockJobs, gateway);
     const bookingsService = new BookingsService(prisma, mockJobs, walletService);
 
-    const slot1 = new Date(Date.now() + 7200_000).toISOString();
-    const slot2 = new Date(Date.now() + 7200_000 + 15 * 60_000).toISOString(); // overlaps 30m slot1
+    const slot1 = tomorrowIstSlotIso(11, 0);
+    const slot2 = tomorrowIstSlotIso(11, 15); // overlaps 30m slot1
 
     const b1 = await bookingsService.createBooking('user_1', {
       serviceId: 'chat-consultation',
@@ -649,7 +690,7 @@ describe('Booking, Wallet, Payment & Security Safety', () => {
     const bookingsService = new BookingsService(prisma, mockJobs, walletService);
     const consultationsService = new ConsultationsService(prisma, walletService, new RtcMediaAdapter());
 
-    const slot = new Date(Date.now() + 3600_000).toISOString();
+    const slot = tomorrowIstSlotIso(12, 0);
     const booking = await bookingsService.createBooking('user_1', {
       serviceId: 'chat-consultation',
       format: ConsultationFormat.CHAT,

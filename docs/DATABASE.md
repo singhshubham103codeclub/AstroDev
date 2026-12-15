@@ -35,9 +35,9 @@ Although the 7 new models, extended columns, and SQL constraints exist in `schem
 
 | Schema Element | Schema / Migration Status | Current Application Service Status |
 |---|---|---|
-| `BookingSlot` GiST exclusion & `Wallet` `CHECK` constraints | Present in `20261207180000_init/migration.sql` | Awaiting live PostgreSQL 16 verification (`test:db`); `BookingsService` still uses `READ COMMITTED` overlap `findFirst`. |
-| `Booking.holdPaise` | Added (`Int @default(0)`) in `schema.prisma` | `BookingsService.createBooking` does not persist `holdPaise`; `cancelBooking` still computes `session.ratePaisePerMin * 5`. |
-| `WalletTransactionType.BOOKING_RELEASE` & `DOSSIER_DEBIT` | Added to Prisma enum & `@astrodev/types` | `WalletService.releaseHoldInTx` still logs `BOOKING_HOLD`; Dossier endpoints do not exist yet. |
+| `BookingSlot` GiST exclusion & `Wallet` `CHECK` constraints | Present in `20261207180000_init/migration.sql` | Verified on PG 16 (`database.pg.spec.ts`); **Phase 2B.1** wired `BookingsService` overlap checks + recursive `23P01` (`booking_slots_no_overlap_excl`) -> `409 SLOT_ALREADY_BOOKED` translation (verified offline; live PG concurrency test queued in PR CI). |
+| `Booking.holdPaise` | Added (`Int @default(0)`) in `schema.prisma` | **Phase 2B.1 implemented**: `BookingsService.createBooking` persists `holdPaise` (`0` for free trial, `ratePerMin * 5` otherwise) and `cancelBooking` releases exact `booking.holdPaise`. |
+| `WalletTransactionType.BOOKING_RELEASE` & `DOSSIER_DEBIT` | Added to Prisma enum & `@astrodev/types` | **Phase 2B.1 implemented** `WalletTransactionType.BOOKING_RELEASE` in `WalletService.releaseHoldInTx`; `DOSSIER_DEBIT` endpoint remains in Phase 2C. |
 | `ConsultationSession` (`pausedAt`, `totalPausedSeconds`, `freeTrialSeconds`, `isFlagged`, `moderatorNote`) | Added in `schema.prisma` | `ConsultationsService` and `AdminController` do not yet read or update these fields (`/pause`, `/resume`, moderation endpoints pending). |
 | `PoojaOrder` (`orderCode`, `idempotencyKey`, `livestreamUrl`, `prasadTrackingId`, `deliveryAddress`) | Added in `schema.prisma` | `AstrologyService.createPoojaOrder` still generates random `crypto.randomUUID()` instead of accepting client `idempotencyKey`. |
 | `Review` (`format`, `moderationStatus`, `moderatedBy`, `moderatedAt`, `@@unique([userId, bookingId])`) | Added in `schema.prisma` | `ReviewsController` still omits booking ownership/completion checks, `P2002` handling, `ratingAvg` recalculation, and moderation endpoints. |
@@ -182,7 +182,7 @@ Standalone lookup/configuration tables (no FKs): `horoscopes`, `panchang_entries
 - Recharges follow `INITIATED -> CAPTURED` (via `POST /payments/recharge/verify` or `POST /payments/webhooks/:provider`), inserting `RECHARGE_CREDIT` (`+amountPaise`, key `pay_credit_<paymentId>`) and optional `PROMO_BONUS` (`+bonusPaise`, key `pay_bonus_<paymentId>`).
 - Booking holds increment `wallets.locked_paise` via conditional SQL `UPDATE wallets SET locked_paise = locked_paise + amount WHERE (balance_paise - locked_paise) >= amount` (`idempotencyKey = booking_hold_<bookingId>`).
 - Consultation settlement releases the booking hold and atomically debits `CONSULTATION_DEBIT` (`consult_bill_<sessionId>`).
-- **Pending Financial Hardening**: `WalletService.releaseHoldInTx` currently records `WalletTransactionType.BOOKING_HOLD` instead of `BOOKING_RELEASE`; `WalletService.settleConsultationInTx` silently caps overruns at `available`; `Booking.holdPaise` is not yet written by `BookingsService`.
+- **Remaining Financial Hardening**: `WalletService.releaseHoldInTx` now records `WalletTransactionType.BOOKING_RELEASE` and `BookingsService` persists/releases immutable `Booking.holdPaise` (`Phase 2B.1`); `WalletService.settleConsultationInTx` overrun settlement and gateway capture/refund reconciliation remain scheduled in Phases 2B.2–2B.3.
 
 ### Booking Slot Reservation (`booking_slots` + `bookings`)
 - Scheduled bookings create/reclaim a `BookingSlot` row and link `booking_id` + `is_reserved = true`.

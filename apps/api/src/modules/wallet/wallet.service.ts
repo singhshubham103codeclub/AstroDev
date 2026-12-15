@@ -403,7 +403,7 @@ export class WalletService {
       data: {
         walletId: wallet.id,
         userId,
-        type: WalletTransactionType.BOOKING_HOLD,
+        type: WalletTransactionType.BOOKING_RELEASE,
         amountPaise: 0,
         balanceAfterPaise: wallet.balancePaise,
         referenceType: 'BOOKING',
