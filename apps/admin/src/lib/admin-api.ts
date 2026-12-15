@@ -1,4 +1,11 @@
-import { PaymentStatus, ServiceCategory, UserRole } from '@astrodev/types';
+import {
+  PaymentStatus,
+  RefundTarget,
+  ServiceCategory,
+  UserRole,
+  type AdminRefundsFilterQuery,
+  type ApiPaginationMeta,
+} from '@astrodev/types';
 import { AuthHttpError, createAuthFetchClient, type RefreshedSessionData } from '@astrodev/utils';
 
 export const ADMIN_API_URL =
@@ -91,11 +98,17 @@ export interface AdminBookingItem {
 
 export interface AdminRefundRecord {
   id: string;
-  paymentId: string;
+  paymentId: string | null;
+  userId?: string;
   amountPaise: number;
   reason: string;
   status: string;
+  refundTarget?: RefundTarget | string;
+  gatewayRefundId?: string | null;
   createdAt: string;
+  updatedAt?: string;
+  payment?: { id: string; gatewayOrderId: string; amountPaise: number } | null;
+  user?: { id: string; fullName: string; email: string | null };
 }
 
 export interface AdminPaymentItem {
@@ -215,12 +228,33 @@ export async function adminRequestWithMeta<T, M = Record<string, unknown>>(
       ...init,
       token,
     });
-  } catch (error) {
-    if (error instanceof AuthHttpError) {
-      throw new AuthHttpError(error.status, error.code, error.message, error.details);
+  } catch (err) {
+    if (err instanceof AuthHttpError) {
+      throw err;
     }
-    throw error;
+    throw err instanceof Error ? err : new Error('Admin request failed.');
   }
+}
+
+export async function fetchAdminRefunds(
+  token: string,
+  query: AdminRefundsFilterQuery = {},
+): Promise<{ items: AdminRefundRecord[]; meta: ApiPaginationMeta }> {
+  const params = new URLSearchParams();
+  if (query.page) params.set('page', String(query.page));
+  if (query.limit) params.set('limit', String(query.limit));
+  if (query.status) params.set('status', query.status);
+  if (query.paymentId) params.set('paymentId', query.paymentId);
+  if (query.refundTarget) params.set('refundTarget', query.refundTarget);
+  const qs = params.toString();
+  const res = await adminRequestWithMeta<AdminRefundRecord[], ApiPaginationMeta>(
+    `/admin/refunds${qs ? `?${qs}` : ''}`,
+    token,
+  );
+  return {
+    items: res.data,
+    meta: res.meta ?? { page: query.page ?? 1, limit: query.limit ?? 20, total: res.data.length, totalPages: 1 },
+  };
 }
 
 // ---------- Fallback Seed Dataset (used cleanly in Sandbox Preview or offline mode) ----------

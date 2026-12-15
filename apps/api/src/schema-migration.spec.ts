@@ -24,6 +24,8 @@ const BASELINE_DIR = path.join(MIGRATIONS_DIR, '20261207180000_init');
 const MIGRATION_SQL_PATH = path.join(BASELINE_DIR, 'migration.sql');
 const AUTH_SESSION_MIGRATION_DIR = path.join(MIGRATIONS_DIR, '20261215120000_auth_session_family');
 const AUTH_SESSION_MIGRATION_SQL_PATH = path.join(AUTH_SESSION_MIGRATION_DIR, 'migration.sql');
+const PAYMENT_PROMO_MIGRATION_DIR = path.join(MIGRATIONS_DIR, '20261215150000_payment_promo_code');
+const PAYMENT_PROMO_MIGRATION_SQL_PATH = path.join(PAYMENT_PROMO_MIGRATION_DIR, 'migration.sql');
 const MIGRATION_LOCK_PATH = path.join(MIGRATIONS_DIR, 'migration_lock.toml');
 const SEED_PATH = path.join(API_ROOT, 'prisma', 'seed.ts');
 
@@ -67,6 +69,7 @@ describe('Phase 2A.1 Offline Schema, Migration & Seed Regression Suite', () => {
   const schema = fs.readFileSync(SCHEMA_PATH, 'utf8');
   const migrationSql = fs.readFileSync(MIGRATION_SQL_PATH, 'utf8');
   const authSessionMigrationSql = fs.readFileSync(AUTH_SESSION_MIGRATION_SQL_PATH, 'utf8');
+  const paymentPromoMigrationSql = fs.readFileSync(PAYMENT_PROMO_MIGRATION_SQL_PATH, 'utf8');
   const migrationLock = fs.readFileSync(MIGRATION_LOCK_PATH, 'utf8');
   const seedSource = fs.readFileSync(SEED_PATH, 'utf8');
 
@@ -181,12 +184,29 @@ describe('Phase 2A.1 Offline Schema, Migration & Seed Regression Suite', () => {
       .replace('    "rotated_at" TIMESTAMP(3),\n', '')
       .replace('    "revoked_reason" TEXT,\n', '')
       .replace('    "reuse_attempts" INTEGER NOT NULL DEFAULT 0,\n', '')
+      .replace('    "promo_code" TEXT,\n', '')
       .replace(
         '-- CreateIndex\nCREATE INDEX "user_sessions_family_id_revoked_at_idx" ON "user_sessions"("family_id", "revoked_at");\n\n',
+        '',
+      )
+      .replace(
+        '-- CreateIndex\nCREATE INDEX "payments_user_id_promo_code_status_idx" ON "payments"("user_id", "promo_code", "status");\n\n',
+        '',
+      )
+      .replace(
+        '-- CreateIndex\nCREATE INDEX "payments_promo_code_status_idx" ON "payments"("promo_code", "status");\n\n',
         '',
       );
 
     expect(baseDdl.replace(/\r\n/g, '\n').trim()).toBe(normalizedSchemaDiff.trim());
+    expect(schemaDiff).toContain('"promo_code" TEXT');
+    expect(paymentPromoMigrationSql).toContain('ALTER TABLE "payments" ADD COLUMN "promo_code" TEXT;');
+    expect(paymentPromoMigrationSql).toContain(
+      'CREATE INDEX "payments_user_id_promo_code_status_idx" ON "payments"("user_id", "promo_code", "status");',
+    );
+    expect(paymentPromoMigrationSql).toContain(
+      'CREATE INDEX "payments_promo_code_status_idx" ON "payments"("promo_code", "status");',
+    );
     expect(schemaDiff).toContain('"family_id" TEXT NOT NULL');
     expect(schemaDiff).toContain('CREATE INDEX "user_sessions_family_id_revoked_at_idx" ON "user_sessions"("family_id", "revoked_at");');
     expect(authSessionMigrationSql).toContain('ALTER TABLE "user_sessions" ADD COLUMN "family_id" TEXT;');

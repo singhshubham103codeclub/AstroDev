@@ -1,4 +1,10 @@
-import type { ApiPaginationMeta, AuthUserSummary } from '@astrodev/types';
+import type {
+  ApiPaginationMeta,
+  AuthUserSummary,
+  AutoRechargeConfigResponse,
+  AutoRechargeConfigUpdateRequest,
+  WalletPolicySummary,
+} from '@astrodev/types';
 import { apiRequest, apiRequestWithMeta } from '@/lib/api';
 
 export interface SupportTicket {
@@ -62,6 +68,7 @@ export interface WalletSummaryResponse {
   lockedPaise: number;
   availablePaise: number;
   recentTransactions: WalletTxItem[];
+  policy?: WalletPolicySummary;
 }
 
 export interface WalletTxItem {
@@ -74,7 +81,6 @@ export interface WalletTxItem {
 }
 
 const TICKETS_KEY = 'astrodev_support_tickets';
-const AUTO_RECHARGE_KEY = 'astrodev_wallet_autorecharge';
 const ASTROLOGER_PROFILE_KEY = 'astrodev_mock_astrologer_profile';
 const ASTROLOGER_BOOKING_STATUS_KEY = 'astrodev_mock_astrologer_booking_statuses';
 
@@ -90,15 +96,37 @@ export async function fetchWalletTransactions(
   token: string,
   page = 1,
   limit = 15,
+  filter?: 'ALL' | 'CREDIT' | 'DEBIT' | 'REFUND',
 ): Promise<{ items: WalletTxItem[]; meta: ApiPaginationMeta }> {
-  const res = await apiRequestWithMeta<WalletTxItem[]>(
-    `/wallet/transactions?page=${page}&limit=${limit}`,
-    { token },
-  );
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+  });
+  if (filter && filter !== 'ALL') {
+    params.set('filter', filter);
+  }
+  const res = await apiRequestWithMeta<WalletTxItem[]>(`/wallet/transactions?${params.toString()}`, {
+    token,
+  });
   return {
     items: res.data,
     meta: res.meta ?? { page, limit, total: res.data.length, totalPages: 1 },
   };
+}
+
+export async function fetchAutoRechargeConfig(token: string): Promise<AutoRechargeConfigResponse> {
+  return apiRequest<AutoRechargeConfigResponse>('/wallet/auto-recharge', { token });
+}
+
+export async function updateAutoRechargeConfig(
+  token: string,
+  input: AutoRechargeConfigUpdateRequest,
+): Promise<AutoRechargeConfigResponse> {
+  return apiRequest<AutoRechargeConfigResponse>('/wallet/auto-recharge', {
+    method: 'PUT',
+    token,
+    body: JSON.stringify(input),
+  });
 }
 
 export async function fetchBookingsPage(
@@ -150,30 +178,16 @@ export function listSupportTickets(): SupportTicket[] {
 }
 
 /**
- * Mock adapter for wallet auto-recharge preferences (not yet exposed by backend).
+ * @deprecated Stitch preview static fallback; live apps/web uses fetchAutoRechargeConfig/updateAutoRechargeConfig.
  */
 export function getAutoRechargeConfig(): AutoRechargeConfig {
-  if (typeof window === 'undefined') {
-    return { enabled: false, thresholdInr: 100, topupInr: 499, paymentMethod: 'UPI' };
-  }
-  try {
-    const raw = window.localStorage.getItem(AUTO_RECHARGE_KEY);
-    return raw
-      ? (JSON.parse(raw) as AutoRechargeConfig)
-      : { enabled: false, thresholdInr: 100, topupInr: 499, paymentMethod: 'UPI' };
-  } catch {
-    return { enabled: false, thresholdInr: 100, topupInr: 499, paymentMethod: 'UPI' };
-  }
+  return { enabled: false, thresholdInr: 100, topupInr: 499, paymentMethod: 'UPI' };
 }
 
+/**
+ * @deprecated Stitch preview static fallback; live apps/web uses updateAutoRechargeConfig.
+ */
 export function saveAutoRechargeConfig(config: AutoRechargeConfig): AutoRechargeConfig {
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(AUTO_RECHARGE_KEY, JSON.stringify(config));
-    } catch {
-      // Ignore storage error
-    }
-  }
   return config;
 }
 

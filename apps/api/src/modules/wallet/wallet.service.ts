@@ -6,16 +6,43 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { Prisma, type Payment, type Wallet, type WalletTransaction } from '@prisma/client';
-import { PaymentStatus, WalletTransactionType } from '@astrodev/types';
+import {
+  Prisma,
+  type Payment,
+  type PromoCode,
+  type Wallet,
+  type WalletTransaction,
+} from '@prisma/client';
+import {
+  PaymentStatus,
+  PromoBonusType,
+  WalletTransactionType,
+  type AutoRechargeExecutionStatus,
+  type PublicPromoSummary,
+  type WalletPolicySummary,
+} from '@astrodev/types';
 import { normalizePagination } from '@astrodev/utils';
-import type { InitiateRechargeInput, VerifyPaymentInput } from '@astrodev/validations';
+import type {
+  AutoRechargeConfigInput,
+  InitiateRechargeInput,
+  VerifyPaymentInput,
+  WalletTransactionsQueryInput,
+} from '@astrodev/validations';
 import { PrismaService } from '../../database/prisma.service';
 import {
   PAYMENT_GATEWAY_PROVIDER,
   PaymentGatewayProvider,
 } from '../../integrations/interfaces/providers.interface';
 import { JobsService } from '../../jobs/jobs.module';
+
+const DEFAULT_MIN_RECHARGE_INR = 199;
+const ACTIVE_PAYMENT_STATUSES_FOR_PROMO = [
+  PaymentStatus.INITIATED,
+  PaymentStatus.AUTHORIZED,
+  PaymentStatus.CAPTURED,
+  PaymentStatus.PARTIALLY_REFUNDED,
+  PaymentStatus.REFUNDED,
+];
 
 function isPrismaUniqueConstraintError(err: unknown): boolean {
   return (
@@ -26,6 +53,28 @@ function isPrismaUniqueConstraintError(err: unknown): boolean {
   );
 }
 
+function getAutoRechargeExecutionState(): {
+  executionAvailable: boolean;
+  executionStatus: AutoRechargeExecutionStatus;
+} {
+  // No off-session recurring mandate (UPI Autopay / Razorpay Subscriptions) is configured yet.
+  return {
+    executionAvailable: false,
+    executionStatus: 'PREFERENCE_ONLY_UNCONFIGURED',
+  };
+}
+
+function computePromoBonusPaise(amountPaise: number, promo: Pick<PromoCode, 'bonusType' | 'bonusValue' | 'maxBonusPaise'>): number {
+  const rawBonus =
+    promo.bonusType === PromoBonusType.FLAT
+      ? promo.bonusValue
+      : Math.floor((amountPaise * promo.bonusValue) / 100);
+  if (promo.maxBonusPaise !== null && promo.maxBonusPaise !== undefined) {
+    return Math.max(0, Math.min(rawBonus, promo.maxBonusPaise));
+  }
+  return Math.max(0, rawBonus);
+}
+
 @Injectable()
 export class WalletService {
   constructor(
@@ -34,36 +83,89 @@ export class WalletService {
     @Inject(PAYMENT_GATEWAY_PROVIDER) private readonly gateway: PaymentGatewayProvider,
   ) {}
 
-  async getWalletSummary(userId: string) {
-    const wallet = await this.prisma.wallet.upsert({
-      where: { userId },
-      update: {},
-      create: { userId, balancePaise: 0 },
-    });
+  async getWalletPolicy(): Promise<WalletPolicySummary> {
+    const setting = this.prisma.platformSetting
+      ? await this.prisma.platformSetting.findUnique({ where: { id: 'global' } })
+      : null;
+    const minRechargeInr = setting?.minRechargeInr ?? DEFAULT_MIN_RECHARGE_INR;
+    const now = new Date();
+    const promoRows = this.prisma.promoCode
+      ? await this.prisma.promoCode.findMany({
+          where: {
+            isActive: true,
+            OR: [{ validUntil: null }, { validUntil: { gt: now } }],
+          },
+          orderBy: { minAmountPaise: 'asc' },
+        })
+      : [];
 
-    const recentTransactions = await this.prisma.walletTransaction.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-      take: 15,
-    });
+    const activePromos: PublicPromoSummary[] = promoRows.map((p) => ({
+      code: p.code,
+      minAmountPaise: p.minAmountPaise,
+      bonusType: p.bonusType as PromoBonusType,
+      bonusValue: p.bonusValue,
+      maxBonusPaise: p.maxBonusPaise,
+      description: p.description,
+    }));
+
+    return { minRechargeInr, activePromos };
+  }
+
+  async getWalletSummary(userId: string) {
+    const [wallet, recentTransactions, policy] = await Promise.all([
+      this.prisma.wallet.upsert({
+        where: { userId },
+        update: {},
+        create: { userId, balancePaise: 0 },
+      }),
+      this.prisma.walletTransaction.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+        take: 15,
+      }),
+      this.getWalletPolicy(),
+    ]);
 
     return {
       ...wallet,
       availablePaise: Math.max(0, wallet.balancePaise - wallet.lockedPaise),
       recentTransactions,
+      policy,
     };
   }
 
-  async listTransactions(userId: string, page?: number, limit?: number) {
-    const pg = normalizePagination(page, limit);
+  async listTransactions(
+    userId: string,
+    pageOrQuery?: number | WalletTransactionsQueryInput,
+    limitArg?: number,
+  ) {
+    const query: WalletTransactionsQueryInput =
+      typeof pageOrQuery === 'object' && pageOrQuery !== null
+        ? pageOrQuery
+        : { page: pageOrQuery ?? 1, limit: limitArg ?? 20 };
+
+    const pg = normalizePagination(query.page, query.limit);
+    const where: Prisma.WalletTransactionWhereInput = { userId };
+
+    if (query.type) {
+      where.type = query.type;
+    } else if (query.filter === 'REFUND') {
+      where.type = WalletTransactionType.REFUND_CREDIT;
+    } else if (query.filter === 'CREDIT') {
+      where.amountPaise = { gt: 0 };
+      where.type = { not: WalletTransactionType.REFUND_CREDIT };
+    } else if (query.filter === 'DEBIT') {
+      where.amountPaise = { lt: 0 };
+    }
+
     const [items, total] = await Promise.all([
       this.prisma.walletTransaction.findMany({
-        where: { userId },
+        where,
         orderBy: { createdAt: 'desc' },
         skip: pg.skip,
         take: pg.limit,
       }),
-      this.prisma.walletTransaction.count({ where: { userId } }),
+      this.prisma.walletTransaction.count({ where }),
     ]);
 
     return {
@@ -77,59 +179,258 @@ export class WalletService {
     };
   }
 
-  private calculatePromoBonusPaise(amountPaise: number, promoCode?: string): number {
-    if (promoCode?.toUpperCase() === 'VEDIC150' && amountPaise >= 49900) {
-      return 15000;
+  async getAutoRechargeConfig(userId: string) {
+    const [config, setting] = await Promise.all([
+      this.prisma.autoRechargeConfig.findUnique({ where: { userId } }),
+      this.prisma.platformSetting.findUnique({ where: { id: 'global' } }),
+    ]);
+    const minRechargeInr = setting?.minRechargeInr ?? DEFAULT_MIN_RECHARGE_INR;
+    const defaultTopupInr = Math.max(minRechargeInr, 499);
+    const thresholdPaise = config?.thresholdPaise ?? 10000;
+    const topupPaise = config?.topupPaise ?? defaultTopupInr * 100;
+    const paymentMethod = (config?.paymentMethod === 'CARD' ? 'CARD' : 'UPI') as 'UPI' | 'CARD';
+
+    return {
+      enabled: config?.enabled ?? false,
+      thresholdInr: Math.round(thresholdPaise / 100),
+      topupInr: Math.round(topupPaise / 100),
+      thresholdPaise,
+      topupPaise,
+      paymentMethod,
+      ...getAutoRechargeExecutionState(),
+      updatedAt: (config?.updatedAt ?? new Date(0)).toISOString(),
+    };
+  }
+
+  async updateAutoRechargeConfig(userId: string, input: AutoRechargeConfigInput) {
+    const setting = await this.prisma.platformSetting.findUnique({ where: { id: 'global' } });
+    const minRechargeInr = setting?.minRechargeInr ?? DEFAULT_MIN_RECHARGE_INR;
+    if (input.topupInr < minRechargeInr) {
+      throw new BadRequestException({
+        code: 'RECHARGE_BELOW_MINIMUM',
+        message: `Auto-recharge top-up must be at least ₹${minRechargeInr} per platform policy.`,
+      });
     }
-    if (amountPaise >= 20000 && promoCode?.toUpperCase() === 'WELCOME100') {
-      return Math.min(20000, amountPaise);
+
+    const thresholdPaise = input.thresholdInr * 100;
+    const topupPaise = input.topupInr * 100;
+    const saved = await this.prisma.autoRechargeConfig.upsert({
+      where: { userId },
+      update: {
+        enabled: input.enabled,
+        thresholdPaise,
+        topupPaise,
+        paymentMethod: input.paymentMethod,
+      },
+      create: {
+        userId,
+        enabled: input.enabled,
+        thresholdPaise,
+        topupPaise,
+        paymentMethod: input.paymentMethod,
+      },
+    });
+
+    return {
+      enabled: saved.enabled,
+      thresholdInr: Math.round(saved.thresholdPaise / 100),
+      topupInr: Math.round(saved.topupPaise / 100),
+      thresholdPaise: saved.thresholdPaise,
+      topupPaise: saved.topupPaise,
+      paymentMethod: (saved.paymentMethod === 'CARD' ? 'CARD' : 'UPI') as 'UPI' | 'CARD',
+      ...getAutoRechargeExecutionState(),
+      updatedAt: saved.updatedAt.toISOString(),
+    };
+  }
+
+  private async validateAndComputePromoBonus(
+    db: Prisma.TransactionClient | PrismaService,
+    userId: string,
+    amountPaise: number,
+    normalizedPromoCode: string,
+  ): Promise<{ promoCode: string; bonusPaise: number }> {
+    const promo = await db.promoCode.findUnique({ where: { code: normalizedPromoCode } });
+    if (!promo || !promo.isActive) {
+      throw new BadRequestException({
+        code: 'PROMO_INVALID',
+        message: `Promo code "${normalizedPromoCode}" is invalid or inactive.`,
+      });
     }
-    return 0;
+
+    if (promo.validUntil && promo.validUntil.getTime() <= Date.now()) {
+      throw new BadRequestException({
+        code: 'PROMO_EXPIRED',
+        message: `Promo code "${promo.code}" has expired.`,
+      });
+    }
+
+    if (amountPaise < promo.minAmountPaise) {
+      throw new BadRequestException({
+        code: 'PROMO_MIN_AMOUNT_NOT_MET',
+        message: `Promo code "${promo.code}" requires a minimum recharge of ₹${Math.ceil(promo.minAmountPaise / 100)}.`,
+      });
+    }
+
+    if (promo.maxRedemptions !== null && promo.maxRedemptions !== undefined) {
+      const usedCount = await db.payment.count({
+        where: {
+          promoCode: promo.code,
+          status: { in: ACTIVE_PAYMENT_STATUSES_FOR_PROMO },
+        },
+      });
+      if (usedCount >= promo.maxRedemptions) {
+        throw new BadRequestException({
+          code: 'PROMO_REDEMPTION_LIMIT_REACHED',
+          message: `Promo code "${promo.code}" has reached its maximum redemption limit.`,
+        });
+      }
+    }
+
+    const userAlreadyRedeemed = await db.payment.findFirst({
+      where: {
+        userId,
+        promoCode: promo.code,
+        status: { in: ACTIVE_PAYMENT_STATUSES_FOR_PROMO },
+      },
+      select: { id: true },
+    });
+    if (userAlreadyRedeemed) {
+      throw new ConflictException({
+        code: 'PROMO_ALREADY_REDEEMED',
+        message: `Promo code "${promo.code}" has already been used on your account.`,
+      });
+    }
+
+    return {
+      promoCode: promo.code,
+      bonusPaise: computePromoBonusPaise(amountPaise, promo),
+    };
+  }
+
+  private assertInitiationMatchesInput(
+    existing: Payment,
+    userId: string,
+    amountPaise: number,
+    paymentMethod: string,
+    normalizedPromoCode: string | null,
+  ): void {
+    const existingPromo = existing.promoCode ?? null;
+    if (
+      existing.userId !== userId ||
+      existing.amountPaise !== amountPaise ||
+      existing.paymentMethod !== paymentMethod ||
+      existingPromo !== normalizedPromoCode
+    ) {
+      throw new ConflictException({
+        code: 'IDEMPOTENCY_KEY_CONFLICT',
+        message: 'Idempotency key already used for a different payment request.',
+      });
+    }
   }
 
   async initiateRecharge(userId: string, input: InitiateRechargeInput) {
     const amountPaise = input.amountInr * 100;
+    const normalizedPromo = input.promoCode?.trim().toUpperCase() ?? null;
+
     const existing = await this.prisma.payment.findUnique({
       where: { idempotencyKey: input.idempotencyKey },
     });
     if (existing) {
-      if (existing.userId !== userId || existing.amountPaise !== amountPaise) {
-        throw new ConflictException({
-          code: 'IDEMPOTENCY_KEY_CONFLICT',
-          message: 'Idempotency key already used for a different payment request.',
-        });
-      }
+      this.assertInitiationMatchesInput(
+        existing,
+        userId,
+        amountPaise,
+        input.paymentMethod,
+        normalizedPromo,
+      );
       return existing;
     }
 
-    const bonusPaise = this.calculatePromoBonusPaise(amountPaise, input.promoCode);
+    const setting = await this.prisma.platformSetting.findUnique({ where: { id: 'global' } });
+    const minRechargeInr = setting?.minRechargeInr ?? DEFAULT_MIN_RECHARGE_INR;
+    if (input.amountInr < minRechargeInr) {
+      throw new BadRequestException({
+        code: 'RECHARGE_BELOW_MINIMUM',
+        message: `Minimum recharge amount is ₹${minRechargeInr}.`,
+      });
+    }
+
+    let approvedPromoCode: string | null = null;
+    let bonusPaise = 0;
+    if (normalizedPromo) {
+      const evaluated = await this.validateAndComputePromoBonus(
+        this.prisma,
+        userId,
+        amountPaise,
+        normalizedPromo,
+      );
+      approvedPromoCode = evaluated.promoCode;
+      bonusPaise = evaluated.bonusPaise;
+    }
+
     const gatewayOrder = await this.gateway.createOrder({
       amountPaise,
       currency: 'INR',
       receipt: `rcpt_${Date.now()}`,
-      notes: { userId, promoCode: input.promoCode ?? '' },
+      notes: { userId, ...(approvedPromoCode ? { promoCode: approvedPromoCode } : {}) },
     });
 
     try {
-      return await this.prisma.payment.create({
-        data: {
-          userId,
-          provider: gatewayOrder.provider,
-          gatewayOrderId: gatewayOrder.gatewayOrderId,
-          amountPaise,
-          bonusPaise,
-          paymentMethod: input.paymentMethod,
-          idempotencyKey: input.idempotencyKey,
-          status: PaymentStatus.INITIATED,
-          metadata: gatewayOrder.checkoutConfig as Prisma.InputJsonValue,
-        },
+      return await this.prisma.$transaction(async (tx) => {
+        const insideExisting = await tx.payment.findUnique({
+          where: { idempotencyKey: input.idempotencyKey },
+        });
+        if (insideExisting) {
+          this.assertInitiationMatchesInput(
+            insideExisting,
+            userId,
+            amountPaise,
+            input.paymentMethod,
+            normalizedPromo,
+          );
+          return insideExisting;
+        }
+
+        if (approvedPromoCode) {
+          const revalidated = await this.validateAndComputePromoBonus(
+            tx,
+            userId,
+            amountPaise,
+            approvedPromoCode,
+          );
+          bonusPaise = revalidated.bonusPaise;
+        }
+
+        return tx.payment.create({
+          data: {
+            userId,
+            provider: gatewayOrder.provider,
+            gatewayOrderId: gatewayOrder.gatewayOrderId,
+            amountPaise,
+            bonusPaise,
+            promoCode: approvedPromoCode,
+            paymentMethod: input.paymentMethod,
+            idempotencyKey: input.idempotencyKey,
+            status: PaymentStatus.INITIATED,
+            metadata: {
+              checkoutConfig: gatewayOrder.checkoutConfig,
+            } as Prisma.InputJsonValue,
+          },
+        });
       });
     } catch (err) {
       if (isPrismaUniqueConstraintError(err)) {
         const concurrent = await this.prisma.payment.findUnique({
           where: { idempotencyKey: input.idempotencyKey },
         });
-        if (concurrent && concurrent.userId === userId && concurrent.amountPaise === amountPaise) {
+        if (concurrent) {
+          this.assertInitiationMatchesInput(
+            concurrent,
+            userId,
+            amountPaise,
+            input.paymentMethod,
+            normalizedPromo,
+          );
           return concurrent;
         }
         throw new ConflictException({
@@ -241,20 +542,88 @@ export class WalletService {
       });
     }
 
-    const result = await this.prisma.$transaction(async (tx) => {
-      const payment = await tx.payment.findFirst({
-        where: {
-          id: input.paymentId,
-          userId,
-          gatewayOrderId: input.gatewayOrderId,
-        },
-      });
-      if (!payment) {
-        throw new NotFoundException({ code: 'PAYMENT_NOT_FOUND', message: 'Payment order not found' });
-      }
-
-      return this.capturePaymentInTx(tx, payment, input.gatewayPaymentId, 'PAYMENT');
+    const ownedPayment = await this.prisma.payment.findFirst({
+      where: {
+        id: input.paymentId,
+        userId,
+        gatewayOrderId: input.gatewayOrderId,
+      },
     });
+    if (!ownedPayment) {
+      throw new NotFoundException({ code: 'PAYMENT_NOT_FOUND', message: 'Payment order not found' });
+    }
+
+    if (ownedPayment.status === PaymentStatus.CAPTURED) {
+      if (ownedPayment.gatewayPaymentId && ownedPayment.gatewayPaymentId !== input.gatewayPaymentId) {
+        throw new ConflictException({
+          code: 'PAYMENT_MISMATCH',
+          message: 'This payment order was already settled with a different gateway payment ID.',
+        });
+      }
+      const wallet = await this.prisma.wallet.upsert({
+        where: { userId: ownedPayment.userId },
+        update: {},
+        create: { userId: ownedPayment.userId, balancePaise: 0 },
+      });
+      return { payment: ownedPayment, wallet, idempotentReplay: true };
+    }
+
+    if (
+      ownedPayment.status !== PaymentStatus.INITIATED &&
+      ownedPayment.status !== PaymentStatus.AUTHORIZED
+    ) {
+      throw new BadRequestException({
+        code: 'PAYMENT_NOT_CAPTURABLE',
+        message: `Payment in status ${ownedPayment.status} cannot be captured.`,
+      });
+    }
+
+    const usedElsewhere = await this.prisma.payment.findFirst({
+      where: {
+        gatewayPaymentId: input.gatewayPaymentId,
+        id: { not: ownedPayment.id },
+      },
+      select: { id: true },
+    });
+    if (usedElsewhere) {
+      throw new ConflictException({
+        code: 'GATEWAY_PAYMENT_ALREADY_USED',
+        message: 'Gateway payment ID is already linked to a different order.',
+      });
+    }
+
+    const verifiedStatus = await this.gateway.verifyPaymentStatus({
+      gatewayOrderId: ownedPayment.gatewayOrderId,
+      gatewayPaymentId: input.gatewayPaymentId,
+      expectedAmountPaise: ownedPayment.amountPaise,
+      currency: ownedPayment.currency,
+    });
+
+    let result: { payment: Payment; wallet: Wallet; idempotentReplay: boolean };
+    try {
+      result = await this.prisma.$transaction(async (tx) => {
+        const fresh = await tx.payment.findFirst({
+          where: {
+            id: input.paymentId,
+            userId,
+            gatewayOrderId: input.gatewayOrderId,
+          },
+        });
+        if (!fresh) {
+          throw new NotFoundException({ code: 'PAYMENT_NOT_FOUND', message: 'Payment order not found' });
+        }
+
+        return this.capturePaymentInTx(tx, fresh, verifiedStatus.gatewayPaymentId, 'PAYMENT');
+      });
+    } catch (err) {
+      if (isPrismaUniqueConstraintError(err)) {
+        throw new ConflictException({
+          code: 'GATEWAY_PAYMENT_ALREADY_USED',
+          message: 'Gateway payment ID has already been credited to another order.',
+        });
+      }
+      throw err;
+    }
 
     if (!result.idempotentReplay) {
       await this.jobs.enqueuePaymentReconciliation(result.payment.id);
@@ -266,7 +635,8 @@ export class WalletService {
     provider: string,
     rawBody: string,
     signature: string,
-    payload: { eventId?: string; eventType?: string; gatewayOrderId?: string; gatewayPaymentId?: string },
+    payload: Record<string, unknown>,
+    headers: Record<string, string | undefined> = {},
   ) {
     if (!this.gateway.verifyWebhookSignature(rawBody, signature)) {
       throw new UnauthorizedException({
@@ -275,41 +645,124 @@ export class WalletService {
       });
     }
 
-    const eventId = payload.eventId?.trim();
-    if (!eventId) {
-      throw new BadRequestException({
-        code: 'WEBHOOK_EVENT_ID_REQUIRED',
-        message: 'Webhook payload must include a stable eventId for idempotency.',
-      });
-    }
+    const parsed = this.gateway.parseWebhookEvent({ provider, headers, payload });
 
     try {
       const outcome = await this.prisma.$transaction(async (tx) => {
-        const existingEvent = await tx.paymentWebhookEvent.findUnique({ where: { eventId } });
+        const existingEvent = await tx.paymentWebhookEvent.findUnique({
+          where: { eventId: parsed.eventId },
+        });
         if (existingEvent) {
           return { processed: true, idempotentReplay: true };
         }
 
-        const payment = payload.gatewayOrderId
-          ? await tx.payment.findUnique({ where: { gatewayOrderId: payload.gatewayOrderId } })
+        let payment = parsed.gatewayOrderId
+          ? await tx.payment.findUnique({ where: { gatewayOrderId: parsed.gatewayOrderId } })
           : null;
+
+        if (!payment && parsed.gatewayPaymentId) {
+          payment = await tx.payment.findUnique({
+            where: { gatewayPaymentId: parsed.gatewayPaymentId },
+          });
+        }
+
+        const matchedRefund =
+          parsed.gatewayRefundId && tx.refund
+            ? await tx.refund.findFirst({ where: { gatewayRefundId: parsed.gatewayRefundId } })
+            : null;
+        if (!payment && matchedRefund?.paymentId) {
+          payment = await tx.payment.findUnique({ where: { id: matchedRefund.paymentId } });
+        }
+
+        if (parsed.eventType === 'payment.captured' && payment) {
+          if (
+            parsed.amountPaise !== undefined &&
+            parsed.amountPaise !== payment.amountPaise
+          ) {
+            throw new BadRequestException({
+              code: 'PAYMENT_AMOUNT_MISMATCH',
+              message: 'Webhook captured amount does not match stored payment amount.',
+            });
+          }
+          if (
+            parsed.currency !== undefined &&
+            parsed.currency.toUpperCase() !== payment.currency.toUpperCase()
+          ) {
+            throw new BadRequestException({
+              code: 'PAYMENT_CURRENCY_MISMATCH',
+              message: 'Webhook currency does not match stored payment currency.',
+            });
+          }
+          if (
+            payment.status === PaymentStatus.INITIATED ||
+            payment.status === PaymentStatus.AUTHORIZED
+          ) {
+            await this.capturePaymentInTx(
+              tx,
+              payment,
+              parsed.gatewayPaymentId,
+              'PAYMENT_WEBHOOK',
+            );
+          }
+        } else if (parsed.eventType === 'payment.failed' && payment) {
+          // Out-of-order safety: never downgrade a CAPTURED / REFUNDED payment to FAILED
+          await tx.payment.updateMany({
+            where: {
+              id: payment.id,
+              status: { in: [PaymentStatus.INITIATED, PaymentStatus.AUTHORIZED] },
+            },
+            data: { status: PaymentStatus.FAILED },
+          });
+        } else if (
+          (parsed.eventType === 'refund.processed' ||
+            parsed.eventType === 'refund.failed' ||
+            parsed.eventType === 'refund.created') &&
+          matchedRefund &&
+          tx.refund
+        ) {
+          if (parsed.eventType === 'refund.processed') {
+            await tx.refund.updateMany({
+              where: { id: matchedRefund.id, status: { in: ['PENDING', 'PROCESSED'] } },
+              data: { status: 'PROCESSED' },
+            });
+          } else if (parsed.eventType === 'refund.failed') {
+            await tx.refund.updateMany({
+              where: { id: matchedRefund.id, status: { in: ['PENDING'] } },
+              data: { status: 'FAILED' },
+            });
+          }
+
+          if (payment) {
+            const agg = await tx.refund.aggregate({
+              where: { paymentId: payment.id, status: 'PROCESSED' },
+              _sum: { amountPaise: true },
+            });
+            const processedSum = agg._sum.amountPaise ?? 0;
+            const nextStatus =
+              processedSum >= payment.amountPaise
+                ? PaymentStatus.REFUNDED
+                : processedSum > 0
+                  ? PaymentStatus.PARTIALLY_REFUNDED
+                  : PaymentStatus.CAPTURED;
+            await tx.payment.update({
+              where: { id: payment.id },
+              data: { status: nextStatus },
+            });
+          }
+        }
 
         await tx.paymentWebhookEvent.create({
           data: {
             paymentId: payment?.id,
-            provider,
-            eventId,
-            eventType: payload.eventType ?? 'payment.captured',
+            provider: parsed.provider,
+            eventId: parsed.eventId,
+            eventType: parsed.eventType,
             signature,
             payload: payload as Prisma.InputJsonValue,
             processedAt: new Date(),
             status: 'PROCESSED',
           },
         });
-
-        if (payment && payload.eventType === 'payment.captured') {
-          await this.capturePaymentInTx(tx, payment, payload.gatewayPaymentId, 'PAYMENT_WEBHOOK');
-        }
 
         return { processed: true, idempotentReplay: false };
       });

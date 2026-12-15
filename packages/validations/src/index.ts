@@ -741,6 +741,7 @@ export const adminPaymentsQuerySchema = paginationSchema.extend({
 export const adminRefundsQuerySchema = paginationSchema.extend({
   status: z.string().trim().min(2).max(40).optional(),
   paymentId: resourceIdSchema.optional(),
+  refundTarget: z.nativeEnum(RefundTarget).optional(),
 });
 
 export const adminReviewsQuerySchema = paginationSchema.extend({

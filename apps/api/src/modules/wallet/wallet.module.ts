@@ -7,6 +7,7 @@ import {
   Module,
   Param,
   Post,
+  Put,
   Query,
   type RawBodyRequest,
   Req,
@@ -14,10 +15,14 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import {
+  autoRechargeConfigSchema,
   initiateRechargeSchema,
   verifyPaymentSchema,
+  walletTransactionsQuerySchema,
+  type AutoRechargeConfigInput,
   type InitiateRechargeInput,
   type VerifyPaymentInput,
+  type WalletTransactionsQueryInput,
 } from '@astrodev/validations';
 import { CurrentUser, JwtUserPayload, Public } from '../../common/decorators/auth.decorators';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
@@ -38,14 +43,24 @@ export class WalletController {
   @ApiBearerAuth()
   listTransactions(
     @CurrentUser() user: JwtUserPayload,
-    @Query('page') page?: string,
-    @Query('limit') limit?: string,
+    @Query(new ZodValidationPipe(walletTransactionsQuerySchema)) query: WalletTransactionsQueryInput,
   ) {
-    return this.walletService.listTransactions(
-      user.sub,
-      page ? Number(page) : undefined,
-      limit ? Number(limit) : undefined,
-    );
+    return this.walletService.listTransactions(user.sub, query);
+  }
+
+  @Get('wallet/auto-recharge')
+  @ApiBearerAuth()
+  getAutoRecharge(@CurrentUser() user: JwtUserPayload) {
+    return this.walletService.getAutoRechargeConfig(user.sub);
+  }
+
+  @Put('wallet/auto-recharge')
+  @ApiBearerAuth()
+  updateAutoRecharge(
+    @CurrentUser() user: JwtUserPayload,
+    @Body(new ZodValidationPipe(autoRechargeConfigSchema)) body: AutoRechargeConfigInput,
+  ) {
+    return this.walletService.updateAutoRechargeConfig(user.sub, body);
   }
 
   @Post('payments/recharge/initiate')
@@ -72,6 +87,7 @@ export class WalletController {
     @Param('provider') provider: string,
     @Headers('x-webhook-signature') webhookSignature: string | undefined,
     @Headers('x-razorpay-signature') razorpaySignature: string | undefined,
+    @Headers('x-razorpay-event-id') razorpayEventId: string | undefined,
     @Req() req: RawBodyRequest<Request>,
     @Body() body: Record<string, unknown>,
   ) {
@@ -83,7 +99,9 @@ export class WalletController {
     }
     const rawBody = req.rawBody.toString('utf8');
     const signature = webhookSignature || razorpaySignature || '';
-    return this.walletService.processWebhook(provider, rawBody, signature, body as never);
+    return this.walletService.processWebhook(provider, rawBody, signature, body, {
+      'x-razorpay-event-id': razorpayEventId,
+    });
   }
 }
 

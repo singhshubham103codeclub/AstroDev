@@ -1056,10 +1056,18 @@ describe('@astrodev/validations shared Zod schemas', () => {
         limit: 20,
         status: PaymentStatus.CAPTURED,
       });
-      expect(adminRefundsQuerySchema.parse({ paymentId: 'pay_9001' })).toEqual({
+      expect(
+        adminRefundsQuerySchema.parse({
+          paymentId: 'pay_9001',
+          status: 'PENDING',
+          refundTarget: RefundTarget.SOURCE_GATEWAY,
+        }),
+      ).toEqual({
         page: 1,
         limit: 20,
         paymentId: 'pay_9001',
+        status: 'PENDING',
+        refundTarget: RefundTarget.SOURCE_GATEWAY,
       });
 
       expect(adminReviewsQuerySchema.parse({ rating: '5', moderationStatus: ReviewModerationStatus.VISIBLE })).toEqual({

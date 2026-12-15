@@ -1,11 +1,21 @@
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  GatewayTimeoutException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import * as crypto from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import type { ProviderMode } from '@astrodev/types';
 import type {
   EmailProvider,
+  GatewayPaymentVerificationResult,
+  GatewayRefundResult,
   ObjectStorageProvider,
+  ParsedGatewayWebhookEvent,
   PaymentGatewayOrderRequest,
   PaymentGatewayOrderResponse,
   PaymentGatewayProvider,
@@ -47,6 +57,11 @@ export class HmacPaymentGatewayAdapter implements PaymentGatewayProvider {
 
     if (mode === 'development') {
       const gatewayOrderId = `order_sandbox_${crypto.randomBytes(10).toString('hex')}`;
+      const sampleGatewayPaymentId = `pay_sandbox_${crypto.randomBytes(8).toString('hex')}`;
+      const devSignatureHint = crypto
+        .createHmac('sha256', 'astrodev-sandbox-secret')
+        .update(`${gatewayOrderId}|${sampleGatewayPaymentId}`)
+        .digest('hex');
       return {
         provider: `${this.providerName}:sandbox`,
         mode: 'development',
@@ -55,8 +70,11 @@ export class HmacPaymentGatewayAdapter implements PaymentGatewayProvider {
         currency: input.currency,
         checkoutConfig: {
           keyId: 'sandbox_dev_key',
+          mode: 'development',
           sandboxMode: true,
           receipt: input.receipt,
+          sampleGatewayPaymentId,
+          devSignatureHint,
         },
       };
     }
@@ -113,6 +131,7 @@ export class HmacPaymentGatewayAdapter implements PaymentGatewayProvider {
         currency: input.currency,
         checkoutConfig: {
           keyId,
+          mode: 'real',
           sandboxMode: false,
           receipt: input.receipt,
         },
@@ -171,6 +190,319 @@ export class HmacPaymentGatewayAdapter implements PaymentGatewayProvider {
       Buffer.from(expected, 'utf8'),
       Buffer.from(signatureHeader, 'utf8'),
     );
+  }
+
+  async verifyPaymentStatus(input: {
+    gatewayOrderId: string;
+    gatewayPaymentId: string;
+    expectedAmountPaise: number;
+    currency: string;
+  }): Promise<GatewayPaymentVerificationResult> {
+    const mode = this.getMode();
+    if (mode === 'unconfigured') {
+      throw new ServiceUnavailableException({
+        code: 'PAYMENT_PROVIDER_UNCONFIGURED',
+        message: 'Payment gateway credentials are required to verify payment capture status.',
+      });
+    }
+
+    if (mode === 'development') {
+      return {
+        verified: true,
+        mode: 'development',
+        gatewayPaymentId: input.gatewayPaymentId,
+        gatewayOrderId: input.gatewayOrderId,
+        status: 'captured',
+        amountPaise: input.expectedAmountPaise,
+        currency: input.currency.toUpperCase(),
+      };
+    }
+
+    if (this.providerName.toLowerCase() !== 'razorpay') {
+      throw new ServiceUnavailableException({
+        code: 'PAYMENT_PROVIDER_UNSUPPORTED',
+        message: `Payment provider "${this.providerName}" is not supported for live status verification.`,
+      });
+    }
+
+    const keyId = process.env.PAYMENT_KEY_ID!.trim();
+    const keySecret = process.env.PAYMENT_KEY_SECRET!.trim();
+    const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+
+    let response: Response;
+    try {
+      response = await fetch(
+        `https://api.razorpay.com/v1/payments/${encodeURIComponent(input.gatewayPaymentId)}`,
+        {
+          method: 'GET',
+          headers: { Authorization: `Basic ${auth}` },
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+    } catch (err) {
+      const errorName = err instanceof Error ? err.name : '';
+      if (errorName === 'TimeoutError' || errorName === 'AbortError') {
+        this.logger.error('Razorpay payment verification request timed out.');
+        throw new GatewayTimeoutException({
+          code: 'PAYMENT_GATEWAY_TIMEOUT',
+          message: 'Payment gateway verification timed out. Please retry shortly.',
+        });
+      }
+      this.logger.error(`Razorpay payment lookup failed: ${(err as Error).message}`);
+      throw new ServiceUnavailableException({
+        code: 'PAYMENT_GATEWAY_UNREACHABLE',
+        message: 'Unable to reach Razorpay payment verification API.',
+      });
+    }
+
+    if (!response.ok) {
+      this.logger.warn(`Razorpay payment verification returned HTTP ${response.status}`);
+      if (response.status === 400 || response.status === 404) {
+        throw new BadRequestException({
+          code: 'PAYMENT_GATEWAY_NOT_FOUND',
+          message: 'Payment record could not be confirmed on the payment gateway.',
+        });
+      }
+      throw new ServiceUnavailableException({
+        code: 'PAYMENT_GATEWAY_ERROR',
+        message: 'Payment gateway returned an error while verifying payment status.',
+      });
+    }
+
+    const data = (await response.json()) as {
+      id?: string;
+      order_id?: string | null;
+      status?: string;
+      amount?: number;
+      currency?: string;
+    };
+
+    if (data.id !== input.gatewayPaymentId) {
+      throw new ConflictException({
+        code: 'PAYMENT_MISMATCH',
+        message: 'Gateway payment identifier mismatch.',
+      });
+    }
+    if (data.order_id !== input.gatewayOrderId) {
+      throw new BadRequestException({
+        code: 'PAYMENT_ORDER_MISMATCH',
+        message: 'Gateway payment does not belong to this order.',
+      });
+    }
+    if (data.status !== 'captured') {
+      throw new BadRequestException({
+        code: 'PAYMENT_NOT_CAPTURED',
+        message: `Gateway payment status is "${data.status ?? 'unknown'}", expected "captured".`,
+      });
+    }
+    if (
+      !Number.isInteger(data.amount) ||
+      data.amount !== input.expectedAmountPaise ||
+      (data.currency ?? '').toUpperCase() !== input.currency.toUpperCase()
+    ) {
+      throw new BadRequestException({
+        code: 'PAYMENT_AMOUNT_MISMATCH',
+        message: 'Gateway captured amount or currency does not match the stored order.',
+      });
+    }
+
+    return {
+      verified: true,
+      mode: 'real',
+      gatewayPaymentId: data.id,
+      gatewayOrderId: data.order_id,
+      status: data.status,
+      amountPaise: data.amount,
+      currency: data.currency!.toUpperCase(),
+    };
+  }
+
+  async createRefund(input: {
+    gatewayPaymentId: string;
+    amountPaise: number;
+    reason: string;
+    idempotencyKey?: string;
+  }): Promise<GatewayRefundResult> {
+    const mode = this.getMode();
+    if (mode === 'unconfigured') {
+      throw new ServiceUnavailableException({
+        code: 'PAYMENT_PROVIDER_UNCONFIGURED',
+        message: 'Payment gateway credentials are required for source-gateway refunds.',
+      });
+    }
+
+    if (mode === 'development') {
+      return {
+        mode: 'development',
+        gatewayRefundId: `rfnd_sandbox_${crypto.randomBytes(8).toString('hex')}`,
+        gatewayPaymentId: input.gatewayPaymentId,
+        amountPaise: input.amountPaise,
+        status: 'pending',
+      };
+    }
+
+    if (this.providerName.toLowerCase() !== 'razorpay') {
+      throw new ServiceUnavailableException({
+        code: 'PAYMENT_PROVIDER_UNSUPPORTED',
+        message: `Payment provider "${this.providerName}" is not supported for source-gateway refunds.`,
+      });
+    }
+
+    const keyId = process.env.PAYMENT_KEY_ID!.trim();
+    const keySecret = process.env.PAYMENT_KEY_SECRET!.trim();
+    const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+
+    let response: Response;
+    try {
+      response = await fetch(
+        `https://api.razorpay.com/v1/payments/${encodeURIComponent(input.gatewayPaymentId)}/refund`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${auth}`,
+            'Content-Type': 'application/json',
+            ...(input.idempotencyKey ? { 'X-Razorpay-Idempotency': input.idempotencyKey } : {}),
+          },
+          body: JSON.stringify({
+            amount: input.amountPaise,
+            speed: 'normal',
+            notes: { reason: input.reason },
+            ...(input.idempotencyKey ? { receipt: input.idempotencyKey.slice(0, 40) } : {}),
+          }),
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+    } catch (err) {
+      const errorName = err instanceof Error ? err.name : '';
+      if (errorName === 'TimeoutError' || errorName === 'AbortError') {
+        this.logger.error('Razorpay refund request timed out.');
+        throw new GatewayTimeoutException({
+          code: 'REFUND_GATEWAY_TIMEOUT',
+          message: 'Payment gateway refund request timed out.',
+        });
+      }
+      this.logger.error(`Razorpay refund network error: ${(err as Error).message}`);
+      throw new ServiceUnavailableException({
+        code: 'REFUND_GATEWAY_UNREACHABLE',
+        message: 'Unable to reach Razorpay refund API.',
+      });
+    }
+
+    if (!response.ok) {
+      this.logger.warn(`Razorpay refund rejected with HTTP ${response.status}`);
+      throw new BadRequestException({
+        code: 'REFUND_GATEWAY_REJECTED',
+        message: 'Payment gateway rejected the refund request.',
+      });
+    }
+
+    const data = (await response.json()) as {
+      id?: string;
+      payment_id?: string;
+      amount?: number;
+      status?: string;
+    };
+    if (!data.id) {
+      throw new ServiceUnavailableException({
+        code: 'REFUND_GATEWAY_ERROR',
+        message: 'Payment gateway returned an invalid refund payload.',
+      });
+    }
+
+    const normalizedStatus: GatewayRefundResult['status'] =
+      data.status === 'processed' ? 'processed' : data.status === 'failed' ? 'failed' : 'pending';
+
+    return {
+      mode: 'real',
+      gatewayRefundId: data.id,
+      gatewayPaymentId: data.payment_id ?? input.gatewayPaymentId,
+      amountPaise: typeof data.amount === 'number' ? data.amount : input.amountPaise,
+      status: normalizedStatus,
+    };
+  }
+
+  parseWebhookEvent(input: {
+    provider: string;
+    headers: Record<string, string | undefined>;
+    payload: Record<string, unknown>;
+  }): ParsedGatewayWebhookEvent {
+    const normalizedProvider = input.provider.trim().toLowerCase();
+    if (normalizedProvider !== 'razorpay') {
+      throw new BadRequestException({
+        code: 'WEBHOOK_PROVIDER_UNSUPPORTED',
+        message: `Webhook provider "${normalizedProvider}" is not supported.`,
+      });
+    }
+
+    const asRecord = (v: unknown): Record<string, unknown> | undefined =>
+      typeof v === 'object' && v !== null && !Array.isArray(v)
+        ? (v as Record<string, unknown>)
+        : undefined;
+    const asString = (v: unknown): string | undefined =>
+      typeof v === 'string' && v.trim().length > 0 ? v.trim() : undefined;
+    const asInt = (v: unknown): number | undefined =>
+      typeof v === 'number' && Number.isInteger(v) ? v : undefined;
+
+    const headerEventId = asString(input.headers['x-razorpay-event-id']);
+    const nativeEventType = asString(input.payload.event);
+    const nativePayload = asRecord(input.payload.payload);
+    const paymentEntity = asRecord(asRecord(nativePayload?.payment)?.entity);
+    const refundEntity = asRecord(asRecord(nativePayload?.refund)?.entity);
+
+    const isNativeFormat = Boolean(nativeEventType || paymentEntity || refundEntity);
+    if (isNativeFormat) {
+      const eventType = nativeEventType ?? '';
+      const gatewayPaymentId = asString(paymentEntity?.id) ?? asString(refundEntity?.payment_id);
+      const gatewayOrderId = asString(paymentEntity?.order_id) ?? asString(refundEntity?.order_id);
+      const gatewayRefundId = asString(refundEntity?.id);
+      const amountPaise = asInt(refundEntity?.amount) ?? asInt(paymentEntity?.amount);
+      const currency = (asString(refundEntity?.currency) ?? asString(paymentEntity?.currency))?.toUpperCase();
+      const entityId = gatewayRefundId ?? gatewayPaymentId ?? gatewayOrderId;
+      const eventId =
+        headerEventId ??
+        asString(input.payload.eventId) ??
+        (eventType && entityId ? `${eventType}:${entityId}` : undefined);
+
+      if (!eventId || !eventType) {
+        throw new BadRequestException({
+          code: 'WEBHOOK_PAYLOAD_INVALID',
+          message: 'Webhook payload must contain event metadata and a stable event identifier.',
+        });
+      }
+
+      return {
+        provider: normalizedProvider,
+        eventId,
+        eventType,
+        gatewayOrderId,
+        gatewayPaymentId,
+        gatewayRefundId,
+        amountPaise,
+        currency,
+        isNativeFormat: true,
+      };
+    }
+
+    const legacyEventId = headerEventId ?? asString(input.payload.eventId);
+    const legacyEventType = asString(input.payload.eventType);
+    if (!legacyEventId || !legacyEventType) {
+      throw new BadRequestException({
+        code: 'WEBHOOK_EVENT_ID_REQUIRED',
+        message: 'Webhook payload must include a stable eventId for idempotency.',
+      });
+    }
+
+    return {
+      provider: normalizedProvider,
+      eventId: legacyEventId,
+      eventType: legacyEventType,
+      gatewayOrderId: asString(input.payload.gatewayOrderId),
+      gatewayPaymentId: asString(input.payload.gatewayPaymentId),
+      gatewayRefundId: asString(input.payload.gatewayRefundId),
+      amountPaise: asInt(input.payload.amountPaise),
+      currency: asString(input.payload.currency)?.toUpperCase(),
+      isNativeFormat: false,
+    };
   }
 }
 

@@ -206,7 +206,14 @@ export default function ConsultationWorkspacePage() {
       const order = await apiRequest<{
         id: string;
         gatewayOrderId: string;
-        metadata?: { checkoutConfig?: { devSignatureHint?: string; sampleGatewayPaymentId?: string } };
+        metadata?: {
+          checkoutConfig?: {
+            sandboxMode?: boolean;
+            mode?: string;
+            devSignatureHint?: string;
+            sampleGatewayPaymentId?: string;
+          };
+        };
       }>('/payments/recharge/initiate', {
         method: 'POST',
         token: accessToken,
@@ -216,8 +223,9 @@ export default function ConsultationWorkspacePage() {
           idempotencyKey: `ws_rcg_${Date.now()}`,
         }),
       });
-      const sig = order.metadata?.checkoutConfig?.devSignatureHint;
-      if (sig) {
+      const cfg = order.metadata?.checkoutConfig;
+      const isSandbox = cfg?.sandboxMode === true || cfg?.mode === 'development';
+      if (isSandbox && cfg?.devSignatureHint && cfg?.sampleGatewayPaymentId) {
         const verified = await apiRequest<{ wallet: { balancePaise: number } }>(
           '/payments/recharge/verify',
           {
@@ -226,19 +234,18 @@ export default function ConsultationWorkspacePage() {
             body: JSON.stringify({
               paymentId: order.id,
               gatewayOrderId: order.gatewayOrderId,
-              gatewayPaymentId:
-                order.metadata?.checkoutConfig?.sampleGatewayPaymentId ?? `pay_ws_${Date.now()}`,
-              gatewaySignature: sig,
+              gatewayPaymentId: cfg.sampleGatewayPaymentId,
+              gatewaySignature: cfg.devSignatureHint,
             }),
           },
         );
         updateWalletBalance(verified.wallet.balancePaise);
         setRechargeOpen(false);
         queryClient.invalidateQueries({ queryKey: ['wallet-summary'] });
-        toast.success(`Added ₹${amountInr} to your Sanctuary wallet!`);
+        toast.success(`Added ₹${amountInr} (sandbox) to your Sanctuary wallet!`);
       } else {
         setRechargeOpen(false);
-        toast.info(`Order ${order.gatewayOrderId} initiated — complete payment in Wallet.`);
+        toast.info(`Order ${order.gatewayOrderId} initiated — complete Razorpay checkout in Wallet.`);
       }
     } catch (err) {
       toast.error((err as Error).message);

@@ -1,10 +1,13 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Get,
+  Inject,
   Module,
   NotFoundException,
+  Optional,
   Param,
   Patch,
   Post,
@@ -12,24 +15,47 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Prisma } from '@prisma/client';
-import { PaymentStatus, UserRole, WalletTransactionType } from '@astrodev/types';
+import { PaymentStatus, RefundTarget, UserRole, WalletTransactionType } from '@astrodev/types';
 import { normalizePagination } from '@astrodev/utils';
 import {
+  adminRefundsQuerySchema,
   processRefundSchema,
   upsertServiceSchema,
+  type AdminRefundsQueryInput,
   type ProcessRefundInput,
   type UpsertServiceInput,
 } from '@astrodev/validations';
 import { CurrentUser, JwtUserPayload, Roles } from '../../common/decorators/auth.decorators';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { PrismaService } from '../../database/prisma.service';
+import { HmacPaymentGatewayAdapter } from '../../integrations/adapters/default-providers.adapter';
+import {
+  PAYMENT_GATEWAY_PROVIDER,
+  PaymentGatewayProvider,
+} from '../../integrations/interfaces/providers.interface';
+
+function isPrismaUniqueConstraintError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code?: unknown }).code === 'P2002'
+  );
+}
 
 @ApiTags('Admin')
 @ApiBearerAuth()
 @Roles(UserRole.ADMIN)
 @Controller('admin')
 export class AdminController {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly gateway: PaymentGatewayProvider;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() @Inject(PAYMENT_GATEWAY_PROVIDER) gateway?: PaymentGatewayProvider,
+  ) {
+    this.gateway = gateway ?? new HmacPaymentGatewayAdapter();
+  }
 
   @Get('analytics')
   async getAnalytics() {
@@ -115,111 +141,419 @@ export class AdminController {
     });
   }
 
+  @Get('refunds')
+  async listRefunds(
+    @Query(new ZodValidationPipe(adminRefundsQuerySchema)) query: AdminRefundsQueryInput,
+  ) {
+    const pg = normalizePagination(query.page, query.limit);
+    const where: Prisma.RefundWhereInput = {};
+    if (query.status) {
+      where.status = query.status.trim().toUpperCase();
+    }
+    if (query.paymentId) {
+      where.paymentId = query.paymentId;
+    }
+    if (query.refundTarget) {
+      where.refundTarget = query.refundTarget;
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.refund.findMany({
+        where,
+        include: {
+          payment: { select: { id: true, gatewayOrderId: true, amountPaise: true } },
+          user: { select: { id: true, fullName: true, email: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip: pg.skip,
+        take: pg.limit,
+      }),
+      this.prisma.refund.count({ where }),
+    ]);
+
+    return {
+      items,
+      meta: {
+        page: pg.page,
+        limit: pg.limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / pg.limit)),
+      },
+    };
+  }
+
   @Post('refunds')
   async processRefund(
     @CurrentUser() admin: JwtUserPayload,
     @Body(new ZodValidationPipe(processRefundSchema)) body: ProcessRefundInput,
   ) {
-    return this.prisma.$transaction(async (tx) => {
-      if (body.idempotencyKey) {
-        const existingTx = await tx.walletTransaction.findUnique({
-          where: { idempotencyKey: `refund_idem_${body.idempotencyKey}` },
+    const target = body.refundTarget ?? RefundTarget.WALLET;
+
+    const assertIdempotentMatch = (existing: {
+      paymentId: string | null;
+      amountPaise: number;
+      refundTarget: RefundTarget | string;
+    }) => {
+      if (
+        existing.paymentId !== body.paymentId ||
+        existing.amountPaise !== body.amountPaise ||
+        existing.refundTarget !== target
+      ) {
+        throw new ConflictException({
+          code: 'IDEMPOTENCY_KEY_CONFLICT',
+          message: 'Refund idempotency key already used with different parameters.',
         });
-        if (existingTx?.referenceId) {
-          const existingRefund = await tx.refund.findUnique({
-            where: { id: existingTx.referenceId },
+      }
+    };
+
+    if (target === RefundTarget.WALLET) {
+      try {
+        return await this.prisma.$transaction(async (tx) => {
+          if (body.idempotencyKey) {
+            const byKey = await tx.refund.findUnique({
+              where: { idempotencyKey: body.idempotencyKey },
+            });
+            if (byKey) {
+              assertIdempotentMatch(byKey);
+              return byKey;
+            }
+            const existingTx = await tx.walletTransaction.findUnique({
+              where: { idempotencyKey: `refund_idem_${body.idempotencyKey}` },
+            });
+            if (existingTx?.referenceId) {
+              const existingRefund = await tx.refund.findUnique({
+                where: { id: existingTx.referenceId },
+              });
+              if (existingRefund) {
+                assertIdempotentMatch(existingRefund);
+                return existingRefund;
+              }
+            }
+          }
+
+          // Row-lock payment and ensure it is in a refundable state
+          const locked = await tx.$executeRaw`
+            UPDATE payments
+            SET updated_at = NOW()
+            WHERE id = ${body.paymentId}
+              AND status IN ('CAPTURED', 'PARTIALLY_REFUNDED')
+          `;
+
+          const payment = await tx.payment.findUnique({ where: { id: body.paymentId } });
+          if (!payment) {
+            throw new NotFoundException({ code: 'PAYMENT_NOT_FOUND', message: 'Payment not found' });
+          }
+          if (locked === 0) {
+            throw new BadRequestException({
+              code: 'PAYMENT_NOT_REFUNDABLE',
+              message: `Payment in status ${payment.status} cannot be refunded.`,
+            });
+          }
+
+          const refundTotals = await tx.refund.aggregate({
+            where: {
+              paymentId: payment.id,
+              status: { in: ['PENDING', 'PROCESSED'] },
+            },
+            _sum: { amountPaise: true },
           });
-          if (existingRefund) return existingRefund;
+          const alreadyRefundedPaise = refundTotals._sum.amountPaise ?? 0;
+
+          if (alreadyRefundedPaise + body.amountPaise > payment.amountPaise) {
+            throw new BadRequestException({
+              code: 'REFUND_EXCEEDS_PAYMENT',
+              message: `Refund exceeds remaining refundable amount (remaining: ${payment.amountPaise - alreadyRefundedPaise} paise).`,
+            });
+          }
+
+          const refund = await tx.refund.create({
+            data: {
+              paymentId: payment.id,
+              userId: payment.userId,
+              amountPaise: body.amountPaise,
+              reason: body.reason,
+              status: 'PROCESSED',
+              refundTarget: RefundTarget.WALLET,
+              idempotencyKey: body.idempotencyKey ?? null,
+              processedBy: admin.sub,
+            },
+          });
+
+          const wallet = await tx.wallet.upsert({
+            where: { userId: payment.userId },
+            update: { balancePaise: { increment: body.amountPaise } },
+            create: { userId: payment.userId, balancePaise: body.amountPaise },
+          });
+
+          await tx.walletTransaction.create({
+            data: {
+              walletId: wallet.id,
+              userId: payment.userId,
+              type: WalletTransactionType.REFUND_CREDIT,
+              amountPaise: body.amountPaise,
+              balanceAfterPaise: wallet.balancePaise,
+              referenceType: 'REFUND',
+              referenceId: refund.id,
+              description: `Sansthan Refund: ${body.reason}`,
+              idempotencyKey: body.idempotencyKey
+                ? `refund_idem_${body.idempotencyKey}`
+                : `refund_${refund.id}`,
+            },
+          });
+
+          const processedTotals = await tx.refund.aggregate({
+            where: { paymentId: payment.id, status: 'PROCESSED' },
+            _sum: { amountPaise: true },
+          });
+          const newTotalRefunded = processedTotals._sum.amountPaise ?? body.amountPaise;
+          await tx.payment.update({
+            where: { id: payment.id },
+            data: {
+              status:
+                newTotalRefunded >= payment.amountPaise
+                  ? PaymentStatus.REFUNDED
+                  : PaymentStatus.PARTIALLY_REFUNDED,
+            },
+          });
+
+          await tx.adminAuditLog.create({
+            data: {
+              actorId: admin.sub,
+              action: 'REFUND_ISSUED',
+              entityType: 'PAYMENT',
+              entityId: payment.id,
+              beforeJson: { status: payment.status, alreadyRefundedPaise } as Prisma.InputJsonValue,
+              afterJson: refund as unknown as Prisma.InputJsonValue,
+            },
+          });
+
+          return refund;
+        });
+      } catch (err) {
+        if (body.idempotencyKey && isPrismaUniqueConstraintError(err)) {
+          const existing = await this.prisma.refund.findUnique({
+            where: { idempotencyKey: body.idempotencyKey },
+          });
+          if (existing) {
+            assertIdempotentMatch(existing);
+            return existing;
+          }
+        }
+        throw err;
+      }
+    }
+
+    // RefundTarget.SOURCE_GATEWAY: persist PENDING before gateway dispatch, reconcile without internal wallet credit.
+    let pendingReservation: {
+      refundId: string;
+      paymentId: string;
+      paymentStatus: PaymentStatus | string;
+      gatewayPaymentId: string;
+      alreadyRefundedPaise: number;
+      replayedRefund?: unknown;
+    };
+
+    try {
+      pendingReservation = await this.prisma.$transaction(async (tx) => {
+        if (body.idempotencyKey) {
+          const existing = await tx.refund.findUnique({
+            where: { idempotencyKey: body.idempotencyKey },
+          });
+          if (existing) {
+            assertIdempotentMatch(existing);
+            return {
+              refundId: existing.id,
+              paymentId: existing.paymentId ?? body.paymentId,
+              paymentStatus: PaymentStatus.CAPTURED,
+              gatewayPaymentId: '',
+              alreadyRefundedPaise: 0,
+              replayedRefund: existing,
+            };
+          }
+        }
+
+        const locked = await tx.$executeRaw`
+          UPDATE payments
+          SET updated_at = NOW()
+          WHERE id = ${body.paymentId}
+            AND status IN ('CAPTURED', 'PARTIALLY_REFUNDED')
+        `;
+
+        const payment = await tx.payment.findUnique({ where: { id: body.paymentId } });
+        if (!payment) {
+          throw new NotFoundException({ code: 'PAYMENT_NOT_FOUND', message: 'Payment not found' });
+        }
+        if (locked === 0) {
+          throw new BadRequestException({
+            code: 'PAYMENT_NOT_REFUNDABLE',
+            message: `Payment in status ${payment.status} cannot be refunded.`,
+          });
+        }
+        if (!payment.gatewayPaymentId) {
+          throw new BadRequestException({
+            code: 'GATEWAY_PAYMENT_ID_MISSING',
+            message: 'Cannot issue a source-gateway refund without a captured gateway payment ID.',
+          });
+        }
+
+        const refundTotals = await tx.refund.aggregate({
+          where: {
+            paymentId: payment.id,
+            status: { in: ['PENDING', 'PROCESSED'] },
+          },
+          _sum: { amountPaise: true },
+        });
+        const alreadyRefundedPaise = refundTotals._sum.amountPaise ?? 0;
+
+        if (alreadyRefundedPaise + body.amountPaise > payment.amountPaise) {
+          throw new BadRequestException({
+            code: 'REFUND_EXCEEDS_PAYMENT',
+            message: `Refund exceeds remaining refundable amount (remaining: ${payment.amountPaise - alreadyRefundedPaise} paise).`,
+          });
+        }
+
+        const pendingRefund = await tx.refund.create({
+          data: {
+            paymentId: payment.id,
+            userId: payment.userId,
+            amountPaise: body.amountPaise,
+            reason: body.reason,
+            status: 'PENDING',
+            refundTarget: RefundTarget.SOURCE_GATEWAY,
+            idempotencyKey: body.idempotencyKey ?? null,
+            processedBy: admin.sub,
+          },
+        });
+
+        return {
+          refundId: pendingRefund.id,
+          paymentId: payment.id,
+          paymentStatus: payment.status,
+          gatewayPaymentId: payment.gatewayPaymentId,
+          alreadyRefundedPaise,
+        };
+      });
+    } catch (err) {
+      if (body.idempotencyKey && isPrismaUniqueConstraintError(err)) {
+        const existing = await this.prisma.refund.findUnique({
+          where: { idempotencyKey: body.idempotencyKey },
+        });
+        if (existing) {
+          assertIdempotentMatch(existing);
+          return existing;
         }
       }
+      throw err;
+    }
 
-      // Row-lock payment and ensure it is in a refundable state
-      const locked = await tx.$executeRaw`
-        UPDATE payments
-        SET updated_at = NOW()
-        WHERE id = ${body.paymentId}
-          AND status IN ('CAPTURED', 'PARTIALLY_REFUNDED')
-      `;
+    if (pendingReservation.replayedRefund) {
+      return pendingReservation.replayedRefund;
+    }
 
-      const payment = await tx.payment.findUnique({ where: { id: body.paymentId } });
-      if (!payment) {
-        throw new NotFoundException({ code: 'PAYMENT_NOT_FOUND', message: 'Payment not found' });
-      }
-      if (locked === 0) {
-        throw new BadRequestException({
-          code: 'PAYMENT_NOT_REFUNDABLE',
-          message: `Payment in status ${payment.status} cannot be refunded.`,
+    try {
+      const gatewayResult = await this.gateway.createRefund({
+        gatewayPaymentId: pendingReservation.gatewayPaymentId,
+        amountPaise: body.amountPaise,
+        reason: body.reason,
+        idempotencyKey: body.idempotencyKey ?? pendingReservation.refundId,
+      });
+
+      return await this.prisma.$transaction(async (tx) => {
+        if (gatewayResult.status === 'failed') {
+          const failedRefund = await tx.refund.update({
+            where: { id: pendingReservation.refundId },
+            data: {
+              status: 'FAILED',
+              gatewayRefundId: gatewayResult.gatewayRefundId,
+            },
+          });
+          await tx.adminAuditLog.create({
+            data: {
+              actorId: admin.sub,
+              action: 'REFUND_GATEWAY_FAILED',
+              entityType: 'PAYMENT',
+              entityId: pendingReservation.paymentId,
+              beforeJson: { status: pendingReservation.paymentStatus } as Prisma.InputJsonValue,
+              afterJson: failedRefund as unknown as Prisma.InputJsonValue,
+            },
+          });
+          throw new BadRequestException({
+            code: 'REFUND_GATEWAY_FAILED',
+            message: 'Payment gateway reported refund failure.',
+          });
+        }
+
+        const nextRefundStatus = gatewayResult.status === 'processed' ? 'PROCESSED' : 'PENDING';
+        const updatedRefund = await tx.refund.update({
+          where: { id: pendingReservation.refundId },
+          data: {
+            status: nextRefundStatus,
+            gatewayRefundId: gatewayResult.gatewayRefundId,
+          },
         });
-      }
 
-      const refundTotals = await tx.refund.aggregate({
-        where: { paymentId: payment.id },
-        _sum: { amountPaise: true },
-      });
-      const alreadyRefundedPaise = refundTotals._sum.amountPaise ?? 0;
+        if (nextRefundStatus === 'PROCESSED') {
+          const processedTotals = await tx.refund.aggregate({
+            where: { paymentId: pendingReservation.paymentId, status: 'PROCESSED' },
+            _sum: { amountPaise: true },
+          });
+          const payment = await tx.payment.findUniqueOrThrow({
+            where: { id: pendingReservation.paymentId },
+          });
+          const processedSum = processedTotals._sum.amountPaise ?? body.amountPaise;
+          await tx.payment.update({
+            where: { id: payment.id },
+            data: {
+              status:
+                processedSum >= payment.amountPaise
+                  ? PaymentStatus.REFUNDED
+                  : PaymentStatus.PARTIALLY_REFUNDED,
+            },
+          });
+        }
 
-      if (alreadyRefundedPaise + body.amountPaise > payment.amountPaise) {
-        throw new BadRequestException({
-          code: 'REFUND_EXCEEDS_PAYMENT',
-          message: `Refund exceeds remaining refundable amount (remaining: ${payment.amountPaise - alreadyRefundedPaise} paise).`,
+        await tx.adminAuditLog.create({
+          data: {
+            actorId: admin.sub,
+            action:
+              nextRefundStatus === 'PROCESSED'
+                ? 'REFUND_ISSUED_GATEWAY'
+                : 'REFUND_PENDING_GATEWAY',
+            entityType: 'PAYMENT',
+            entityId: pendingReservation.paymentId,
+            beforeJson: {
+              status: pendingReservation.paymentStatus,
+              alreadyRefundedPaise: pendingReservation.alreadyRefundedPaise,
+            } as Prisma.InputJsonValue,
+            afterJson: updatedRefund as unknown as Prisma.InputJsonValue,
+          },
         });
+
+        return updatedRefund;
+      });
+    } catch (err) {
+      if (err instanceof BadRequestException && (err.getResponse() as { code?: string })?.code === 'REFUND_GATEWAY_FAILED') {
+        throw err;
       }
+      const errCode =
+        err instanceof BadRequestException || err instanceof NotFoundException
+          ? (err.getResponse() as { code?: string })?.code
+          : err instanceof Error
+            ? err.name
+            : '';
 
-      const refund = await tx.refund.create({
-        data: {
-          paymentId: payment.id,
-          userId: payment.userId,
-          amountPaise: body.amountPaise,
-          reason: body.reason,
-          processedBy: admin.sub,
-        },
-      });
-
-      const wallet = await tx.wallet.upsert({
-        where: { userId: payment.userId },
-        update: { balancePaise: { increment: body.amountPaise } },
-        create: { userId: payment.userId, balancePaise: body.amountPaise },
-      });
-
-      await tx.walletTransaction.create({
-        data: {
-          walletId: wallet.id,
-          userId: payment.userId,
-          type: WalletTransactionType.REFUND_CREDIT,
-          amountPaise: body.amountPaise,
-          balanceAfterPaise: wallet.balancePaise,
-          referenceType: 'REFUND',
-          referenceId: refund.id,
-          description: `Sansthan Refund: ${body.reason}`,
-          idempotencyKey: body.idempotencyKey
-            ? `refund_idem_${body.idempotencyKey}`
-            : `refund_${refund.id}`,
-        },
-      });
-
-      const newTotalRefunded = alreadyRefundedPaise + body.amountPaise;
-      await tx.payment.update({
-        where: { id: payment.id },
-        data: {
-          status:
-            newTotalRefunded >= payment.amountPaise
-              ? PaymentStatus.REFUNDED
-              : PaymentStatus.PARTIALLY_REFUNDED,
-        },
-      });
-
-      await tx.adminAuditLog.create({
-        data: {
-          actorId: admin.sub,
-          action: 'REFUND_ISSUED',
-          entityType: 'PAYMENT',
-          entityId: payment.id,
-          afterJson: refund as unknown as Prisma.InputJsonValue,
-        },
-      });
-
-      return refund;
-    });
+      // Definitive gateway rejections or unconfigured errors release the pending slot as FAILED.
+      // Network timeouts with an idempotency key stay PENDING so retries cannot issue a second gateway refund.
+      if (errCode !== 'GatewayTimeoutException' && errCode !== 'REFUND_GATEWAY_TIMEOUT') {
+        await this.prisma.refund
+          .updateMany({
+            where: { id: pendingReservation.refundId, status: 'PENDING' },
+            data: { status: 'FAILED' },
+          })
+          .catch(() => undefined);
+      }
+      throw err;
+    }
   }
 
   @Post('services')

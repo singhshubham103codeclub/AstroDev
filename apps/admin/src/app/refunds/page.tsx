@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -8,6 +8,7 @@ import {
   Button,
   Card,
   Input,
+  Pagination,
   Select,
   Table,
   TableBody,
@@ -18,12 +19,14 @@ import {
   Textarea,
   useToast,
 } from '@astrodev/ui';
+import { RefundTarget } from '@astrodev/types';
 import { formatInrFromPaise, formatIstDateTime } from '@astrodev/utils';
 import { AdminShell } from '@/components/AdminShell';
 import { useAdminAuth } from '@/components/AdminProviders';
 import {
   adminRequest,
   appendLocalAuditLog,
+  fetchAdminRefunds,
   readAdapterJson,
   SEED_PAYMENTS,
   writeAdapterJson,
@@ -43,10 +46,19 @@ function RefundsContent() {
 
   const [paymentId, setPaymentId] = useState(initialPaymentId);
   const [amountInr, setAmountInr] = useState('150');
+  const [refundTarget, setRefundTarget] = useState<RefundTarget>(RefundTarget.WALLET);
   const [reason, setReason] = useState('');
+  const [historyPage, setHistoryPage] = useState(1);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [targetFilter, setTargetFilter] = useState<'' | RefundTarget>('');
   const [localRefunds, setLocalRefunds] = useState<AdminRefundRecord[]>(() =>
     readAdapterJson(LOCAL_REFUNDS_KEY, []),
   );
+  const idempotencyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    idempotencyRef.current = null;
+  }, [paymentId, amountInr, refundTarget, reason]);
 
   useEffect(() => {
     if (initialPaymentId) setPaymentId(initialPaymentId);
@@ -64,6 +76,18 @@ function RefundsContent() {
     },
   });
 
+  const refundsHistoryQuery = useQuery({
+    queryKey: ['admin-refunds-history', token, isLiveBackend, historyPage, statusFilter, targetFilter],
+    queryFn: () =>
+      fetchAdminRefunds(token!, {
+        page: historyPage,
+        limit: 15,
+        status: statusFilter || undefined,
+        refundTarget: targetFilter || undefined,
+      }),
+    enabled: Boolean(isLiveBackend && token),
+  });
+
   const payments = paymentsQuery.data ?? SEED_PAYMENTS;
   const refundablePayments = payments.filter(
     (p) => p.status === 'CAPTURED' || p.status === 'PARTIALLY_REFUNDED',
@@ -77,9 +101,11 @@ function RefundsContent() {
 
   const selectedPayment = payments.find((p) => p.id === paymentId);
   const alreadyRefunded =
-    (selectedPayment?.refunds.reduce((s, r) => s + r.amountPaise, 0) ?? 0) +
+    (selectedPayment?.refunds
+      .filter((r) => r.status !== 'FAILED')
+      .reduce((s, r) => s + r.amountPaise, 0) ?? 0) +
     localRefunds
-      .filter((r) => r.paymentId === paymentId)
+      .filter((r) => r.paymentId === paymentId && r.status !== 'FAILED')
       .reduce((s, r) => s + r.amountPaise, 0);
   const maxRemainingPaise = selectedPayment
     ? Math.max(0, selectedPayment.amountPaise - alreadyRefunded)
@@ -89,13 +115,17 @@ function RefundsContent() {
     mutationFn: async () => {
       const amountPaise = Math.round(Number(amountInr) * 100);
       if (isLiveBackend && token) {
+        if (!idempotencyRef.current) {
+          idempotencyRef.current = `ui_${paymentId}_${Date.now()}`;
+        }
         return adminRequest<AdminRefundRecord>('/admin/refunds', token, {
           method: 'POST',
           body: JSON.stringify({
             paymentId,
             amountPaise,
             reason: reason.trim(),
-            idempotencyKey: `ui_${paymentId}_${Date.now()}`,
+            refundTarget,
+            idempotencyKey: idempotencyRef.current,
           }),
         });
       }
@@ -105,6 +135,7 @@ function RefundsContent() {
         amountPaise,
         reason: reason.trim(),
         status: 'PROCESSED',
+        refundTarget,
         createdAt: new Date().toISOString(),
       };
       const next = [record, ...localRefunds];
@@ -119,12 +150,18 @@ function RefundsContent() {
       });
       return record;
     },
-    onSuccess: () => {
+    onSuccess: (created) => {
+      idempotencyRef.current = null;
       setReason('');
       queryClient.invalidateQueries({ queryKey: ['admin-refunds-payments'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-refunds-history'] });
       queryClient.invalidateQueries({ queryKey: ['admin-payments'] });
       queryClient.invalidateQueries({ queryKey: ['admin-analytics'] });
-      toast.success('Refund credited directly to customer wallet with audit log.');
+      toast.success(
+        created.refundTarget === RefundTarget.SOURCE_GATEWAY
+          ? `Gateway refund ${created.status} (${created.gatewayRefundId ?? created.id}).`
+          : 'Refund credited directly to customer wallet with audit log.',
+      );
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : 'Refund failed.');
@@ -147,10 +184,10 @@ function RefundsContent() {
     refundMutation.mutate();
   }
 
-  const allRefunds = [
-    ...localRefunds,
-    ...payments.flatMap((p) => p.refunds),
-  ];
+  const allRefunds: AdminRefundRecord[] =
+    isLiveBackend && token && refundsHistoryQuery.data
+      ? refundsHistoryQuery.data.items
+      : [...localRefunds, ...payments.flatMap((p) => p.refunds)];
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
@@ -160,7 +197,8 @@ function RefundsContent() {
             Issue Sansthan Refund
           </h2>
           <p className="text-xs text-on-surface-variant">
-            Credits refund to the customer’s wallet ledger (`REFUND_CREDIT`) and creates an immutable audit record.
+            Choose <code>WALLET</code> (<code>REFUND_CREDIT</code>) or{' '}
+            <code>SOURCE_GATEWAY</code> (Razorpay source reversal, never double-credited to wallet).
           </p>
         </div>
 
@@ -175,6 +213,15 @@ function RefundsContent() {
                 {p.gatewayOrderId} — {p.user.fullName} ({formatInrFromPaise(p.amountPaise)})
               </option>
             ))}
+          </Select>
+
+          <Select
+            label="Refund Target"
+            value={refundTarget}
+            onChange={(e) => setRefundTarget(e.target.value as RefundTarget)}
+          >
+            <option value={RefundTarget.WALLET}>Internal Wallet (REFUND_CREDIT)</option>
+            <option value={RefundTarget.SOURCE_GATEWAY}>Original Source Gateway (Razorpay)</option>
           </Select>
 
           {selectedPayment ? (
@@ -219,31 +266,72 @@ function RefundsContent() {
       </Card>
 
       <div className="lg:col-span-3 space-y-3">
-        <h2 className="font-display text-title font-bold text-on-surface">
-          Processed Refunds History ({allRefunds.length})
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-title font-bold text-on-surface">
+            Refunds History ({refundsHistoryQuery.data?.meta.total ?? allRefunds.length})
+          </h2>
+          <div className="flex items-center gap-2">
+            <select
+              aria-label="Filter by refund status"
+              value={statusFilter}
+              onChange={(e) => {
+                setHistoryPage(1);
+                setStatusFilter(e.target.value);
+              }}
+              className="h-9 rounded-lg bg-surface-container-low border border-outline-variant px-2.5 text-xs text-on-surface"
+            >
+              <option value="">All Statuses</option>
+              <option value="PROCESSED">PROCESSED</option>
+              <option value="PENDING">PENDING</option>
+              <option value="FAILED">FAILED</option>
+            </select>
+            <select
+              aria-label="Filter by refund target"
+              value={targetFilter}
+              onChange={(e) => {
+                setHistoryPage(1);
+                setTargetFilter(e.target.value as '' | RefundTarget);
+              }}
+              className="h-9 rounded-lg bg-surface-container-low border border-outline-variant px-2.5 text-xs text-on-surface"
+            >
+              <option value="">All Targets</option>
+              <option value={RefundTarget.WALLET}>WALLET</option>
+              <option value={RefundTarget.SOURCE_GATEWAY}>SOURCE_GATEWAY</option>
+            </select>
+          </div>
+        </div>
         <Table>
           <TableHead>
             <TableRow>
               <TableHeaderCell>Refund ID</TableHeaderCell>
-              <TableHeaderCell>Payment ID</TableHeaderCell>
+              <TableHeaderCell>Payment</TableHeaderCell>
               <TableHeaderCell>Amount</TableHeaderCell>
-              <TableHeaderCell>Reason</TableHeaderCell>
+              <TableHeaderCell>Target &amp; Status</TableHeaderCell>
               <TableHeaderCell>Processed At</TableHeaderCell>
             </TableRow>
           </TableHead>
           <TableBody>
             {allRefunds.map((r) => (
               <TableRow key={r.id}>
-                <TableCell className="font-mono text-xs text-primary">{r.id}</TableCell>
-                <TableCell className="font-mono text-xs">{r.paymentId}</TableCell>
+                <TableCell className="font-mono text-xs text-primary">
+                  <div>{r.id}</div>
+                  {r.gatewayRefundId ? (
+                    <div className="text-[11px] text-on-surface-variant">{r.gatewayRefundId}</div>
+                  ) : null}
+                </TableCell>
+                <TableCell className="font-mono text-xs">
+                  {r.payment?.gatewayOrderId ?? r.paymentId ?? '—'}
+                </TableCell>
                 <TableCell className="font-semibold text-tertiary">
                   {formatInrFromPaise(r.amountPaise)}
                 </TableCell>
-                <TableCell className="text-body-sm">
-                  {r.reason}
-                  <div>
-                    <Badge tone="emerald">{r.status}</Badge>
+                <TableCell className="text-body-sm space-y-1">
+                  <div>{r.reason}</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Badge tone={r.status === 'PROCESSED' ? 'emerald' : r.status === 'FAILED' ? 'error' : 'gold'}>
+                      {r.status}
+                    </Badge>
+                    <Badge tone="neutral">{r.refundTarget ?? RefundTarget.WALLET}</Badge>
                   </div>
                 </TableCell>
                 <TableCell className="text-xs text-on-surface-variant">
@@ -253,6 +341,14 @@ function RefundsContent() {
             ))}
           </TableBody>
         </Table>
+        {refundsHistoryQuery.data?.meta ? (
+          <Pagination
+            page={refundsHistoryQuery.data.meta.page}
+            totalPages={refundsHistoryQuery.data.meta.totalPages}
+            total={refundsHistoryQuery.data.meta.total}
+            onPageChange={setHistoryPage}
+          />
+        ) : null}
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { Badge, Button, Card, Input, MaterialIcon, Tabs, Textarea, useToast } from '@astrodev/ui';
@@ -37,6 +37,11 @@ export default function PoojaPage() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const attemptIdempotencyKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    attemptIdempotencyKeyRef.current = null;
+  }, [selectedSlug, sankalpName, gotra, preferredDate, muhuratWindow, specialIntention]);
 
   const servicesQuery = useQuery({
     queryKey: ['pooja-services'],
@@ -67,6 +72,9 @@ export default function PoojaPage() {
     setError(null);
     if (!selectedPooja) return;
 
+    if (!attemptIdempotencyKeyRef.current) {
+      attemptIdempotencyKeyRef.current = `pooja_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    }
     const combinedIntention = `${muhuratWindow}${specialIntention ? ` — ${specialIntention}` : ''}`;
     const parsed = poojaOrderSchema.safeParse({
       serviceId: selectedPooja.id || selectedPooja.slug,
@@ -74,7 +82,7 @@ export default function PoojaPage() {
       gotra: gotra || undefined,
       preferredDate,
       specialIntention: combinedIntention,
-      idempotencyKey: `pooja_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      idempotencyKey: attemptIdempotencyKeyRef.current,
     });
 
     if (!parsed.success) {
@@ -90,6 +98,7 @@ export default function PoojaPage() {
     setLoading(true);
     try {
       const order = await createPoojaBooking(parsed.data, accessToken);
+      attemptIdempotencyKeyRef.current = null;
       setOrders(getMockPoojaOrders());
       setMessage(`Sacred Sankalp confirmed! Order ID: ${order.id}`);
       toast.success('Vedic Pooja Sankalp booked & Dakshina settled.');
