@@ -12,6 +12,7 @@ import {
   Patch,
   Post,
   Query,
+  Req,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Prisma } from '@prisma/client';
@@ -19,10 +20,14 @@ import { PaymentStatus, RefundTarget, UserRole, WalletTransactionType } from '@a
 import { normalizePagination } from '@astrodev/utils';
 import {
   adminRefundsQuerySchema,
+  adminTicketFilterSchema,
   processRefundSchema,
+  updateSupportTicketSchema,
   upsertServiceSchema,
   type AdminRefundsQueryInput,
+  type AdminTicketFilterInput,
   type ProcessRefundInput,
+  type UpdateSupportTicketInput,
   type UpsertServiceInput,
 } from '@astrodev/validations';
 import { CurrentUser, JwtUserPayload, Roles } from '../../common/decorators/auth.decorators';
@@ -33,6 +38,8 @@ import {
   PAYMENT_GATEWAY_PROVIDER,
   PaymentGatewayProvider,
 } from '../../integrations/interfaces/providers.interface';
+import { SupportModule } from '../support/support.module';
+import { SupportService } from '../support/support.service';
 
 function isPrismaUniqueConstraintError(err: unknown): boolean {
   return (
@@ -49,12 +56,15 @@ function isPrismaUniqueConstraintError(err: unknown): boolean {
 @Controller('admin')
 export class AdminController {
   private readonly gateway: PaymentGatewayProvider;
+  private readonly supportService: SupportService;
 
   constructor(
     private readonly prisma: PrismaService,
     @Optional() @Inject(PAYMENT_GATEWAY_PROVIDER) gateway?: PaymentGatewayProvider,
+    @Optional() supportService?: SupportService,
   ) {
     this.gateway = gateway ?? new HmacPaymentGatewayAdapter();
+    this.supportService = supportService ?? new SupportService(prisma);
   }
 
   @Get('analytics')
@@ -603,9 +613,27 @@ export class AdminController {
 
     return updated;
   }
+
+  @Get('tickets')
+  listTickets(
+    @Query(new ZodValidationPipe(adminTicketFilterSchema)) query: AdminTicketFilterInput,
+  ) {
+    return this.supportService.listAdminTickets(query);
+  }
+
+  @Patch('tickets/:id')
+  updateTicket(
+    @CurrentUser() admin: JwtUserPayload,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(updateSupportTicketSchema)) body: UpdateSupportTicketInput,
+    @Req() req: { ip?: string },
+  ) {
+    return this.supportService.updateAdminTicket(admin.sub, id, body, req?.ip ?? null);
+  }
 }
 
 @Module({
+  imports: [SupportModule],
   controllers: [AdminController],
 })
 export class AdminModule {}

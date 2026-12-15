@@ -2,6 +2,9 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { TicketStatus, type SupportTicketItem } from '@astrodev/types';
+import { formatIstDateTime } from '@astrodev/utils';
 import {
   Badge,
   Button,
@@ -9,16 +12,22 @@ import {
   EmptyState,
   Input,
   MaterialIcon,
+  Pagination,
   Select,
   Textarea,
   useToast,
 } from '@astrodev/ui';
 import { PublicShell } from '@/components/layout/PublicShell';
 import {
-  listSupportTickets,
-  submitSupportTicket,
-  type SupportTicket,
+  formatTicketStatusLabel,
+  getTicketStatusTone,
+  validateSupportTicketDraft,
+} from '@/lib/support-helpers';
+import {
+  createCustomerSupportTicket,
+  fetchCustomerSupportTickets,
 } from '@/services/sanctuary.service';
+import { useAuthStore } from '@/store/auth.store';
 
 const FAQS = [
   { id: '01', cat: 'Bookings', q: 'How does the First Chat FREE work?', a: 'Every newly verified seeker receives up to 5 minutes of complimentary 1-on-1 chat guidance with Acharya Dev Sharma before per-minute Dakshina billing begins.' },
@@ -33,6 +42,9 @@ const FAQS = [
 
 export default function HelpPage() {
   const toast = useToast();
+  const queryClient = useQueryClient();
+  const { user, accessToken, hydrated } = useAuthStore();
+
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [fullName, setFullName] = useState('');
@@ -40,12 +52,50 @@ export default function HelpPage() {
   const [category, setCategory] = useState('Booking & Slots');
   const [bookingRef, setBookingRef] = useState('');
   const [message, setMessage] = useState('');
-  const [submittedTicket, setSubmittedTicket] = useState<SupportTicket | null>(null);
-  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [submittedTicket, setSubmittedTicket] = useState<SupportTicketItem | null>(null);
+  const [ticketStatusFilter, setTicketStatusFilter] = useState<'ALL' | TicketStatus>('ALL');
+  const [ticketPage, setTicketPage] = useState(1);
 
   useEffect(() => {
-    setTickets(listSupportTickets());
-  }, []);
+    if (user?.fullName && !fullName) setFullName(user.fullName);
+    if (user?.phone && !mobile) setMobile(user.phone);
+  }, [user, fullName, mobile]);
+
+  const ticketsQuery = useQuery({
+    queryKey: ['support-tickets', accessToken, ticketStatusFilter, ticketPage],
+    queryFn: () =>
+      fetchCustomerSupportTickets(accessToken!, {
+        page: ticketPage,
+        limit: 5,
+        status: ticketStatusFilter === 'ALL' ? undefined : ticketStatusFilter,
+      }),
+    enabled: Boolean(accessToken),
+  });
+
+  const submitMutation = useMutation({
+    mutationFn: (payload: {
+      fullName: string;
+      mobile: string;
+      category: string;
+      bookingRef?: string;
+      message: string;
+    }) => createCustomerSupportTicket(accessToken!, payload),
+    onSuccess: async (created) => {
+      setSubmittedTicket(created);
+      setFormError(null);
+      setMessage('');
+      setBookingRef('');
+      setTicketPage(1);
+      await queryClient.invalidateQueries({ queryKey: ['support-tickets'] });
+      toast.success(`Support ticket ${created.ticketCode} submitted.`);
+    },
+    onError: (err) => {
+      const msg = err instanceof Error ? err.message : 'Unable to submit support ticket right now.';
+      setFormError(msg);
+      toast.error(msg);
+    },
+  });
 
   const filteredFaqs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -59,23 +109,38 @@ export default function HelpPage() {
 
   async function handleSubmitTicket(e: React.FormEvent) {
     e.preventDefault();
-    if (!fullName.trim() || !mobile.trim() || message.trim().length < 8) {
-      toast.error('Please enter your name, mobile number, and inquiry details.');
+    setFormError(null);
+    if (!accessToken) {
+      setFormError('Please sign in to submit a tracked support ticket.');
+      toast.error('Please sign in first.');
       return;
     }
-    const created = await submitSupportTicket({
+
+    const normalizedMobile = mobile.trim().replace(/\s+/g, '');
+    const draftError = validateSupportTicketDraft({
+      fullName,
+      mobile: normalizedMobile,
+      category,
+      bookingRef: bookingRef.trim() || undefined,
+      message,
+    });
+    if (draftError) {
+      setFormError(draftError);
+      toast.error(draftError);
+      return;
+    }
+
+    await submitMutation.mutateAsync({
       fullName: fullName.trim(),
-      mobile: mobile.trim(),
+      mobile: normalizedMobile,
       category,
       bookingRef: bookingRef.trim() || undefined,
       message: message.trim(),
     });
-    setSubmittedTicket(created);
-    setTickets(listSupportTickets());
-    setMessage('');
-    setBookingRef('');
-    toast.success(`Support ticket #${created.id} submitted.`);
   }
+
+  const tickets = ticketsQuery.data?.items ?? [];
+  const ticketsMeta = ticketsQuery.data?.meta;
 
   return (
     <PublicShell>
@@ -181,10 +246,31 @@ export default function HelpPage() {
             <h2 className="font-headline-md text-headline-md text-white">
               Submit an Inquiry Ticket
             </h2>
+            {!accessToken && hydrated ? (
+              <div className="rounded-xl bg-[#150d01] border border-[#f08a2c]/40 p-4 space-y-3 text-body-sm text-[#f3e0c4]">
+                <p>
+                  Sign in to your Sanctuary account to submit tracked support tickets, link your bookings
+                  securely, and view official Sansthan replies.
+                </p>
+                <Link href="/login?next=/help">
+                  <Button size="sm" variant="outline">
+                    Sign In to Submit & Track Tickets
+                  </Button>
+                </Link>
+              </div>
+            ) : null}
             {submittedTicket ? (
               <div className="rounded-xl bg-[#34ba5e]/15 border border-[#5edf7e]/40 p-4 text-body-sm text-[#5edf7e]">
-                Ticket <strong>#{submittedTicket.id}</strong> registered! Our support team will
-                reach out on {submittedTicket.mobile}.
+                Ticket <strong>{submittedTicket.ticketCode}</strong> registered cleanly in our desk
+                queue! We will track updates here and notify you for {submittedTicket.mobile}.
+              </div>
+            ) : null}
+            {formError ? (
+              <div
+                role="alert"
+                className="rounded-xl bg-error/15 border border-error/40 px-4 py-3 text-body-sm text-error"
+              >
+                {formError}
               </div>
             ) : null}
             <form onSubmit={handleSubmitTicket} className="space-y-4">
@@ -194,13 +280,15 @@ export default function HelpPage() {
                   placeholder="Rahul Verma"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
+                  disabled={!accessToken}
                   required
                 />
                 <Input
                   label="Mobile Number"
-                  placeholder="+91 98765 43210"
+                  placeholder="+919876543210"
                   value={mobile}
                   onChange={(e) => setMobile(e.target.value)}
+                  disabled={!accessToken}
                   required
                 />
               </div>
@@ -209,6 +297,7 @@ export default function HelpPage() {
                   label="Issue Category"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
+                  disabled={!accessToken}
                 >
                   <option value="Booking & Slots">Booking & Slots</option>
                   <option value="Wallet & Refunds">Wallet & Refunds</option>
@@ -217,9 +306,10 @@ export default function HelpPage() {
                 </Select>
                 <Input
                   label="Booking / Order ID (Optional)"
-                  placeholder="#ASTRO-9482"
+                  placeholder="AST-2026-8839"
                   value={bookingRef}
                   onChange={(e) => setBookingRef(e.target.value)}
+                  disabled={!accessToken}
                 />
               </div>
               <Textarea
@@ -227,27 +317,122 @@ export default function HelpPage() {
                 placeholder="Describe your question or issue clearly..."
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
+                disabled={!accessToken}
                 required
               />
-              <Button type="submit" shimmer>
+              <Button
+                type="submit"
+                shimmer
+                disabled={!accessToken || submitMutation.isPending}
+                isLoading={submitMutation.isPending}
+              >
                 Submit Support Ticket →
               </Button>
             </form>
 
-            {tickets.length > 0 ? (
-              <div className="pt-4 border-t border-[#3f301d] space-y-2">
-                <div className="text-xs font-semibold text-[#c5b49d]">Your Submitted Tickets</div>
-                {tickets.slice(0, 3).map((t) => (
-                  <div
-                    key={t.id}
-                    className="rounded-lg bg-[#150d01] border border-[#3f301d] px-3 py-2 flex items-center justify-between text-xs"
-                  >
-                    <span className="text-white">
-                      <strong>#{t.id}</strong> • {t.category}
-                    </span>
-                    <Badge tone="gold">{t.status}</Badge>
+            {accessToken ? (
+              <div className="pt-4 border-t border-[#3f301d] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-[#c5b49d]">
+                    Your Submitted Tickets {ticketsMeta ? `(${ticketsMeta.total})` : ''}
                   </div>
-                ))}
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { key: 'ALL', label: 'All' },
+                        { key: TicketStatus.OPEN, label: 'Open' },
+                        { key: TicketStatus.IN_PROGRESS, label: 'In Progress' },
+                        { key: TicketStatus.RESOLVED, label: 'Resolved' },
+                      ] as const
+                    ).map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => {
+                          setTicketStatusFilter(item.key);
+                          setTicketPage(1);
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] border ${
+                          ticketStatusFilter === item.key
+                            ? 'bg-[#f7ee7a] text-[#1c1304] border-[#f7ee7a] font-bold'
+                            : 'bg-[#150d01] border-[#3f301d] text-[#c5b49d]'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {ticketsQuery.isLoading ? (
+                  <p className="text-xs text-[#c5b49d]">Loading your support ticket history...</p>
+                ) : ticketsQuery.isError ? (
+                  <div className="rounded-lg bg-error/10 border border-error/40 p-3 flex items-center justify-between gap-2 text-xs text-error">
+                    <span>
+                      {ticketsQuery.error instanceof Error
+                        ? ticketsQuery.error.message
+                        : 'Could not load support tickets.'}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void ticketsQuery.refetch()}
+                    >
+                      Retry
+                    </Button>
+                  </div>
+                ) : tickets.length === 0 ? (
+                  <p className="text-xs text-[#c5b49d]">
+                    No support tickets found for the selected status filter.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {tickets.map((t) => (
+                      <div
+                        key={t.id}
+                        className="rounded-xl bg-[#150d01] border border-[#3f301d] p-3.5 space-y-2 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="text-white">
+                            <strong className="font-mono text-[#f7ee7a]">{t.ticketCode}</strong> •{' '}
+                            {t.category}
+                            {t.bookingRef ? (
+                              <span className="ml-2 font-mono text-[#f08a2c]">
+                                ({t.bookingRef})
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] text-[#c5b49d]">
+                              {formatIstDateTime(t.createdAt)}
+                            </span>
+                            <Badge tone={getTicketStatusTone(t.status)}>
+                              {formatTicketStatusLabel(t.status)}
+                            </Badge>
+                          </div>
+                        </div>
+                        <p className="text-[#c5b49d] whitespace-pre-line">{t.message}</p>
+                        {t.adminReply ? (
+                          <div className="rounded-lg bg-[#191004] border border-[#5edf7e]/40 p-2.5 space-y-1">
+                            <div className="text-[11px] font-semibold text-[#5edf7e]">
+                              Official Support Desk Reply
+                              {t.resolvedAt ? ` • Resolved ${formatIstDateTime(t.resolvedAt)}` : ''}
+                            </div>
+                            <p className="text-[#f3e0c4] whitespace-pre-line">{t.adminReply}</p>
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                    {ticketsMeta && ticketsMeta.totalPages > 1 ? (
+                      <Pagination
+                        page={ticketsMeta.page}
+                        totalPages={ticketsMeta.totalPages}
+                        onPageChange={setTicketPage}
+                      />
+                    ) : null}
+                  </div>
+                )}
               </div>
             ) : null}
           </Card>

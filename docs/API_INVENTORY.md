@@ -1,6 +1,6 @@
 # AstroDev — Complete Backend API Inventory
 
-> **Last Verified**: `2026-12-15` | **Commit Baseline**: `656b1d5` + Phase 2B.3 Consultation Lifecycle, Billing & WebSocket Reliability (`feat/phase-2b3-consultations`)
+> **Last Verified**: `2026-12-15` | **Commit Baseline**: `ce09d4c` + Phase 2C.1 Customer Support Tickets (`feat/phase-2c1-support-tickets`)
 > **Base Path**: `/api/v1` | **WebSocket Namespace**: `/consultations`
 > Audited directly against `apps/api/src/modules/`, `apps/api/src/websocket/`, `apps/api/src/integrations/`, `apps/web/src/`, `apps/admin/src/`, `packages/validations/`, and `apps/api/src/*.spec.ts`.
 > *(Framework-generated Swagger documentation routes at `/api/docs` are excluded from all counts.)*
@@ -21,13 +21,13 @@
 
 | Category | Count | Notes & Reconciliation |
 |---|---:|---|
-| **Total Existing REST Endpoints** | **61** | `56` baseline + `3` Phase 2B.2 + **2** Phase 2B.3 routes (`POST /consultations/:id/pause`, `POST /consultations/:id/resume`) across 11 active NestJS modules |
-| **Implemented (`Non-External` Core + Phase 2A.3–2B.3 Connected)** | **21+** | Includes newly added/hardened `consultations/*` (`start`, `get`, `pause`, `resume`, `messages`, `end`), `astrologer-panel/sessions/:sessionId/remedies`, `wallet/auto-recharge`, `admin/refunds`, and auth/booking safety |
+| **Total Existing REST Endpoints** | **65** | `56` baseline + `3` Phase 2B.2 + `2` Phase 2B.3 + **4** Phase 2C.1 routes (`POST/GET /support/tickets`, `GET/PATCH /admin/tickets`) across 12 active NestJS modules |
+| **Implemented (`Non-External` Core + Phase 2A.3–2C.1 Connected)** | **25+** | Includes newly added `support/tickets` (`POST`/`GET`), `admin/tickets` (`GET`/`PATCH`), `consultations/*`, `astrologer-panel/sessions/:sessionId/remedies`, `wallet/auto-recharge`, `admin/refunds`, and auth/booking safety |
 | **Remaining Partially Implemented / External Provider Dependent** | **38** | Includes external provider endpoints (`otp/request`, `payments/recharge/initiate`, `payments/recharge/verify`, `payments/webhooks/:provider`, `consultations/:id/media-token`, `admin/refunds` `SOURCE_GATEWAY` path) awaiting live third-party sandbox/production keys & WebRTC SDK |
 | **Mock implementation** | **0** | Backend REST controllers contain 0 pure mock routes |
 | **Implemented but not connected** | **1** | `GET /api/v1/bookings/:id` |
 | **External provider dependent** | **4+** | `POST /api/v1/auth/otp/request`, `POST /api/v1/payments/recharge/initiate`, `POST /api/v1/payments/recharge/verify`, `POST /api/v1/consultations/:id/media-token` *(plus `POST /payments/webhooks/:provider`, `POST /admin/refunds` `SOURCE_GATEWAY`, and PDF object storage)* |
-| **Missing REST Endpoints** | **37** | Reduced from `39` after implementing `#14 POST /consultations/:id/pause` and `#15 POST /consultations/:id/resume` in Phase 2B.3 |
+| **Missing REST Endpoints** | **33** | Reduced from `37` after implementing `#5 POST /support/tickets`, `#6 GET /support/tickets`, `#7 GET /admin/tickets`, and `#8 PATCH /admin/tickets/:id` in Phase 2C.1 |
 | **Implemented WebSocket Events (`/consultations`)** | **6** | Client handlers: `session:join`, `session:message`, `session:typing`, `session:reconnect`, `session:authorize_paid`; Server->Room emissions: `session:state`, `session:message`, `session:typing`, `session:presence`, `session:tick`, `session:end`, `session:remedies`, `session:error` |
 | **Missing WebSocket Events** | **0** | `session:tick` and `session:end` implemented (`@socket.io/redis-adapter` horizontal WS pub/sub remains Phase 2C/Final) |
 
@@ -176,9 +176,9 @@ Controller: `apps/api/src/modules/astrologer-panel/astrologer-panel.module.ts` (
 
 ---
 
-### 2.11 Admin Portal (`8` Endpoints)
+### 2.11 Admin Portal (`10` Endpoints)
 
-Controller: `apps/api/src/modules/admin/admin.module.ts` (`AdminController`, inline Prisma)
+Controller: `apps/api/src/modules/admin/admin.module.ts` (`AdminController`)
 
 | Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -190,6 +190,19 @@ Controller: `apps/api/src/modules/admin/admin.module.ts` (`AdminController`, inl
 | `POST` | `/api/v1/admin/refunds` | `admin.module.ts` (`processRefund`) | Inline Prisma + `PaymentGatewayProvider` | `JwtAuthGuard` | `@Roles(ADMIN)` | `processRefundSchema` | `Payment` (locked), `Refund`, `Wallet`, `WalletTransaction`, `AdminAuditLog` | `admin/refunds/page.tsx` | `booking-wallet.spec.ts`, `wallet-payments.spec.ts`, `wallet-payments.pg.spec.ts` | **Partially implemented** *(WALLET implemented; `SOURCE_GATEWAY` awaiting live Razorpay keys)* | Supports `RefundTarget.WALLET` & `SOURCE_GATEWAY` (`POST /v1/payments/:id/refund` pending/processed/failed without wallet double-credit) + `Refund.idempotencyKey` + `beforeJson`; `ipAddress` logging & live Razorpay test remain. |
 | `POST` | `/api/v1/admin/services` | `admin.module.ts` (`upsertService`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | `upsertServiceSchema` | `Service`, `AdminAuditLog` | `admin/services/page.tsx` | None | **Partially implemented** | **Cache Bug**: does not invalidate Redis `services:list:*`; audit log omits `beforeJson` & `ipAddress`. |
 | `PATCH` | `/api/v1/admin/services/:id/toggle` | `admin.module.ts` (`toggleService`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | None | `Service`, `AdminAuditLog` | `admin/services/page.tsx` | None | **Partially implemented** | **Cache + UI Bug**: does not invalidate Redis `services:list:*`; admin portal refreshes via public `GET /services`, hiding deactivated services; audit log omits `ipAddress`. |
+| `GET` | `/api/v1/admin/tickets` | `admin.module.ts` (`listTickets`) | `support.service.ts` (`listAdminTickets`) | `JwtAuthGuard` | `@Roles(ADMIN)` | `adminTicketFilterSchema` | `SupportTicket`, `User` | `admin/tickets/page.tsx` | `support-tickets.spec.ts`, `support-tickets.pg.spec.ts` | **Fully implemented** | Paginated descending list with `status`, `category`, and multi-field `search`. |
+| `PATCH` | `/api/v1/admin/tickets/:id` | `admin.module.ts` (`updateTicket`) | `support.service.ts` (`updateAdminTicket`) | `JwtAuthGuard` | `@Roles(ADMIN)` | `updateSupportTicketSchema` | `SupportTicket` (CAS), `AdminAuditLog`, `Notification` | `admin/tickets/page.tsx` | `support-tickets.spec.ts`, `support-tickets.pg.spec.ts` | **Fully implemented** *(Email/SMS deferred)* | Enforces workflow transitions, reply required on resolve, `409` concurrency lock, atomic audit log & in-app `Notification`. |
+
+---
+
+### 2.12 Customer Support (`2` Endpoints)
+
+Controller: `apps/api/src/modules/support/support.controller.ts` (`SupportController`) | Service: `apps/api/src/modules/support/support.service.ts` (`SupportService`)
+
+| Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `POST` | `/api/v1/support/tickets` | `support.controller.ts` (`createTicket`) | `support.service.ts` (`createTicket`) | `JwtAuthGuard` | Authenticated owner (`user.sub`) | `createSupportTicketSchema` | `SupportTicket`, `Booking`, `PoojaOrder` | `apps/web/src/app/help/page.tsx` | `support-tickets.spec.ts`, `support-tickets.pg.spec.ts` | **Fully implemented** | Strict `bookingRef` ownership (`403`/`404`), HTML/script sanitization, collision-free `TKT-...`, `@Throttle` (`10/10m`). |
+| `GET` | `/api/v1/support/tickets` | `support.controller.ts` (`listTickets`) | `support.service.ts` (`listCustomerTickets`) | `JwtAuthGuard` | Owner (`user.sub`) | `supportTicketQuerySchema` | `SupportTicket` | `apps/web/src/app/help/page.tsx` | `support-tickets.spec.ts`, `support-tickets.pg.spec.ts` | **Fully implemented** | Cross-customer isolated, paginated descending, omits internal `resolvedBy` actor ID. |
 
 ---
 
@@ -209,18 +222,18 @@ Namespace: `/consultations` | Handshake Auth: JWT verified from `handshake.auth.
 
 ---
 
-## 4. Remaining Missing REST Endpoints (`37` Endpoints)
+## 4. Remaining Missing REST Endpoints (`33` Endpoints)
 
-*(Implemented in Phases 2B.2 & 2B.3 and moved to Section 2 above: `GET /api/v1/wallet/auto-recharge`, `PUT /api/v1/wallet/auto-recharge`, `GET /api/v1/admin/refunds`, `POST /api/v1/consultations/:id/pause`, `POST /api/v1/consultations/:id/resume`.)*
+*(Implemented in Phases 2B.2–2C.1 and moved to Section 2 above: `GET/PUT /wallet/auto-recharge`, `GET /admin/refunds`, `POST /consultations/:id/pause`, `POST /consultations/:id/resume`, `POST/GET /support/tickets`, `GET/PATCH /admin/tickets`.)*
 
 1. `GET /api/v1/platform/config` — Public platform configuration (`maintenanceMode`, `maintenanceBanner`, `minRechargeInr`, `freeTrialEnabled`, recharge packs & promo rules).
 2. `PATCH /api/v1/users/me/notifications/read-all` — Mark all authenticated user notifications as read.
 3. ~~`GET /api/v1/wallet/auto-recharge`~~ *(Implemented in Phase 2B.2 — see Section 2.6).*
 4. ~~`PUT /api/v1/wallet/auto-recharge`~~ *(Implemented in Phase 2B.2 — see Section 2.6).*
-5. `POST /api/v1/support/tickets` — Submit customer support ticket (`SupportTicket` added locally in Phase 2A.1 schema).
-6. `GET /api/v1/support/tickets` — List authenticated customer's support tickets.
-7. `GET /api/v1/admin/tickets` — List & filter all support tickets (`ADMIN`).
-8. `PATCH /api/v1/admin/tickets/:id` — Update ticket status & admin reply (`ADMIN`).
+5. ~~`POST /api/v1/support/tickets`~~ *(Implemented in Phase 2C.1 — see Section 2.12).*
+6. ~~`GET /api/v1/support/tickets`~~ *(Implemented in Phase 2C.1 — see Section 2.12).*
+7. ~~`GET /api/v1/admin/tickets`~~ *(Implemented in Phase 2C.1 — see Section 2.11).*
+8. ~~`PATCH /api/v1/admin/tickets/:id`~~ *(Implemented in Phase 2C.1 — see Section 2.11).*
 9. `GET /api/v1/astrology/kundli/:id` — Fetch single saved Kundli report JSON by ID (owner-scoped).
 10. `GET /api/v1/astrology/tarot` — List authenticated user's Tarot reading history.
 11. `GET /api/v1/astrology/pooja` — List authenticated user's Pooja Sankalp orders.

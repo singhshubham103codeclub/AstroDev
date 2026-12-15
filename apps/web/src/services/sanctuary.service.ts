@@ -3,20 +3,17 @@ import type {
   AuthUserSummary,
   AutoRechargeConfigResponse,
   AutoRechargeConfigUpdateRequest,
+  CreateSupportTicketRequest,
+  SupportTicketFilterQuery,
+  SupportTicketItem,
   WalletPolicySummary,
 } from '@astrodev/types';
 import { apiRequest, apiRequestWithMeta } from '@/lib/api';
 
-export interface SupportTicket {
-  id: string;
-  fullName: string;
-  mobile: string;
-  category: string;
-  bookingRef?: string;
-  message: string;
-  status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
-  createdAt: string;
-}
+/**
+ * @deprecated Legacy alias preserved for static Stitch runtime compatibility. Use SupportTicketItem from @astrodev/types.
+ */
+export type SupportTicket = SupportTicketItem;
 
 export interface AutoRechargeConfig {
   enabled: boolean;
@@ -80,7 +77,6 @@ export interface WalletTxItem {
   createdAt: string;
 }
 
-const TICKETS_KEY = 'astrodev_support_tickets';
 const ASTROLOGER_PROFILE_KEY = 'astrodev_mock_astrologer_profile';
 const ASTROLOGER_BOOKING_STATUS_KEY = 'astrodev_mock_astrologer_booking_statuses';
 
@@ -144,37 +140,73 @@ export async function fetchBookingsPage(
   };
 }
 
-/**
- * Mock adapter for POST /api/v1/support/tickets (not yet exposed by backend).
- */
-export async function submitSupportTicket(
-  input: Omit<SupportTicket, 'id' | 'status' | 'createdAt'>,
-): Promise<SupportTicket> {
-  const ticket: SupportTicket = {
-    id: `AST-${Math.floor(1000 + Math.random() * 9000)}`,
-    ...input,
-    status: 'OPEN',
-    createdAt: new Date().toISOString(),
-  };
-  if (typeof window !== 'undefined') {
-    try {
-      const existing = listSupportTickets();
-      window.localStorage.setItem(TICKETS_KEY, JSON.stringify([ticket, ...existing].slice(0, 20)));
-    } catch {
-      // Ignore storage error
-    }
-  }
-  return ticket;
+export async function createCustomerSupportTicket(
+  token: string,
+  input: CreateSupportTicketRequest,
+): Promise<SupportTicketItem> {
+  return apiRequest<SupportTicketItem>('/support/tickets', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(input),
+  });
 }
 
-export function listSupportTickets(): SupportTicket[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(TICKETS_KEY);
-    return raw ? (JSON.parse(raw) as SupportTicket[]) : [];
-  } catch {
-    return [];
+export async function fetchCustomerSupportTickets(
+  token: string,
+  query: SupportTicketFilterQuery = {},
+): Promise<{ items: SupportTicketItem[]; meta: ApiPaginationMeta }> {
+  const params = new URLSearchParams();
+  if (query.page) params.set('page', String(query.page));
+  if (query.limit) params.set('limit', String(query.limit));
+  if (query.status) params.set('status', query.status);
+  const qs = params.toString();
+  const res = await apiRequestWithMeta<SupportTicketItem[]>(
+    `/support/tickets${qs ? `?${qs}` : ''}`,
+    { token },
+  );
+  return {
+    items: res.data,
+    meta: res.meta ?? {
+      page: query.page ?? 1,
+      limit: query.limit ?? 20,
+      total: res.data.length,
+      totalPages: 1,
+    },
+  };
+}
+
+/**
+ * @deprecated Retained strictly for static Stitch HTML export script (`scripts/stitch-preview/scripts/stitch/runtime.ts`).
+ * Production customer workflows MUST call `createCustomerSupportTicket(token, input)`.
+ */
+export async function submitSupportTicket(
+  input: CreateSupportTicketRequest,
+  token?: string | null,
+): Promise<SupportTicketItem> {
+  if (token) {
+    return createCustomerSupportTicket(token, input);
   }
+  if (process.env.NEXT_PUBLIC_ASTRODEV_PREVIEW === '1') {
+    const now = new Date().toISOString();
+    return {
+      id: `preview_tkt_${Date.now()}`,
+      ticketCode: `TKT-PREVIEW-${Math.floor(1000 + Math.random() * 9000)}`,
+      userId: null,
+      fullName: input.fullName,
+      mobile: input.mobile,
+      category: input.category,
+      bookingRef: input.bookingRef ?? null,
+      bookingId: null,
+      message: input.message,
+      status: 'OPEN' as SupportTicketItem['status'],
+      adminReply: null,
+      resolvedBy: null,
+      resolvedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+  throw new Error('Authentication required to submit a support ticket.');
 }
 
 /**
