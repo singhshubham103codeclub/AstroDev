@@ -2,7 +2,7 @@
 
 > **Last Verified**: `2026-12-15` | **Base URL**: `/api/v1` | **WebSocket Namespace**: `/consultations`
 > All endpoints must conform to `ResponseEnvelopeInterceptor` (`{ success: true, data, meta?, timestamp }`) and `GlobalExceptionFilter` (`{ success: false, error: { code, message, details? }, timestamp }`), validated via `ZodValidationPipe` with shared schemas in `packages/validations` and shared interfaces/enums in `packages/types`.
-> **Synchronization Summary (`2026-12-15`)**: **`5 / 42`** new operational REST contracts and **`2 / 2`** new WS events (`session:tick`, `session:end`, plus `session:authorize_paid` & `session:remedies`) are implemented (`61` total REST endpoints across 11 modules, `37` missing remaining). Phase 2A.1–2B.3 implementations are in place; live A/V media streaming remains awaiting RTC provider credentials & client WebRTC SDK (`call/page.tsx` explicitly displays unconfigured status). Phase `2C` endpoints remain scheduled.
+> **Synchronization Summary (`2026-12-15`)**: **`9 / 42`** new operational REST contracts and **`2 / 2`** new WS events are implemented (**`65`** total REST endpoints across `12` NestJS modules, **`33`** missing remaining). Phase 2A.1–2B.3 are complete (`ce09d4c`) and **Phase 2C.1** (`SupportModule` + Admin ticket endpoints) is implemented locally (`IN_PROGRESS` pending live PG CI; email/SMS ticket alerts await configured providers). Live A/V RTC SDK & remaining Phase 2C.2+ routes remain scheduled.
 
 ---
 
@@ -142,77 +142,23 @@ For full request/response contracts of the `56` already-implemented REST routes 
 ### 2.4 Customer Support Tickets (`SupportController`)
 
 #### 5. `POST /api/v1/support/tickets`
-- **Implementation Status**: `NOT_IMPLEMENTED` (`SupportTicket` model, `TicketStatus` enum, `SupportTicketItem`, and `createSupportTicketSchema` are ready; controller/service not implemented yet).
-- **Business Purpose**: Create a persisted customer support ticket from `/help` (replaces `astrodev_support_tickets` `localStorage` mock).
-- **Auth & RBAC**: `@Public()` with optional JWT attachment (if authenticated, attaches `userId: user.sub`; if guest, `userId: null`).
-- **Resource Ownership & Idempotency**: Links optional `bookingRef -> bookingId` only when owned by authenticated `user.sub`; rate-limited (`5 req / 10min`) with collision-free `TKT-...` code generation.
-- **Shared TypeScript Types & Zod Validation**: `TicketStatus`, `CreateSupportTicketRequest`, and `SupportTicketItem` in `@astrodev/types`; `createSupportTicketSchema` in `@astrodev/validations`.
-- **Request Body (`createSupportTicketSchema`)**:
-  ```json
-  {
-    "fullName": "Rahul Verma",
-    "mobile": "+919876543210",
-    "category": "Wallet & Refunds",
-    "bookingRef": "AST-2026-8839",
-    "message": "Need clarification on promo bonus hold."
-  }
-  ```
-- **Validation Rules**: `fullName` string 2..100; `mobile` matching `phoneSchema` (or trimmed 10-16 chars); `category` enum/string 2..60; `bookingRef` optional trimmed string max 40; `message` trimmed string 8..2000.
-- **Response (`data`)**: `{ id, ticketCode, fullName, mobile, category, bookingRef, message, status: "OPEN", createdAt }`.
-- **Database Operations**: Transaction: optionally resolve `bookingRef` -> `bookingId` (only link if owned by `userId` when authenticated), create `SupportTicket` with collision-free `TKT-...` code, create `Notification` if `userId` present, enqueue BullMQ notification email to support desk.
-- **Transactions / Pagination / Filtering**: `$transaction`; N/A.
-- **Rate Limit**: `5 req / 10min` per IP to prevent ticket spam.
-- **Error Codes**: `400 VALIDATION_ERROR`, `429 TOO_MANY_REQUESTS`.
-- **Acceptance Criteria**: Ticket visible immediately in Admin `/tickets` and customer `/help` ticket history.
-- **Required Tests**: Integration test for authenticated & guest submission, rate limiting, and XSS/length validation.
+- **Implementation Status**: **`IMPLEMENTED` (Phase 2C.1)** — Wired in [`SupportController`](../apps/api/src/modules/support/support.controller.ts) & [`SupportService`](../apps/api/src/modules/support/support.service.ts), consumed by [`help/page.tsx`](../apps/web/src/app/help/page.tsx), and covered in `support-tickets.spec.ts` & `support-tickets.pg.spec.ts`.
+- **Auth & RBAC**: Authenticated customer JWT (`JwtAuthGuard` default — NOT `@Public()`, deriving `userId` exclusively from `user.sub`).
+- **Resource Ownership & Validation**: Validated via `createSupportTicketSchema` (`.strict()`); HTML/script stripped via `sanitizeSupportText`; when `bookingRef` is supplied, checks owned `Booking` / `PoojaOrder` (`403 BOOKING_FORBIDDEN` on foreign record, `404 BOOKING_NOT_FOUND` when nonexistent); rate-limited (`10 req / 10min`).
+- **Response (`data`)**: `SupportTicketItem` (`resolvedBy: null` omitted from customer responses).
 
 #### 6. `GET /api/v1/support/tickets`
-- **Implementation Status**: `NOT_IMPLEMENTED` (`SupportTicket` model added locally in Phase 2A.1 `schema.prisma`; endpoint not implemented).
-- **Business Purpose**: List support tickets submitted by the authenticated customer.
-- **Auth & RBAC**: Authenticated (`JwtAuthGuard`).
-- **Resource Ownership & Idempotency**: Strictly owner-scoped (`where: { userId: user.sub }`); safe/idempotent `GET`.
-- **Shared TypeScript Types & Zod Validation**: `supportTicketQuerySchema` / `supportTicketFilterSchema` in `@astrodev/validations` and `TicketStatus` / `SupportTicketListResponse` in `@astrodev/types`.
-- **Query Params**: `page?` (default 1), `limit?` (default 20), `status?` (`OPEN | IN_PROGRESS | RESOLVED`).
-- **Response (`data` + `meta`)**: Array of `SupportTicket` items (including `adminReply`, `resolvedAt`).
-- **Validation Rules**: `supportTicketQuerySchema`.
-- **Database Operations**: `prisma.supportTicket.findMany({ where: { userId: user.sub, ... }, orderBy: { createdAt: 'desc' } })`.
-- **Transactions / Pagination / Filtering**: Read-only; paginated; filter by `status`.
-- **Rate Limit**: `60 req / 60s`.
-- **Error Codes**: `401 AUTH_REQUIRED`.
-- **Acceptance Criteria**: Strictly scoped to `userId === user.sub`; shows `adminReply` once Admin responds.
-- **Required Tests**: Integration test verifying cross-user isolation.
+- **Implementation Status**: **`IMPLEMENTED` (Phase 2C.1)** — Wired in `SupportController`, consumed by `help/page.tsx`.
+- **Auth & RBAC**: Authenticated (`JwtAuthGuard`), validated via `supportTicketQuerySchema` (`page`, `limit`, `status`), strictly scoped to `where: { userId: user.sub }` descending by `createdAt`, omitting internal `resolvedBy`.
 
 #### 7. `GET /api/v1/admin/tickets`
-- **Implementation Status**: `NOT_IMPLEMENTED`.
-- **Business Purpose**: List and filter all customer support tickets in Admin Desk (`/tickets`).
-- **Auth & RBAC**: `ADMIN`.
-- **Resource Ownership & Idempotency**: Admin-global read across all tickets (`@Roles(UserRole.ADMIN)`); safe/idempotent `GET`.
-- **Shared TypeScript Types & Zod Validation**: `adminTicketFilterSchema` in `@astrodev/validations` and `TicketStatus` / `AdminSupportTicketItem` in `@astrodev/types`.
-- **Query Params**: `page?`, `limit?`, `status?` (`OPEN | IN_PROGRESS | RESOLVED`), `category?`, `search?`.
-- **Response (`data` + `meta`)**: Paginated `SupportTicket[]` with linked `user?: { id, fullName, email }`.
-- **Validation Rules**: `adminTicketFilterSchema`.
-- **Database Operations**: `prisma.supportTicket.findMany` + `count` with `status` and `OR` search on `ticketCode`, `fullName`, `mobile`, `bookingRef`.
-- **Transactions / Pagination / Filtering**: Read-only; paginated & filtered.
-- **Rate Limit**: `120 req / 60s`.
-- **Error Codes**: `401 AUTH_REQUIRED`, `403 FORBIDDEN_ROLE`.
-- **Acceptance Criteria**: Supports tab counts (`OPEN`, `IN_PROGRESS`, `RESOLVED`) and search.
-- **Required Tests**: RBAC + search/filter integration test.
+- **Implementation Status**: **`IMPLEMENTED` (Phase 2C.1)** — Wired in [`AdminController`](../apps/api/src/modules/admin/admin.module.ts) delegating to `SupportService.listAdminTickets`, consumed by [`apps/admin/src/app/tickets/page.tsx`](../apps/admin/src/app/tickets/page.tsx).
+- **Auth & RBAC**: `@Roles(UserRole.ADMIN)` validated via `adminTicketFilterSchema` (`page`, `limit`, `status`, `category`, `search`). Returns paginated `AdminSupportTicketItem[]` + safe `user: { id, fullName, email }`.
 
 #### 8. `PATCH /api/v1/admin/tickets/:id`
-- **Implementation Status**: `NOT_IMPLEMENTED`.
-- **Business Purpose**: Update support ticket status, post official reply, notify customer, and log admin action.
-- **Auth & RBAC**: `ADMIN`.
-- **Resource Ownership & Idempotency**: Admin RBAC (`@Roles(UserRole.ADMIN)`); state update inside `$transaction` with immutable `AdminAuditLog` diff.
-- **Shared TypeScript Types & Zod Validation**: `updateSupportTicketSchema` in `@astrodev/validations` and `AdminUpdateSupportTicketRequest` in `@astrodev/types`.
-- **Request Params & Body (`updateSupportTicketSchema`)**: Param `id`; Body `{ status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED', adminReply?: string }`.
-- **Validation Rules**: `adminReply` max 2000 chars; required when transitioning to `RESOLVED` (min 3 chars).
-- **Response (`data`)**: Updated `SupportTicket`.
-- **Database Operations**: Inside `$transaction`: fetch existing ticket (`404` if missing), update `status`, `adminReply`, `resolvedBy`, `resolvedAt`, create `AdminAuditLog` (`SUPPORT_TICKET_UPDATED`, `beforeJson`, `afterJson`, `ipAddress`), and if `ticket.userId` exists create `Notification` + enqueue email job.
-- **Transactions / Pagination / Filtering**: `$transaction`; N/A.
-- **Rate Limit**: `60 req / 60s`.
-- **Error Codes**: `400 VALIDATION_ERROR`, `403 FORBIDDEN_ROLE`, `404 TICKET_NOT_FOUND`.
-- **Acceptance Criteria**: Customer sees updated status and reply; audit log records before/after diff.
-- **Required Tests**: Transaction + audit log + notification test.
+- **Implementation Status**: **`IMPLEMENTED` (Phase 2C.1)** — Wired in `AdminController` delegating to `SupportService.updateAdminTicket`, consumed by `apps/admin/src/app/tickets/page.tsx`.
+- **Auth & RBAC**: `@Roles(UserRole.ADMIN)` validated via `updateSupportTicketSchema`.
+- **Concurrency, Workflow, Audit & Notification**: Enforces forward workflow (`OPEN -> IN_PROGRESS / RESOLVED`, `IN_PROGRESS -> RESOLVED`; rejects backward reopening `400 INVALID_TICKET_TRANSITION` & post-resolution edits `409`), requires `adminReply >= 3` chars on `RESOLVED`, protects simultaneous admin edits via conditional `(status, updatedAt)` `updateMany` CAS (`409 TICKET_UPDATE_CONFLICT`), handles identical retries idempotently without duplicate logs/notifications, and atomically creates `AdminAuditLog` (`beforeJson`, `afterJson`, `ipAddress`) + customer `Notification` (`IN_APP`). *(Email/SMS alerts deferred until SMTP/MSG91 transports are configured.)*
 
 ---
 

@@ -4,6 +4,9 @@ import {
   ServiceCategory,
   UserRole,
   type AdminRefundsFilterQuery,
+  type AdminSupportTicketItem,
+  type AdminTicketFilterQuery,
+  type AdminUpdateSupportTicketRequest,
   type ApiPaginationMeta,
 } from '@astrodev/types';
 import { AuthHttpError, createAuthFetchClient, type RefreshedSessionData } from '@astrodev/utils';
@@ -255,6 +258,43 @@ export async function fetchAdminRefunds(
     items: res.data,
     meta: res.meta ?? { page: query.page ?? 1, limit: query.limit ?? 20, total: res.data.length, totalPages: 1 },
   };
+}
+
+export async function fetchAdminTickets(
+  token: string,
+  query: AdminTicketFilterQuery = {},
+): Promise<{ items: AdminSupportTicketItem[]; meta: ApiPaginationMeta }> {
+  const params = new URLSearchParams();
+  if (query.page) params.set('page', String(query.page));
+  if (query.limit) params.set('limit', String(query.limit));
+  if (query.status) params.set('status', query.status);
+  if (query.category) params.set('category', query.category);
+  if (query.search) params.set('search', query.search);
+  const qs = params.toString();
+  const res = await adminRequestWithMeta<AdminSupportTicketItem[], ApiPaginationMeta>(
+    `/admin/tickets${qs ? `?${qs}` : ''}`,
+    token,
+  );
+  return {
+    items: res.data,
+    meta: res.meta ?? {
+      page: query.page ?? 1,
+      limit: query.limit ?? 20,
+      total: res.data.length,
+      totalPages: 1,
+    },
+  };
+}
+
+export async function updateAdminTicket(
+  token: string,
+  ticketId: string,
+  input: AdminUpdateSupportTicketRequest,
+): Promise<AdminSupportTicketItem> {
+  return adminRequest<AdminSupportTicketItem>(`/admin/tickets/${ticketId}`, token, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
 }
 
 // ---------- Fallback Seed Dataset (used cleanly in Sandbox Preview or offline mode) ----------
