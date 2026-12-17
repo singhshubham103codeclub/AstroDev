@@ -43,6 +43,7 @@ const ENUM_PAIRS = [
   ],
   ['TicketStatus', PrismaEnums.TicketStatus, SharedTypes.TicketStatus],
   ['PayoutStatus', PrismaEnums.PayoutStatus, SharedTypes.PayoutStatus],
+  ['AdjustmentStatus', PrismaEnums.AdjustmentStatus, SharedTypes.AdjustmentStatus],
   ['DossierOrderStatus', PrismaEnums.DossierOrderStatus, SharedTypes.DossierOrderStatus],
   ['BroadcastAudience', PrismaEnums.BroadcastAudience, SharedTypes.BroadcastAudience],
   ['BroadcastChannel', PrismaEnums.BroadcastChannel, SharedTypes.BroadcastChannel],
@@ -53,11 +54,11 @@ const ENUM_PAIRS = [
 ] as const;
 
 describe('Phase 2A.2 Shared Contracts & Prisma Parity', () => {
-  it('exports all 17 Prisma enums in @astrodev/types with exact value parity', () => {
+  it('exports all 18 Prisma enums in @astrodev/types with exact value parity', () => {
     const schema = fs.readFileSync(SCHEMA_PATH, 'utf8');
     const prismaEnumNames = [...schema.matchAll(/^enum\s+([A-Za-z0-9_]+)\s+\{/gm)].map((m) => m[1]);
 
-    expect(prismaEnumNames).toHaveLength(17);
+    expect(prismaEnumNames).toHaveLength(18);
     expect(ENUM_PAIRS).toHaveLength(prismaEnumNames.length);
 
     for (const [name, prismaEnum, sharedEnum] of ENUM_PAIRS) {

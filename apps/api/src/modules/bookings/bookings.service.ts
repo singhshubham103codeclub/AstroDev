@@ -325,8 +325,6 @@ export class BookingsService {
     });
     this.assertAstrologerBookable(astrologer, input.isInstant);
 
-    const ratePerMin = this.getRateForFormat(astrologer, input.format);
-
     const slotStart =
       input.isInstant || !input.slotStartIso ? new Date() : new Date(input.slotStartIso);
 
@@ -359,6 +357,14 @@ export class BookingsService {
           }
         }
 
+        // A concurrent profile change must either precede this contract or wait for it.
+        await tx.$executeRaw`SELECT id FROM astrologers WHERE id = ${astrologer.id} FOR SHARE`;
+        const current = await tx.astrologer.findFirst({
+          where: { OR: [{ id: astrologer.id }] },
+          include: { user: { select: { isActive: true, deletedAt: true } } },
+        });
+        this.assertAstrologerBookable(current, input.isInstant);
+        const ratePerMin = this.getRateForFormat(current, input.format);
         const birthProfileId = await this.resolveOwnedBirthProfileId(tx, userId, input);
 
         if (!input.isInstant) {
@@ -447,11 +453,11 @@ export class BookingsService {
           data: {
             userId,
             title: 'Consultation Booking Confirmed',
-            body: `Your ${input.format.toLowerCase()} consultation (${bookingCode}) on "${input.topic}" with Acharya Dev Sharma is confirmed.`,
+            body: `Your ${input.format.toLowerCase()} consultation (${bookingCode}) on "${input.topic}" with ${current.displayName} is confirmed.`,
           },
         });
 
-        return { ...created, service, astrologer, session };
+        return { ...created, service, astrologer: current, session };
       });
 
       await this.jobs.enqueueNotification({
@@ -549,6 +555,7 @@ export class BookingsService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT id FROM bookings WHERE id = ${bookingId} FOR UPDATE`;
         const booking = await tx.booking.findFirst({
           where: { id: bookingId, userId, deletedAt: null },
           include: {
@@ -637,6 +644,7 @@ export class BookingsService {
 
   async cancelBooking(userId: string, bookingId: string, reason: string) {
     return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM bookings WHERE id = ${bookingId} FOR UPDATE`;
       const booking = await tx.booking.findFirst({
         where: { id: bookingId, userId, deletedAt: null },
         include: { session: true },

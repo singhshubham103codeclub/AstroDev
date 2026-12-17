@@ -927,7 +927,7 @@ describe('@astrodev/validations shared Zod schemas', () => {
       expect(
         createPayoutRequestSchema.safeParse({
           amountPaise: 50_000,
-          bankLabel: 'HDFC Bank •••• 4821 (IFSC HDFC0000123)',
+          bankLabel: 'HDFC Bank •••• 4821',
           idempotencyKey: validIdempotencyKey,
         }).success,
       ).toBe(true);
@@ -1166,6 +1166,7 @@ describe('@astrodev/validations shared Zod schemas', () => {
         updatePayoutStatusSchema.safeParse({
           status: PayoutStatus.SETTLED,
           gatewayReference: 'UTR1234567890',
+          transferVerified: true,
         }).success,
       ).toBe(true);
       expect(
@@ -1339,7 +1340,7 @@ describe('@astrodev/validations shared Zod schemas', () => {
       [
         'createPayoutRequestSchema',
         createPayoutRequestSchema,
-        { amountPaise: 50_000, bankLabel: 'HDFC •••• 1234' },
+        { amountPaise: 50_000, bankLabel: 'HDFC •••• 1234', idempotencyKey: validIdempotencyKey },
       ],
       [
         'processRefundSchema',
@@ -1405,7 +1406,7 @@ describe('@astrodev/validations shared Zod schemas', () => {
       [
         'updatePayoutStatusSchema',
         updatePayoutStatusSchema,
-        { status: PayoutStatus.SETTLED, gatewayReference: 'UTR123456' },
+        { status: PayoutStatus.SETTLED, gatewayReference: 'UTR123456', transferVerified: true },
       ],
       ['updatePoojaOrderSchema', updatePoojaOrderSchema, { prasadTrackingId: 'TRK-998877' }],
     ] as const)('%s rejects unexpected fields and malformed non-object bodies', (_name, schema, validPayload) => {

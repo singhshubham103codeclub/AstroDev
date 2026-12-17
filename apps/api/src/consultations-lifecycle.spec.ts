@@ -780,6 +780,65 @@ describe('Phase 2B.3 Consultation Lifecycle, Billing & WebSocket Reliability Sui
     await app.close();
   });
 
+  it('guards panel and admin payout endpoints and rejects malformed personal data', async () => {
+    const http = request(app.getHttpServer());
+    await http.get('/api/v1/astrologer-panel/bookings').expect(401);
+    await http
+      .get('/api/v1/astrologer-panel/payouts')
+      .set('Authorization', 'Bearer ' + cust1Token)
+      .expect(403);
+    await http
+      .get('/api/v1/admin/payouts')
+      .set('Authorization', 'Bearer ' + astro1Token)
+      .expect(403);
+    await http
+      .patch('/api/v1/admin/payouts/x')
+      .set('Authorization', 'Bearer ' + astro1Token)
+      .send({})
+      .expect(403);
+    await http
+      .patch('/api/v1/admin/payouts/x')
+      .set('Authorization', 'Bearer ' + adminToken)
+      .send({ status: 'SETTLED', gatewayReference: 'UTR123' })
+      .expect(400);
+    for (const body of [
+      { userId: 'other' },
+      { verifiedStatus: 'VERIFIED' },
+      { chatRatePaisePerMin: 99 },
+      { videoRatePaisePerMin: 100001 },
+      { audioRatePaisePerMin: 100.5 },
+    ]) {
+      await http
+        .patch('/api/v1/astrologer-panel/profile')
+        .set('Authorization', 'Bearer ' + astro1Token)
+        .send(body)
+        .expect(400);
+    }
+    const valid = { amountPaise: 50000, bankLabel: 'Bank ****1234', idempotencyKey: 'stable-key' };
+    for (const body of [
+      { ...valid, amountPaise: 49999 },
+      { ...valid, amountPaise: 50000001 },
+      { ...valid, idempotencyKey: undefined },
+      { ...valid, bankLabel: 'Bank 123456789' },
+    ]) {
+      await http
+        .post('/api/v1/astrologer-panel/payouts')
+        .set('Authorization', 'Bearer ' + astro1Token)
+        .send(body)
+        .expect(400);
+    }
+    await http
+      .patch('/api/v1/astrologer-panel/status')
+      .set('Authorization', 'Bearer ' + adminToken)
+      .send({ isOnline: true })
+      .expect(404);
+    await http
+      .patch('/api/v1/astrologer-panel/status')
+      .set('Authorization', 'Bearer ' + astro1Token)
+      .send({ isOnline: 'false' })
+      .expect(400);
+  });
+
   it('enforces session ID normalization, booking ID resolution, participant ownership, and remedies/astrologer isolation', async () => {
     const booking = await bookingsService.createBooking('cust_1', {
       serviceId: 'chat-consultation',
@@ -828,7 +887,12 @@ describe('Phase 2B.3 Consultation Lifecycle, Billing & WebSocket Reliability Sui
       .send({ remedies: ['Chant Gayatri Mantra'] })
       .expect(404);
 
-    // Assigned astrologer succeeds; another astrologer denied 403; admin explicitly allowed
+    // Unlinked admins have read-only panel access.
+    await request(app.getHttpServer())
+      .post(`/api/v1/astrologer-panel/sessions/${session.id}/remedies`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ remedies: ['Cannot prescribe'] })
+      .expect(404);
     await request(app.getHttpServer())
       .post(`/api/v1/astrologer-panel/sessions/${session.id}/remedies`)
       .set('Authorization', `Bearer ${astro2Token}`)

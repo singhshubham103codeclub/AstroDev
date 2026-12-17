@@ -1,4 +1,13 @@
-import { BadRequestException, Controller, Get, Module, NotFoundException, Param, Query } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Module,
+  NotFoundException,
+  Param,
+  Query,
+} from '@nestjs/common';
+import type { Service } from '@prisma/client';
 import { ApiTags } from '@nestjs/swagger';
 import { ServiceCategory } from '@astrodev/types';
 import { astrologerSlotQuerySchema, type AstrologerSlotQueryInput } from '@astrodev/validations';
@@ -33,20 +42,40 @@ export class ServicesController {
     }
 
     const cacheKey = `services:list:${parsedCategory ?? 'all'}`;
-    const cached = await this.redis.getJson(cacheKey);
-    if (cached) return cached;
+    const cached = await this.redis.getJson<Service[]>(cacheKey);
 
-    const services = await this.prisma.service.findMany({
-      where: {
-        isActive: true,
-        deletedAt: null,
-        ...(parsedCategory ? { category: parsedCategory } : {}),
-      },
-      orderBy: { pricePaise: 'asc' },
+    const services =
+      cached ??
+      (await this.prisma.service.findMany({
+        where: {
+          isActive: true,
+          deletedAt: null,
+          ...(parsedCategory ? { category: parsedCategory } : {}),
+        },
+        orderBy: { pricePaise: 'asc' },
+      }));
+
+    if (!cached) await this.redis.setJson(cacheKey, services, 120);
+    // Catalog metadata may be cached. The primary astrologer always sets consultation prices.
+    if (!services.some((row) => row.category === 'CONSULTATION')) return services;
+    const primary = await this.prisma.astrologer.findFirst({
+      where: { slug: 'acharya-dev-sharma' },
+      select: { chatRatePaisePerMin: true, audioRatePaisePerMin: true, videoRatePaisePerMin: true },
     });
-
-    await this.redis.setJson(cacheKey, services, 120);
-    return services;
+    if (!primary) return services;
+    const rates: Record<string, number> = {
+      'chat-consultation': primary.chatRatePaisePerMin,
+      'audio-consultation': primary.audioRatePaisePerMin,
+      'video-consultation': primary.videoRatePaisePerMin,
+    };
+    return services
+      .map((row) => {
+        const rate = rates[row.slug];
+        return row.category === 'CONSULTATION' && typeof rate === 'number'
+          ? { ...row, ratePerMinPaise: rate, pricePaise: rate * row.durationMinutes }
+          : row;
+      })
+      .sort((a, b) => a.pricePaise - b.pricePaise);
   }
 
   @Public()
@@ -61,7 +90,10 @@ export class ServicesController {
       },
     });
     if (!astrologer) {
-      throw new NotFoundException({ code: 'ASTROLOGER_NOT_FOUND', message: 'Primary astrologer not found' });
+      throw new NotFoundException({
+        code: 'ASTROLOGER_NOT_FOUND',
+        message: 'Primary astrologer not found',
+      });
     }
     return astrologer;
   }

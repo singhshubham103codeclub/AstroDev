@@ -159,6 +159,7 @@ model User {
 
   sessions           UserSession[]
   otpVerifications   OtpVerification[]
+  earningsAdjustments ConsultationAdjustment[]
   astrologerProfile  Astrologer?
   wallet             Wallet?
   walletTransactions WalletTransaction[]
@@ -389,6 +390,8 @@ model ConsultationSession {
   createdAt                    DateTime  @default(now()) @map("created_at")
   updatedAt                    DateTime  @updatedAt @map("updated_at")
 
+  commissionPercent Int? @map("commission_percent")
+  adjustments ConsultationAdjustment[]
   messages ConsultationMessage[]
 
   @@index([status])
@@ -824,4 +827,26 @@ model PromoCode {
 
   @@index([isActive, validUntil])
   @@map("promo_codes")
+}
+
+enum AdjustmentStatus {
+  PENDING
+  APPLIED
+}
+
+model ConsultationAdjustment {
+  id                String              @id @default(cuid())
+  sessionId         String              @map("session_id")
+  session           ConsultationSession @relation(fields: [sessionId], references: [id])
+  evidenceReference String              @unique @map("evidence_reference")
+  operatorId        String              @map("operator_id")
+  operator          User                @relation(fields: [operatorId], references: [id])
+  amountPaise       Int                 @map("amount_paise")
+  status            AdjustmentStatus    @default(PENDING)
+  createdAt         DateTime            @default(now()) @map("created_at")
+  updatedAt         DateTime            @updatedAt @map("updated_at")
+  appliedAt         DateTime?           @map("applied_at")
+
+  @@index([sessionId, status])
+  @@map("consultation_adjustments")
 }

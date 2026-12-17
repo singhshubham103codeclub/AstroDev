@@ -210,6 +210,7 @@ function createTransactionalMockPrisma() {
           return null;
         },
       },
+      platformSetting: { findUnique: async () => null },
       astrologer: {
         findFirst: async ({ where }: any) => {
           for (const a of state.astrologers.values()) {

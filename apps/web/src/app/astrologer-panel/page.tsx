@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -30,85 +30,15 @@ import { UserRole, type KundliCalculationResult } from '@astrodev/types';
 import { formatInrFromPaise, formatIstDateTime } from '@astrodev/utils';
 import { DashboardShell } from '@/components/layout/DashboardSidebar';
 import { NorthIndianChart } from '@/components/astrology/NorthIndianChart';
-import { apiRequest } from '@/lib/api';
 import { useAuthStore } from '@/store/auth.store';
-import {
-  calculateKundliReport,
-  FALLBACK_ASTROLOGER,
-  type PrimaryAstrologer,
-} from '@/services/astrology.service';
-import {
-  getAstrologerBookingStatusOverrides,
-  getAstrologerProfileOverride,
-  saveAstrologerProfileOverride,
-  setAstrologerBookingStatusOverride,
-  type AstrologerProfilePatch,
-} from '@/services/sanctuary.service';
-
-interface AstrologerBookingRow {
-  id: string;
-  bookingCode: string;
-  format: 'CHAT' | 'AUDIO' | 'VIDEO';
-  topic: string;
-  status: string;
-  scheduledStartAt: string;
-  estimatedPaise: number;
-  user: { id: string; fullName: string; phone: string };
-  service: { id?: string; name: string };
-  birthProfile?: {
-    id?: string;
-    fullName: string;
-    gender?: string;
-    birthDate: string;
-    birthTime: string;
-    birthPlace: string;
-    latitude: number;
-    longitude: number;
-    timezoneOffsetMinutes: number;
-  } | null;
-  session?: {
-    id: string;
-    status: string;
-    billedSeconds?: number;
-    totalChargedPaise?: number;
-    remediesJson?: unknown;
-    summaryNote?: string | null;
-  } | null;
-}
-
-interface AvailabilitySlot {
-  id: string;
-  dayOfWeek: number;
-  startTimeIst: string;
-  endTimeIst: string;
-  slotMinutes: number;
-  isActive: boolean;
-}
-
-interface OverviewResponse {
-  astrologer: PrimaryAstrologer;
-  earningsPaise: number;
-  completedSessions: number;
-  totalBilledMinutes: number;
-  bookings: AstrologerBookingRow[];
-  availability: AvailabilitySlot[];
-}
-
-interface PayoutRequest {
-  id: string;
-  amountPaise: number;
-  bankLabel: string;
-  status: 'PROCESSING' | 'SETTLED';
-  createdAt: string;
-}
-
-interface NotificationItem {
-  id: string;
-  title: string;
-  body: string;
-  isRead: boolean;
-  createdAt: string;
-}
+import { calculateKundliReport } from '@/services/astrology.service';
+import { panelApi, type PanelOverview } from '@/services/panel.service';
+import type {
+  AstrologerBookingItem as AstrologerBookingRow,
+  AstrologerAvailabilityRule as AvailabilitySlot,
+  AstrologerProfileUpdateRequest,
+  AstrologerPayoutRequest,
+} from '@astrodev/types';
 
 const DAY_LABELS: Record<number, string> = {
   1: 'Monday',
@@ -130,157 +60,6 @@ const REMEDY_PRESETS = [
   'Keep fast or light Sattvic meals on Ekadashi',
 ];
 
-const DEMO_OVERVIEW: OverviewResponse = {
-  astrologer: FALLBACK_ASTROLOGER,
-  earningsPaise: 248600,
-  completedSessions: 42,
-  totalBilledMinutes: 915,
-  bookings: [
-    {
-      id: 'demo-bk-101',
-      bookingCode: 'AST-2026-8841',
-      format: 'VIDEO',
-      topic: 'Career Growth & Foreign Relocation Timing',
-      status: 'CONFIRMED',
-      scheduledStartAt: '2026-12-06T14:30:00.000Z',
-      estimatedPaise: 61500,
-      user: { id: 'u1', fullName: 'Aarav Kulkarni', phone: '+91 98204 51209' },
-      service: { name: '1-on-1 Video Call Consultation' },
-      birthProfile: {
-        fullName: 'Aarav Kulkarni',
-        gender: 'MALE',
-        birthDate: '1994-07-18',
-        birthTime: '06:42',
-        birthPlace: 'Pune, Maharashtra',
-        latitude: 18.5204,
-        longitude: 73.8567,
-        timezoneOffsetMinutes: 330,
-      },
-      session: { id: 'demo-sess-101', status: 'WAITING' },
-    },
-    {
-      id: 'demo-bk-102',
-      bookingCode: 'AST-2026-8839',
-      format: 'CHAT',
-      topic: 'Marriage Timing & Kundli Manglik Check',
-      status: 'LIVE',
-      scheduledStartAt: '2026-12-06T12:00:00.000Z',
-      estimatedPaise: 31500,
-      user: { id: 'u2', fullName: 'Meera Krishnan', phone: '+91 98451 22310' },
-      service: { name: '1-on-1 Live Chat Consultation' },
-      birthProfile: {
-        fullName: 'Meera Krishnan',
-        gender: 'FEMALE',
-        birthDate: '1996-11-04',
-        birthTime: '19:15',
-        birthPlace: 'Chennai, Tamil Nadu',
-        latitude: 13.0827,
-        longitude: 80.2707,
-        timezoneOffsetMinutes: 330,
-      },
-      session: { id: 'demo-sess-102', status: 'ACTIVE' },
-    },
-    {
-      id: 'demo-bk-103',
-      bookingCode: 'AST-2026-8812',
-      format: 'AUDIO',
-      topic: 'Business Partnership & Shani Dasha Remedies',
-      status: 'COMPLETED',
-      scheduledStartAt: '2026-12-05T10:00:00.000Z',
-      estimatedPaise: 46500,
-      user: { id: 'u3', fullName: 'Rohan Joshi', phone: '+91 98114 78102' },
-      service: { name: 'Private Audio Call Consultation' },
-      birthProfile: {
-        fullName: 'Rohan Joshi',
-        gender: 'MALE',
-        birthDate: '1989-03-22',
-        birthTime: '11:20',
-        birthPlace: 'Jaipur, Rajasthan',
-        latitude: 26.9124,
-        longitude: 75.7873,
-        timezoneOffsetMinutes: 330,
-      },
-      session: {
-        id: 'demo-sess-103',
-        status: 'COMPLETED',
-        billedSeconds: 1080,
-        totalChargedPaise: 55800,
-        remediesJson: [
-          'Recite Shani Stotram every Saturday evening',
-          'Donate black sesame and mustard oil once a month',
-        ],
-        summaryNote: 'Strong 10th house Jupiter supports partnership expansion after Q3.',
-      },
-    },
-    {
-      id: 'demo-bk-104',
-      bookingCode: 'AST-2026-8798',
-      format: 'CHAT',
-      topic: 'Vastu & Griha Pravesh Muhurat Selection',
-      status: 'COMPLETED',
-      scheduledStartAt: '2026-12-04T08:00:00.000Z',
-      estimatedPaise: 31500,
-      user: { id: 'u4', fullName: 'Neha Mukherjee', phone: '+91 98301 66418' },
-      service: { name: '1-on-1 Live Chat Consultation' },
-      birthProfile: null,
-      session: {
-        id: 'demo-sess-104',
-        status: 'COMPLETED',
-        billedSeconds: 900,
-        totalChargedPaise: 31500,
-        remediesJson: ['Perform Ganesh & Vastu Shanti Pooja in morning Abhijit Muhurat'],
-        summaryNote: 'Recommended Shukla Paksha Thursday morning window.',
-      },
-    },
-  ],
-  availability: DISPLAY_DAY_ORDER.map((dayOfWeek) => ({
-    id: `avail-${dayOfWeek}`,
-    dayOfWeek,
-    startTimeIst: dayOfWeek === 0 ? '10:00' : '09:00',
-    endTimeIst: dayOfWeek === 0 ? '16:00' : '21:00',
-    slotMinutes: 30,
-    isActive: true,
-  })),
-};
-
-const FALLBACK_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: 'notif-1',
-    title: 'Upcoming Video Consultation in 45 mins',
-    body: 'Aarav Kulkarni (AST-2026-8841) has attached their Janam Kundli birth chart for pre-session review.',
-    isRead: false,
-    createdAt: '2026-12-06T12:05:00.000Z',
-  },
-  {
-    id: 'notif-2',
-    title: 'New 5★ Seeker Review Verified',
-    body: 'Rohan Joshi rated their Shani Dasha Remedies audio consultation 5/5.',
-    isRead: false,
-    createdAt: '2026-12-06T09:15:00.000Z',
-  },
-];
-
-const PAYOUTS_STORAGE_KEY = 'astrodev_astrologer_payout_requests';
-
-function readPayoutRequests(): PayoutRequest[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(PAYOUTS_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as PayoutRequest[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function savePayoutRequests(rows: PayoutRequest[]) {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(PAYOUTS_STORAGE_KEY, JSON.stringify(rows));
-  } catch {
-    // Ignore storage error
-  }
-}
-
 function extractRemediesList(raw: unknown): string[] {
   if (Array.isArray(raw)) {
     return raw.map((item) => String(item)).filter(Boolean);
@@ -290,7 +69,7 @@ function extractRemediesList(raw: unknown): string[] {
 
 function statusBadgeTone(status: string): 'gold' | 'emerald' | 'saffron' | 'error' | 'neutral' {
   switch (status) {
-    case 'LIVE':
+    case 'IN_PROGRESS':
     case 'ACTIVE':
     case 'COMPLETED':
       return 'emerald';
@@ -310,28 +89,62 @@ function statusBadgeTone(status: string): 'gold' | 'emerald' | 'saffron' | 'erro
 
 export default function AstrologerPanelPage() {
   const { accessToken: token, user, hydrated } = useAuthStore();
+
+  const enabled = !!token && (user?.role === UserRole.ASTROLOGER || user?.role === UserRole.ADMIN);
+  const query = useQuery({
+    queryKey: ['panel', user?.id, 'overview'],
+    queryFn: () => panelApi(token!).overview(),
+    enabled: hydrated && enabled,
+    retry: false,
+  });
+  return (
+    <DashboardShell mode="astrologer">
+      {!hydrated ? (
+        <SkeletonCard />
+      ) : !enabled || !user || !token ? (
+        <Card>
+          Sign in with an astrologer or administrator account.{' '}
+          <Link href="/login?next=/astrologer-panel">Sign in</Link>
+        </Card>
+      ) : query.isError ? (
+        <Card>
+          <p role="alert">{query.error.message}</p>
+          <Button onClick={() => query.refetch()}>Retry</Button>
+        </Card>
+      ) : !query.data ? (
+        <SkeletonCard />
+      ) : (
+        <Workspace key={user.id} token={token} account={user.id} overview={query.data} />
+      )}
+    </DashboardShell>
+  );
+}
+
+function Workspace({
+  token,
+  account,
+  overview,
+}: {
+  token: string;
+  account: string;
+  overview: PanelOverview;
+}) {
+  const {
+    canManage,
+    astrologer: effectiveAstrologer,
+    availability: effectiveAvailability,
+    liveOrUpcomingCount,
+  } = overview;
+  const api = panelApi(token);
   const toast = useToast();
   const showToast = (msg: string, tone: 'success' | 'error' | 'info' = 'info') =>
     toast.push(tone, msg);
   const queryClient = useQueryClient();
-
-  const isAuthorizedStaff =
-    Boolean(token) && (user?.role === UserRole.ASTROLOGER || user?.role === UserRole.ADMIN);
-
   // Queue filter & pagination state
   const [queueTab, setQueueTab] = useState('ALL');
   const [formatFilter, setFormatFilter] = useState<'ALL' | 'CHAT' | 'AUDIO' | 'VIDEO'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [queuePage, setQueuePage] = useState(1);
-
-  // Mock adapter local overrides synced into state
-  const [statusOverrides, setStatusOverrides] = useState<Record<string, string>>(() =>
-    getAstrologerBookingStatusOverrides(),
-  );
-  const [demoOnlineState, setDemoOnlineState] = useState<boolean>(true);
-  const [demoAvailability, setDemoAvailability] = useState<AvailabilitySlot[]>(
-    DEMO_OVERVIEW.availability,
-  );
 
   // Modals
   const [kundliModalBooking, setKundliModalBooking] = useState<AstrologerBookingRow | null>(null);
@@ -349,79 +162,37 @@ export default function AstrologerPanelPage() {
   const [shiftActive, setShiftActive] = useState(true);
 
   const [payoutModalOpen, setPayoutModalOpen] = useState(false);
-  const [payoutAmountInr, setPayoutAmountInr] = useState('5000');
-  const [payoutBankLabel, setPayoutBankLabel] = useState('HDFC Bank •••• 4821 (Kashi Ashram)');
-  const [payoutRequests, setPayoutRequests] = useState<PayoutRequest[]>(() => readPayoutRequests());
 
-  // Overview query (falls back cleanly to demo mode when offline or unauthenticated)
-  const overviewQuery = useQuery({
-    queryKey: ['astrologer-overview', token, isAuthorizedStaff],
-    queryFn: async (): Promise<{ data: OverviewResponse; isLiveBackend: boolean }> => {
-      if (!token || !isAuthorizedStaff) {
-        return { data: DEMO_OVERVIEW, isLiveBackend: false };
-      }
-      try {
-        const res = await apiRequest<OverviewResponse>('/astrologer-panel/overview', { token });
-        return { data: res, isLiveBackend: true };
-      } catch {
-        return { data: DEMO_OVERVIEW, isLiveBackend: false };
-      }
-    },
+  const [payoutAmountInr, setPayoutAmountInr] = useState('');
+  const [payoutBankLabel, setPayoutBankLabel] = useState('');
+  const [historyPage, setHistoryPage] = useState(1);
+  const pendingRequest = useRef<AstrologerPayoutRequest | null>(null);
+  const queueQuery = useQuery({
+    queryKey: ['panel', account, 'queue', queuePage, queueTab, formatFilter, searchQuery],
+    queryFn: () => api.bookings(queuePage, queueTab, formatFilter, searchQuery),
+    retry: false,
   });
-
+  const payouts = useQuery({
+    queryKey: ['panel', account, 'payouts', historyPage],
+    queryFn: () => api.payouts(historyPage),
+    enabled: canManage,
+    retry: false,
+  });
   const notificationsQuery = useQuery({
-    queryKey: ['astrologer-notifications', token],
-    queryFn: async (): Promise<NotificationItem[]> => {
-      if (!token || !isAuthorizedStaff) return FALLBACK_NOTIFICATIONS;
-      try {
-        const rows = await apiRequest<NotificationItem[]>('/users/me/notifications', { token });
-        return rows.length > 0 ? rows : FALLBACK_NOTIFICATIONS;
-      } catch {
-        return FALLBACK_NOTIFICATIONS;
-      }
-    },
+    queryKey: ['panel', account, 'notifications'],
+    queryFn: api.notifications,
   });
+  const summary = payouts.data?.summary;
+  const payoutRequests = payouts.data?.items ?? [];
 
-  const isLiveBackend = overviewQuery.data?.isLiveBackend ?? false;
-  const overview = overviewQuery.data?.data ?? DEMO_OVERVIEW;
-
-  // Merge astrologer profile with local mock adapter override
-  const [profileOverride, setProfileOverride] = useState<Partial<AstrologerProfilePatch> | null>(
-    () => getAstrologerProfileOverride(),
-  );
-
-  const effectiveAstrologer: PrimaryAstrologer = useMemo(() => {
-    const base = overview.astrologer;
-    const merged: PrimaryAstrologer = {
-      ...base,
-      displayName: profileOverride?.displayName ?? base.displayName,
-      title: profileOverride?.title ?? base.title,
-      lineage: profileOverride?.lineage ?? base.lineage,
-      bio: profileOverride?.bio ?? base.bio,
-      experienceYears: profileOverride?.experienceYears ?? base.experienceYears,
-      languages: profileOverride?.languages ?? base.languages,
-      specializations: profileOverride?.specializations ?? base.specializations,
-      chatRatePaisePerMin: profileOverride?.chatRatePaisePerMin ?? base.chatRatePaisePerMin,
-      audioRatePaisePerMin: profileOverride?.audioRatePaisePerMin ?? base.audioRatePaisePerMin,
-      videoRatePaisePerMin: profileOverride?.videoRatePaisePerMin ?? base.videoRatePaisePerMin,
-      isOnline: isLiveBackend ? base.isOnline : demoOnlineState,
-    };
-    return merged;
-  }, [overview.astrologer, profileOverride, isLiveBackend, demoOnlineState]);
-
-  // Profile Editor state
-  const [profileForm, setProfileForm] = useState<{
-    displayName: string;
-    title: string;
-    lineage: string;
-    bio: string;
-    experienceYears: string;
-    languagesText: string;
-    specializationsText: string;
-    chatInr: string;
-    audioInr: string;
-    videoInr: string;
-  }>(() => ({
+  const weeklyEarningsBars =
+    summary?.dailyRevenue.map(({ date, amountPaise }) => ({
+      label: date.slice(5),
+      value: amountPaise,
+      formattedValue: formatInrFromPaise(amountPaise),
+    })) ?? [];
+  const pagedBookings = useMemo(() => queueQuery.data?.items ?? [], [queueQuery.data]);
+  const [profileForm, setProfileForm] = useState(() => ({
     displayName: effectiveAstrologer.displayName,
     title: effectiveAstrologer.title,
     lineage: effectiveAstrologer.lineage,
@@ -429,243 +200,120 @@ export default function AstrologerPanelPage() {
     experienceYears: String(effectiveAstrologer.experienceYears),
     languagesText: effectiveAstrologer.languages.join(', '),
     specializationsText: effectiveAstrologer.specializations.join(', '),
-    chatInr: String(Math.round(effectiveAstrologer.chatRatePaisePerMin / 100)),
-    audioInr: String(Math.round(effectiveAstrologer.audioRatePaisePerMin / 100)),
-    videoInr: String(Math.round(effectiveAstrologer.videoRatePaisePerMin / 100)),
+    chatInr: String(effectiveAstrologer.chatRatePaisePerMin / 100),
+    audioInr: String(effectiveAstrologer.audioRatePaisePerMin / 100),
+    videoInr: String(effectiveAstrologer.videoRatePaisePerMin / 100),
   }));
-
-  // Sync profile form once live overview arrives if untouched
-  const [profileSyncedFromApi, setProfileSyncedFromApi] = useState(false);
-  if (isLiveBackend && !profileSyncedFromApi && overview.astrologer) {
-    setProfileSyncedFromApi(true);
-    setProfileForm({
-      displayName: effectiveAstrologer.displayName,
-      title: effectiveAstrologer.title,
-      lineage: effectiveAstrologer.lineage,
-      bio: effectiveAstrologer.bio,
-      experienceYears: String(effectiveAstrologer.experienceYears),
-      languagesText: effectiveAstrologer.languages.join(', '),
-      specializationsText: effectiveAstrologer.specializations.join(', '),
-      chatInr: String(Math.round(effectiveAstrologer.chatRatePaisePerMin / 100)),
-      audioInr: String(Math.round(effectiveAstrologer.audioRatePaisePerMin / 100)),
-      videoInr: String(Math.round(effectiveAstrologer.videoRatePaisePerMin / 100)),
-    });
-  }
-
-  const effectiveAvailability = isLiveBackend ? overview.availability : demoAvailability;
-
-  // Mutations
-  const toggleOnlineMutation = useMutation({
-    mutationFn: async (nextOnline: boolean) => {
-      if (isLiveBackend && token) {
-        return apiRequest('/astrologer-panel/status', {
-          method: 'PATCH',
-          token,
-          body: JSON.stringify({ isOnline: nextOnline }),
-        });
-      }
-      setDemoOnlineState(nextOnline);
-      return { isOnline: nextOnline };
-    },
-    onSuccess: (_res, nextOnline) => {
-      queryClient.invalidateQueries({ queryKey: ['astrologer-overview'] });
-      showToast(
-        nextOnline
-          ? 'You are now Online and visible for instant consultations.'
-          : 'Status set to Offline. Scheduled bookings remain active.',
-        'success',
-      );
-    },
-    onError: (err) => {
-      showToast(err instanceof Error ? err.message : 'Unable to update status', 'error');
-    },
-  });
-
+  const refresh = () =>
+    Promise.all(
+      [
+        ['panel', account],
+        ['primary-astrologer'],
+        ['astrologer-slots'],
+        ['catalog-services'],
+        ['bookings'],
+        ['consultation'],
+      ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+    );
+  const onError = (error: Error) => showToast(error.message, 'error');
+  const toggleOnlineMutation = useMutation({ mutationFn: api.online, onSuccess: refresh, onError });
   const availabilityMutation = useMutation({
-    mutationFn: async (payload: {
-      dayOfWeek: number;
-      startTimeIst: string;
-      endTimeIst: string;
-      slotMinutes: number;
-      isActive: boolean;
-    }) => {
-      if (isLiveBackend && token) {
-        return apiRequest('/astrologer-panel/availability', {
-          method: 'PATCH',
-          token,
-          body: JSON.stringify(payload),
-        });
-      }
-      setDemoAvailability((prev) => {
-        const exists = prev.some((slot) => slot.dayOfWeek === payload.dayOfWeek);
-        if (exists) {
-          return prev.map((slot) =>
-            slot.dayOfWeek === payload.dayOfWeek ? { ...slot, ...payload } : slot,
-          );
-        }
-        return [
-          ...prev,
-          { id: `avail-${payload.dayOfWeek}`, ...payload },
-        ];
-      });
-      return payload;
-    },
+    mutationFn: api.availability,
     onSuccess: () => {
       setEditingDay(null);
-      queryClient.invalidateQueries({ queryKey: ['astrologer-overview'] });
-      showToast('Weekly IST availability updated successfully.', 'success');
+      return refresh();
     },
-    onError: (err) => {
-      showToast(err instanceof Error ? err.message : 'Unable to save availability', 'error');
-    },
+    onError,
   });
-
   const remediesMutation = useMutation({
-    mutationFn: async ({
-      sessionId,
-      remedies,
-      note,
-    }: {
-      sessionId: string;
-      remedies: string[];
-      note: string;
-    }) => {
-      if (isLiveBackend && token) {
-        return apiRequest(`/astrologer-panel/sessions/${sessionId}/remedies`, {
-          method: 'POST',
-          token,
-          body: JSON.stringify({
-            remedies,
-            summaryNote: note.trim() || undefined,
-          }),
-        });
-      }
-      return { sessionId, remediesJson: remedies, summaryNote: note };
-    },
+    mutationFn: api.remedies,
     onSuccess: () => {
       setRemedyBooking(null);
-      queryClient.invalidateQueries({ queryKey: ['astrologer-overview'] });
-      showToast('Vedic remedies and session summary saved to seeker dossier.', 'success');
+      showToast('Remedies saved.', 'success');
+      return refresh();
     },
-    onError: (err) => {
-      showToast(err instanceof Error ? err.message : 'Unable to save remedies', 'error');
+    onError,
+  });
+  const saveProfile = useMutation({
+    mutationFn: api.profile,
+    onSuccess: () => {
+      showToast('Profile and rates saved.', 'success');
+      return refresh();
+    },
+    onError,
+  });
+  const transition = useMutation({ mutationFn: api.transition, onSettled: refresh, onError });
+  const withdraw = useMutation({
+    mutationFn: api.withdraw,
+    onSuccess: () => {
+      pendingRequest.current = null;
+      setPayoutModalOpen(false);
+      setHistoryPage(1);
+      setPayoutAmountInr('');
+      setPayoutBankLabel('');
+      showToast('Payout requested for manual processing.', 'success');
+      return refresh();
     },
   });
-
-  // Derived bookings with status override
-  const enrichedBookings = useMemo(
-    () =>
-      overview.bookings.map((b) => ({
-        ...b,
-        effectiveStatus: statusOverrides[b.id] ?? b.status,
-      })),
-    [overview.bookings, statusOverrides],
-  );
-
-  const filteredBookings = useMemo(() => {
-    return enrichedBookings.filter((b) => {
-      if (queueTab === 'UPCOMING_LIVE') {
-        if (!['CONFIRMED', 'LIVE', 'RESCHEDULED', 'PENDING_PAYMENT'].includes(b.effectiveStatus)) {
-          return false;
-        }
-      } else if (queueTab === 'COMPLETED') {
-        if (b.effectiveStatus !== 'COMPLETED') return false;
-      } else if (queueTab === 'CANCELLED') {
-        if (!['CANCELLED', 'NO_SHOW'].includes(b.effectiveStatus)) return false;
-      }
-      if (formatFilter !== 'ALL' && b.format !== formatFilter) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
-        const hay = `${b.bookingCode} ${b.user.fullName} ${b.topic} ${b.user.phone}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [enrichedBookings, queueTab, formatFilter, searchQuery]);
-
-  const pageSize = 6;
-  const totalPages = Math.max(1, Math.ceil(filteredBookings.length / pageSize));
-  const pagedBookings = filteredBookings.slice((queuePage - 1) * pageSize, queuePage * pageSize);
-
-  const liveOrUpcomingCount = enrichedBookings.filter((b) =>
-    ['LIVE', 'CONFIRMED', 'RESCHEDULED'].includes(b.effectiveStatus),
-  ).length;
-
-  // Earnings analytics derived from bookings
-  const formatRevenue = useMemo(() => {
-    const totals = { CHAT: 0, AUDIO: 0, VIDEO: 0 };
-    for (const b of enrichedBookings) {
-      const amount = b.session?.totalChargedPaise ?? b.estimatedPaise;
-      totals[b.format] += amount;
+  function handleRequestPayout(e: React.FormEvent) {
+    e.preventDefault();
+    if (withdraw.isPending) return;
+    const amountPaise = Math.round(Number(payoutAmountInr) * 100),
+      bankLabel = payoutBankLabel.trim();
+    if (
+      pendingRequest.current?.amountPaise !== amountPaise ||
+      pendingRequest.current.bankLabel !== bankLabel
+    ) {
+      pendingRequest.current = { amountPaise, bankLabel, idempotencyKey: crypto.randomUUID() };
     }
-    const sum = Math.max(1, totals.CHAT + totals.AUDIO + totals.VIDEO);
-    return { totals, sum };
-  }, [enrichedBookings]);
-
-  const weeklyEarningsBars = useMemo(() => {
-    const base = Math.max(25000, Math.round(overview.earningsPaise / 6));
-    return [
-      { label: 'Mon', value: Math.round(base * 0.8), formattedValue: formatInrFromPaise(Math.round(base * 0.8)) },
-      { label: 'Tue', value: Math.round(base * 1.05), formattedValue: formatInrFromPaise(Math.round(base * 1.05)) },
-      { label: 'Wed', value: Math.round(base * 0.92), formattedValue: formatInrFromPaise(Math.round(base * 0.92)) },
-      { label: 'Thu', value: Math.round(base * 1.25), formattedValue: formatInrFromPaise(Math.round(base * 1.25)) },
-      { label: 'Fri', value: Math.round(base * 1.38), formattedValue: formatInrFromPaise(Math.round(base * 1.38)) },
-      { label: 'Sat', value: Math.round(base * 1.55), formattedValue: formatInrFromPaise(Math.round(base * 1.55)) },
-      { label: 'Sun', value: Math.round(base * 1.15), formattedValue: formatInrFromPaise(Math.round(base * 1.15)) },
-    ];
-  }, [overview.earningsPaise]);
-
-  // Unique customers directory
+    withdraw.mutate(pendingRequest.current);
+  }
   const uniqueCustomers = useMemo(() => {
     const map = new Map<
       string,
       {
         id: string;
         fullName: string;
-        phone: string;
+
         sessions: number;
         lastDate: string;
         latestBooking: AstrologerBookingRow;
       }
     >();
-    for (const b of enrichedBookings) {
+    for (const b of pagedBookings) {
       const existing = map.get(b.user.id);
       if (!existing) {
         map.set(b.user.id, {
           id: b.user.id,
           fullName: b.user.fullName,
-          phone: b.user.phone,
+
           sessions: 1,
           lastDate: b.scheduledStartAt,
           latestBooking: b,
         });
       } else {
         existing.sessions += 1;
+        if (b.scheduledStartAt > existing.lastDate) {
+          existing.lastDate = b.scheduledStartAt;
+          existing.latestBooking = b;
+        }
       }
     }
     return Array.from(map.values());
-  }, [enrichedBookings]);
+  }, [pagedBookings]);
 
   // Handlers
   async function handleOpenKundli(booking: AstrologerBookingRow) {
+    const bp = booking.birthProfile;
+    if (!bp) return;
     setKundliModalBooking(booking);
     setKundliResult(null);
     setKundliLoading(true);
     try {
-      const bp = booking.birthProfile ?? {
-        fullName: booking.user.fullName,
-        gender: 'OTHER',
-        birthDate: '1993-08-15',
-        birthTime: '08:30',
-        birthPlace: 'Varanasi, India',
-        latitude: 25.3176,
-        longitude: 82.9739,
-        timezoneOffsetMinutes: 330,
-      };
       const res = await calculateKundliReport({
         label: bp.fullName,
         fullName: bp.fullName,
-        gender: (bp.gender as 'MALE' | 'FEMALE' | 'OTHER') ?? 'OTHER',
+        gender: bp.gender as 'MALE' | 'FEMALE' | 'OTHER',
         birthDate: bp.birthDate.slice(0, 10),
         birthTime: bp.birthTime,
         birthPlace: bp.birthPlace,
@@ -689,6 +337,7 @@ export default function AstrologerPanelPage() {
   function handleOpenEditDay(dayOfWeek: number) {
     const existing = effectiveAvailability.find((a) => a.dayOfWeek === dayOfWeek) ?? {
       id: `avail-${dayOfWeek}`,
+      astrologerId: effectiveAstrologer.id,
       dayOfWeek,
       startTimeIst: '09:00',
       endTimeIst: '21:00',
@@ -728,12 +377,12 @@ export default function AstrologerPanelPage() {
       showToast('Enter valid display name and positive per-minute rates.', 'error');
       return;
     }
-    const patch: AstrologerProfilePatch = {
+    const patch: AstrologerProfileUpdateRequest = {
       displayName: profileForm.displayName.trim(),
       title: profileForm.title.trim(),
       lineage: profileForm.lineage.trim(),
       bio: profileForm.bio.trim(),
-      experienceYears: Number.isFinite(exp) && exp > 0 ? exp : 18,
+      experienceYears: exp,
       languages: profileForm.languagesText
         .split(',')
         .map((s) => s.trim())
@@ -746,68 +395,11 @@ export default function AstrologerPanelPage() {
       audioRatePaisePerMin: audioRate,
       videoRatePaisePerMin: videoRate,
     };
-    await saveAstrologerProfileOverride(patch);
-    setProfileOverride(patch);
-    showToast(
-      'Acharya profile and consultation rates saved (stored in workspace profile adapter).',
-      'success',
-    );
+    saveProfile.mutate(patch);
   }
-
-  function handleStatusOverride(bookingId: string, nextStatus: string) {
-    setAstrologerBookingStatusOverride(bookingId, nextStatus);
-    setStatusOverrides(getAstrologerBookingStatusOverrides());
-    showToast(`Booking status marked ${nextStatus}.`, 'success');
-  }
-
-  function handleRequestPayout(e: React.FormEvent) {
-    e.preventDefault();
-    const paise = Math.round(Number(payoutAmountInr) * 100);
-    if (!Number.isFinite(paise) || paise < 50000) {
-      showToast('Minimum withdrawal amount is ₹500.', 'error');
-      return;
-    }
-    const req: PayoutRequest = {
-      id: `PAY-${Date.now().toString().slice(-6)}`,
-      amountPaise: paise,
-      bankLabel: payoutBankLabel.trim() || 'Primary Bank Account',
-      status: 'PROCESSING',
-      createdAt: new Date().toISOString(),
-    };
-    const next = [req, ...payoutRequests];
-    setPayoutRequests(next);
-    savePayoutRequests(next);
-    setPayoutModalOpen(false);
-    showToast(`Settlement request ${req.id} submitted for processing.`, 'success');
-  }
-
   return (
-    <DashboardShell mode="astrologer">
+    <>
       <div className="space-y-8">
-        {/* Role & Backend Connection Notice */}
-        {hydrated && !isAuthorizedStaff ? (
-          <Card className="border-primary/40 bg-primary/10">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <MaterialIcon name="shield_person" className="text-primary text-[24px] mt-0.5" />
-                <div>
-                  <h2 className="font-display text-title font-bold text-on-surface">
-                    Acharya Workspace — Interactive Preview Mode
-                  </h2>
-                  <p className="text-body-sm text-on-surface-variant">
-                    Sign in with an <strong className="text-on-surface">ASTROLOGER</strong> or{' '}
-                    <strong className="text-on-surface">ADMIN</strong> account to sync live queue,
-                    toggle availability on PostgreSQL, and save remedies directly to seeker sessions.
-                  </p>
-                </div>
-              </div>
-              <Link href="/login?redirect=/astrologer-panel">
-                <Button size="sm">Sign In as Acharya</Button>
-              </Link>
-            </div>
-          </Card>
-        ) : null}
-
         {/* Top Bar & Availability Switch */}
         <section className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
@@ -816,13 +408,12 @@ export default function AstrologerPanelPage() {
                 {effectiveAstrologer.isOnline ? 'Online for Consultations' : 'Currently Offline'}
               </Badge>
               <Badge tone="gold">
-                {effectiveAstrologer.ratingAvg > 0 ? `${effectiveAstrologer.ratingAvg.toFixed(1)} ★` : 'Unrated'} ({effectiveAstrologer.totalConsultations.toLocaleString('en-IN')} consultations)
+                {effectiveAstrologer.ratingAvg > 0
+                  ? `${effectiveAstrologer.ratingAvg.toFixed(1)} ★`
+                  : 'Unrated'}{' '}
+                ({effectiveAstrologer.totalConsultations.toLocaleString('en-IN')} consultations)
               </Badge>
-              {isLiveBackend ? (
-                <Badge tone="neutral">Live Backend Connected</Badge>
-              ) : (
-                <Badge tone="saffron">Preview Adapter</Badge>
-              )}
+              {!canManage && <Badge tone="saffron">Read only</Badge>}
             </div>
             <h1 className="font-display text-display-md text-on-surface">
               {effectiveAstrologer.displayName} — Jyotish Console
@@ -834,7 +425,7 @@ export default function AstrologerPanelPage() {
             <Button
               type="button"
               variant={effectiveAstrologer.isOnline ? 'outline' : 'primary'}
-              disabled={toggleOnlineMutation.isPending}
+              disabled={!canManage || toggleOnlineMutation.isPending}
               onClick={() => toggleOnlineMutation.mutate(!effectiveAstrologer.isOnline)}
             >
               <MaterialIcon
@@ -851,47 +442,27 @@ export default function AstrologerPanelPage() {
             </a>
           </div>
         </section>
-
-        {/* KPI Cards */}
-        {overviewQuery.isLoading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            <SkeletonCard />
-            <SkeletonCard />
-            <SkeletonCard />
-            <SkeletonCard />
-          </div>
-        ) : (
-          <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            <StatCard
-              label="Total Session Earnings"
-              value={formatInrFromPaise(overview.earningsPaise)}
-              subtitle="Verified consultation settlements"
-              icon="payments"
-              tone="gold"
-            />
-            <StatCard
-              label="Completed Sessions"
-              value={overview.completedSessions}
-              subtitle="Prescriptions & recordings archived"
-              icon="check_circle"
-              tone="emerald"
-            />
-            <StatCard
-              label="Total Billed Duration"
-              value={`${overview.totalBilledMinutes} mins`}
-              subtitle="Across Chat, Audio & Video"
-              icon="timer"
-              tone="saffron"
-            />
-            <StatCard
-              label="Active Queue"
-              value={liveOrUpcomingCount}
-              subtitle="Live or confirmed upcoming bookings"
-              icon="forum"
-              tone="neutral"
-            />
-          </section>
-        )}
+        <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <StatCard
+            label="Net earnings"
+            value={summary ? formatInrFromPaise(summary.netEarningsPaise) : '—'}
+            icon="payments"
+            tone="gold"
+          />
+          <StatCard
+            label="Completed Sessions"
+            value={overview.completedSessions}
+            icon="check_circle"
+            tone="emerald"
+          />
+          <StatCard
+            label="Available for payout"
+            value={summary ? formatInrFromPaise(summary.availableForPayoutPaise) : '—'}
+            icon="account_balance"
+            tone="saffron"
+          />
+          <StatCard label="Active Queue" value={liveOrUpcomingCount} icon="forum" tone="neutral" />
+        </section>
 
         {/* Consultations Queue & History */}
         <section id="consultations" className="space-y-4 scroll-mt-24">
@@ -901,7 +472,8 @@ export default function AstrologerPanelPage() {
                 Consultations Queue & History
               </h2>
               <p className="text-body-sm text-on-surface-variant">
-                Inspect birth charts before entering rooms, launch live audio/video/chat, or prescribe post-session Vedic remedies.
+                Inspect birth charts before entering rooms, launch live audio/video/chat, or
+                prescribe post-session Vedic remedies.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -933,20 +505,18 @@ export default function AstrologerPanelPage() {
                 setQueuePage(1);
               }}
               items={[
-                { key: 'ALL', label: 'All Bookings', count: enrichedBookings.length },
+                {
+                  key: 'ALL',
+                  label: 'All Bookings',
+                  count: queueTab === 'ALL' ? queueQuery.data?.meta.total : undefined,
+                },
                 { key: 'UPCOMING_LIVE', label: 'Live & Upcoming', count: liveOrUpcomingCount },
                 {
                   key: 'COMPLETED',
                   label: 'Completed',
-                  count: enrichedBookings.filter((b) => b.effectiveStatus === 'COMPLETED').length,
+                  count: overview.completedSessions,
                 },
-                {
-                  key: 'CANCELLED',
-                  label: 'Cancelled',
-                  count: enrichedBookings.filter((b) =>
-                    ['CANCELLED', 'NO_SHOW'].includes(b.effectiveStatus),
-                  ).length,
-                },
+                { key: 'CANCELLED', label: 'Cancelled & no-show' },
               ]}
             />
             <div className="relative w-full sm:w-72">
@@ -955,18 +525,26 @@ export default function AstrologerPanelPage() {
                 className="text-[18px] text-outline absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               />
               <Input
+                maxLength={100}
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
                   setQueuePage(1);
                 }}
-                placeholder="Search seeker, AST code, topic..."
+                placeholder="Search seeker or booking code"
                 className="pl-10"
               />
             </div>
           </div>
 
-          {pagedBookings.length === 0 ? (
+          {queueQuery.isError ? (
+            <p role="alert">
+              {queueQuery.error.message}{' '}
+              <Button onClick={() => queueQuery.refetch()}>Retry queue</Button>
+            </p>
+          ) : queueQuery.isLoading ? (
+            <SkeletonCard />
+          ) : pagedBookings.length === 0 ? (
             <EmptyState
               icon="event_busy"
               title="No consultations match these filters"
@@ -979,6 +557,7 @@ export default function AstrologerPanelPage() {
                     setQueueTab('ALL');
                     setFormatFilter('ALL');
                     setSearchQuery('');
+                    setQueuePage(1);
                   }}
                 >
                   Reset Filters
@@ -1006,14 +585,11 @@ export default function AstrologerPanelPage() {
                                 {booking.bookingCode}
                               </span>
                               <Badge tone="neutral">{booking.format}</Badge>
-                              <Badge tone={statusBadgeTone(booking.effectiveStatus)}>
-                                {booking.effectiveStatus}
-                              </Badge>
+                              <Badge tone={statusBadgeTone(booking.status)}>{booking.status}</Badge>
                             </div>
                             <h3 className="font-display text-title font-bold text-on-surface mt-1">
                               {booking.user.fullName}
                             </h3>
-                            <p className="text-xs text-on-surface-variant">{booking.user.phone}</p>
                           </div>
                           <div className="text-right">
                             <div className="font-display text-title font-bold text-primary">
@@ -1040,7 +616,7 @@ export default function AstrologerPanelPage() {
                             </p>
                           ) : (
                             <p className="text-xs text-on-surface-variant pt-1">
-                              No saved birth profile attached (Prashna / sample coordinates available)
+                              No saved birth profile attached
                             </p>
                           )}
                         </div>
@@ -1065,12 +641,13 @@ export default function AstrologerPanelPage() {
                             type="button"
                             size="sm"
                             variant="outline"
+                            disabled={!booking.birthProfile}
                             onClick={() => handleOpenKundli(booking)}
                           >
                             <MaterialIcon name="explore" className="text-[16px]" />
                             Birth Chart
                           </Button>
-                          {booking.session?.id ? (
+                          {canManage && booking.session?.id ? (
                             <Button
                               type="button"
                               size="sm"
@@ -1081,19 +658,48 @@ export default function AstrologerPanelPage() {
                               Remedies
                             </Button>
                           ) : null}
-                          {['CONFIRMED', 'LIVE', 'RESCHEDULED'].includes(booking.effectiveStatus) ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleStatusOverride(booking.id, 'COMPLETED')}
-                            >
-                              Mark Done
-                            </Button>
-                          ) : null}
+                          {canManage &&
+                            booking.session &&
+                            (booking.status === 'IN_PROGRESS' ? (
+                              <Button
+                                size="sm"
+                                disabled={transition.isPending}
+                                onClick={() =>
+                                  transition.mutate({ id: booking.id, status: 'COMPLETED' })
+                                }
+                              >
+                                Complete session
+                              </Button>
+                            ) : (
+                              ['CONFIRMED', 'RESCHEDULED'].includes(booking.status) && (
+                                <>
+                                  <Button
+                                    size="sm"
+                                    disabled={transition.isPending}
+                                    onClick={() =>
+                                      transition.mutate({ id: booking.id, status: 'IN_PROGRESS' })
+                                    }
+                                  >
+                                    Start session
+                                  </Button>
+                                  {Date.parse(booking.scheduledEndAt) <= Date.now() && (
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={transition.isPending}
+                                      onClick={() =>
+                                        transition.mutate({ id: booking.id, status: 'NO_SHOW' })
+                                      }
+                                    >
+                                      Mark no-show
+                                    </Button>
+                                  )}
+                                </>
+                              )
+                            ))}
                         </div>
-
-                        {['CONFIRMED', 'LIVE', 'RESCHEDULED'].includes(booking.effectiveStatus) ? (
+                        {canManage &&
+                        ['CONFIRMED', 'IN_PROGRESS', 'RESCHEDULED'].includes(booking.status) ? (
                           joinHref ? (
                             <Link href={joinHref}>
                               <Button type="button" size="sm">
@@ -1102,8 +708,8 @@ export default function AstrologerPanelPage() {
                                     booking.format === 'VIDEO'
                                       ? 'videocam'
                                       : booking.format === 'AUDIO'
-                                      ? 'call'
-                                      : 'chat'
+                                        ? 'call'
+                                        : 'chat'
                                   }
                                   className="text-[16px]"
                                 />
@@ -1128,8 +734,8 @@ export default function AstrologerPanelPage() {
 
               <Pagination
                 page={queuePage}
-                totalPages={totalPages}
-                total={filteredBookings.length}
+                totalPages={queueQuery.data!.meta.totalPages}
+                total={queueQuery.data!.meta.total}
                 onPageChange={setQueuePage}
               />
             </div>
@@ -1144,7 +750,8 @@ export default function AstrologerPanelPage() {
                 Weekly Availability Schedule (IST)
               </h2>
               <p className="text-body-sm text-on-surface-variant">
-                Configure consultation shifts in Indian Standard Time (`Asia/Kolkata`). Updates reflect directly in seeker booking slots.
+                Configure consultation shifts in Indian Standard Time (`Asia/Kolkata`). Updates
+                reflect directly in seeker booking slots.
               </p>
             </div>
           </div>
@@ -1179,6 +786,7 @@ export default function AstrologerPanelPage() {
                         type="button"
                         size="sm"
                         variant="outline"
+                        disabled={!canManage}
                         onClick={() => handleOpenEditDay(dayOfWeek)}
                       >
                         <MaterialIcon name="edit_calendar" className="text-[16px]" />
@@ -1199,197 +807,251 @@ export default function AstrologerPanelPage() {
               Profile, Lineage & Per-Minute Consultation Rates
             </h2>
             <p className="text-body-sm text-on-surface-variant">
-              Maintain your public bio, languages, specializations, and Chat / Audio / Video consultation tariffs.
+              Maintain your public bio, languages, specializations, and Chat / Audio / Video
+              consultation tariffs.
             </p>
           </div>
 
           <Card>
-            <form onSubmit={handleSaveProfile} className="space-y-5">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <Input
-                  label="Display Name"
-                  value={profileForm.displayName}
-                  onChange={(e) =>
-                    setProfileForm((p) => ({ ...p, displayName: e.target.value }))
-                  }
-                  required
-                />
-                <Input
-                  label="Traditional Title"
-                  value={profileForm.title}
-                  onChange={(e) => setProfileForm((p) => ({ ...p, title: e.target.value }))}
-                  required
-                />
-                <Input
-                  label="Years of Practice"
-                  type="number"
-                  min={1}
-                  value={profileForm.experienceYears}
-                  onChange={(e) =>
-                    setProfileForm((p) => ({ ...p, experienceYears: e.target.value }))
-                  }
-                  required
-                />
-              </div>
+            <fieldset disabled={!canManage || saveProfile.isPending}>
+              <form onSubmit={handleSaveProfile} className="space-y-5">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <Input
+                    id="display-name"
+                    label="Display Name"
+                    value={profileForm.displayName}
+                    onChange={(e) => setProfileForm((p) => ({ ...p, displayName: e.target.value }))}
+                    required
+                  />
+                  <Input
+                    label="Traditional Title"
+                    value={profileForm.title}
+                    onChange={(e) => setProfileForm((p) => ({ ...p, title: e.target.value }))}
+                    required
+                  />
+                  <Input
+                    label="Years of Practice"
+                    type="number"
+                    min={1}
+                    max={80}
+                    value={profileForm.experienceYears}
+                    onChange={(e) =>
+                      setProfileForm((p) => ({ ...p, experienceYears: e.target.value }))
+                    }
+                    required
+                  />
+                </div>
 
-              <Input
-                label="Sampradaya / Lineage"
-                value={profileForm.lineage}
-                onChange={(e) => setProfileForm((p) => ({ ...p, lineage: e.target.value }))}
-              />
+                <Input
+                  label="Sampradaya / Lineage"
+                  value={profileForm.lineage}
+                  onChange={(e) => setProfileForm((p) => ({ ...p, lineage: e.target.value }))}
+                />
 
-              <Textarea
-                label="Vedic Jyotish Biography"
-                value={profileForm.bio}
-                onChange={(e) => setProfileForm((p) => ({ ...p, bio: e.target.value }))}
-                rows={3}
-                maxLength={600}
-                showCount
-              />
+                <Textarea
+                  label="Vedic Jyotish Biography"
+                  value={profileForm.bio}
+                  onChange={(e) => setProfileForm((p) => ({ ...p, bio: e.target.value }))}
+                  rows={3}
+                  maxLength={2000}
+                  showCount
+                />
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <Input
-                  label="Languages (comma-separated)"
-                  value={profileForm.languagesText}
-                  onChange={(e) =>
-                    setProfileForm((p) => ({ ...p, languagesText: e.target.value }))
-                  }
-                />
-                <Input
-                  label="Specializations (comma-separated)"
-                  value={profileForm.specializationsText}
-                  onChange={(e) =>
-                    setProfileForm((p) => ({ ...p, specializationsText: e.target.value }))
-                  }
-                />
-              </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <Input
+                    label="Languages (comma-separated)"
+                    value={profileForm.languagesText}
+                    onChange={(e) =>
+                      setProfileForm((p) => ({ ...p, languagesText: e.target.value }))
+                    }
+                  />
+                  <Input
+                    label="Specializations (comma-separated)"
+                    value={profileForm.specializationsText}
+                    onChange={(e) =>
+                      setProfileForm((p) => ({ ...p, specializationsText: e.target.value }))
+                    }
+                  />
+                </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-outline-variant/40">
-                <Input
-                  label="Chat Rate (₹ / min)"
-                  type="number"
-                  min={1}
-                  value={profileForm.chatInr}
-                  onChange={(e) => setProfileForm((p) => ({ ...p, chatInr: e.target.value }))}
-                  required
-                />
-                <Input
-                  label="Audio Rate (₹ / min)"
-                  type="number"
-                  min={1}
-                  value={profileForm.audioInr}
-                  onChange={(e) => setProfileForm((p) => ({ ...p, audioInr: e.target.value }))}
-                  required
-                />
-                <Input
-                  label="Video Rate (₹ / min)"
-                  type="number"
-                  min={1}
-                  value={profileForm.videoInr}
-                  onChange={(e) => setProfileForm((p) => ({ ...p, videoInr: e.target.value }))}
-                  required
-                />
-              </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-outline-variant/40">
+                  <Input
+                    label="Chat Rate (₹ / min)"
+                    type="number"
+                    min={1}
+                    max={1000}
+                    step="0.01"
+                    value={profileForm.chatInr}
+                    onChange={(e) => setProfileForm((p) => ({ ...p, chatInr: e.target.value }))}
+                    required
+                  />
+                  <Input
+                    label="Audio Rate (₹ / min)"
+                    type="number"
+                    min={1}
+                    max={1000}
+                    step="0.01"
+                    value={profileForm.audioInr}
+                    onChange={(e) => setProfileForm((p) => ({ ...p, audioInr: e.target.value }))}
+                    required
+                  />
+                  <Input
+                    label="Video Rate (₹ / min)"
+                    type="number"
+                    min={1}
+                    max={1000}
+                    step="0.01"
+                    value={profileForm.videoInr}
+                    onChange={(e) => setProfileForm((p) => ({ ...p, videoInr: e.target.value }))}
+                    required
+                  />
+                </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs text-on-surface-variant">
-                  Note: Uses profile adapter until backend `PATCH /astrologer-panel/profile` endpoint is added.
-                </span>
-                <Button type="submit">
-                  <MaterialIcon name="save" className="text-[18px]" />
-                  Save Profile & Rates
-                </Button>
-              </div>
-            </form>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs text-on-surface-variant">
+                    New rates apply only to future bookings.
+                  </span>
+                  <Button type="submit">
+                    <MaterialIcon name="save" className="text-[18px]" />
+                    Save Profile & Rates
+                  </Button>
+                </div>
+              </form>
+            </fieldset>
           </Card>
         </section>
 
-        {/* Earnings & Settlements */}
-        <section id="earnings" className="space-y-4 scroll-mt-24">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display text-headline-lg font-bold text-on-surface">
-                Earnings Breakdown & Settlement Wallet
-              </h2>
-              <p className="text-body-sm text-on-surface-variant">
-                Format-wise revenue share, weekly consultation trends, and payout settlement requests.
-              </p>
-            </div>
-            <Button type="button" onClick={() => setPayoutModalOpen(true)}>
-              <MaterialIcon name="account_balance" className="text-[18px]" />
-              Request Payout Settlement
-            </Button>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <Card className="space-y-4">
-              <h3 className="font-display text-title font-bold text-on-surface">
-                7-Day Consultation Revenue Trend
-              </h3>
-              <MiniBarChart data={weeklyEarningsBars} height={156} />
-            </Card>
-
-            <Card className="space-y-4">
-              <h3 className="font-display text-title font-bold text-on-surface">
-                Revenue by Consultation Format
-              </h3>
-              <div className="space-y-3 pt-1">
-                <ProgressBar
-                  label="Video Call Consultations"
-                  value={formatRevenue.totals.VIDEO}
-                  max={formatRevenue.sum}
-                  barClassName="bg-primary"
-                  valueLabel={formatInrFromPaise(formatRevenue.totals.VIDEO)}
-                />
-                <ProgressBar
-                  label="Private Audio Calls"
-                  value={formatRevenue.totals.AUDIO}
-                  max={formatRevenue.sum}
-                  barClassName="bg-secondary"
-                  valueLabel={formatInrFromPaise(formatRevenue.totals.AUDIO)}
-                />
-                <ProgressBar
-                  label="1-on-1 Encrypted Chat"
-                  value={formatRevenue.totals.CHAT}
-                  max={formatRevenue.sum}
-                  barClassName="bg-tertiary"
-                  valueLabel={formatInrFromPaise(formatRevenue.totals.CHAT)}
-                />
+        {canManage &&
+          (payouts.isError ? (
+            <p role="alert">
+              {payouts.error.message}{' '}
+              <Button onClick={() => payouts.refetch()}>Retry payouts</Button>
+            </p>
+          ) : !summary ? (
+            <SkeletonCard />
+          ) : (
+            <section id="earnings" className="space-y-4 scroll-mt-24">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-headline-lg font-bold text-on-surface">
+                    Earnings Breakdown & Settlement Wallet
+                  </h2>
+                  <p className="text-body-sm text-on-surface-variant">
+                    Format-wise revenue share, weekly consultation trends, and payout settlement
+                    requests.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  disabled={
+                    summary.availableForPayoutPaise < 50000 || summary.reconciliationPending
+                  }
+                  onClick={() => setPayoutModalOpen(true)}
+                >
+                  <MaterialIcon name="account_balance" className="text-[18px]" />
+                  Request Payout Settlement
+                </Button>
               </div>
 
-              {payoutRequests.length > 0 ? (
-                <div className="pt-3 border-t border-outline-variant/40 space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">
-                    Recent Settlement Requests (Adapter)
+              {summary.reconciliationPending && (
+                <p role="alert">Withdrawals paused for reconciliation.</p>
+              )}
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                {Object.entries({
+                  'Eligible revenue': summary.totalEarnedPaise,
+                  Commission: summary.platformCommissionPaise,
+                  Processing: summary.processingPaise,
+                  Settled: summary.settledPaise,
+                  Rejected: summary.rejectedPaise,
+                }).map(([name, amount]) => (
+                  <Card key={name}>
+                    {name}
+                    <div className="font-bold text-primary">{formatInrFromPaise(amount)}</div>
+                  </Card>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <Card className="space-y-4">
+                  <h3 className="font-display text-title font-bold text-on-surface">
+                    7-Day Consultation Revenue Trend
+                  </h3>
+                  <MiniBarChart data={weeklyEarningsBars} height={156} />
+                </Card>
+
+                <Card className="space-y-4">
+                  <h3 className="font-display text-title font-bold text-on-surface">
+                    Revenue by Consultation Format
+                  </h3>
+                  <div className="space-y-3 pt-1">
+                    <ProgressBar
+                      label="Video Call Consultations"
+                      value={summary.formatRevenue.VIDEO}
+                      max={Math.max(1, summary.totalEarnedPaise)}
+                      barClassName="bg-primary"
+                      valueLabel={formatInrFromPaise(summary.formatRevenue.VIDEO)}
+                    />
+                    <ProgressBar
+                      label="Private Audio Calls"
+                      value={summary.formatRevenue.AUDIO}
+                      max={Math.max(1, summary.totalEarnedPaise)}
+                      barClassName="bg-secondary"
+                      valueLabel={formatInrFromPaise(summary.formatRevenue.AUDIO)}
+                    />
+                    <ProgressBar
+                      label="1-on-1 Encrypted Chat"
+                      value={summary.formatRevenue.CHAT}
+                      max={Math.max(1, summary.totalEarnedPaise)}
+                      barClassName="bg-tertiary"
+                      valueLabel={formatInrFromPaise(summary.formatRevenue.CHAT)}
+                    />
                   </div>
-                  {payoutRequests.slice(0, 3).map((req) => (
-                    <div
-                      key={req.id}
-                      className="flex items-center justify-between text-body-sm py-1.5 px-3 rounded-lg bg-surface-container-low"
-                    >
-                      <div>
-                        <span className="font-mono text-xs text-primary">{req.id}</span>
-                        <span className="text-on-surface-variant ml-2">{req.bankLabel}</span>
+
+                  {payoutRequests.length > 0 ? (
+                    <div className="pt-3 border-t border-outline-variant/40 space-y-2">
+                      <div className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">
+                        Payout history
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-on-surface">
-                          {formatInrFromPaise(req.amountPaise)}
-                        </span>
-                        <Badge tone="saffron">{req.status}</Badge>
-                      </div>
+                      {payoutRequests.map((req) => (
+                        <div
+                          key={req.payoutCode}
+                          className="flex items-center justify-between text-body-sm py-1.5 px-3 rounded-lg bg-surface-container-low"
+                        >
+                          <div>
+                            <span className="font-mono text-xs text-primary">{req.payoutCode}</span>
+                            <span className="text-on-surface-variant ml-2">{req.bankLabel}</span>
+                            <p>
+                              {formatIstDateTime(req.createdAt)}{' '}
+                              {req.failureReason ?? req.gatewayReference}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-on-surface">
+                              {formatInrFromPaise(req.netAmountPaise)}
+                            </span>
+                            <Badge tone="saffron">{req.status}</Badge>
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              ) : null}
-            </Card>
-          </div>
-        </section>
+                  ) : (
+                    <p>No payout requests yet.</p>
+                  )}
+                  <Pagination
+                    page={historyPage}
+                    totalPages={payouts.data!.meta.totalPages}
+                    total={payouts.data!.meta.total}
+                    onPageChange={setHistoryPage}
+                  />
+                </Card>
+              </div>
+            </section>
+          ))}
 
         {/* Seekers Directory & Alerts */}
         <section id="customers" className="grid grid-cols-1 lg:grid-cols-3 gap-6 scroll-mt-24">
           <div className="lg:col-span-2 space-y-4">
             <h2 className="font-display text-headline-lg font-bold text-on-surface">
-              Recent Seekers Directory
+              Seekers on this page
             </h2>
             <Table>
               <TableHead>
@@ -1405,7 +1067,6 @@ export default function AstrologerPanelPage() {
                   <TableRow key={c.id}>
                     <TableCell>
                       <div className="font-semibold text-on-surface">{c.fullName}</div>
-                      <div className="text-xs text-on-surface-variant">{c.phone}</div>
                     </TableCell>
                     <TableCell>{c.sessions}</TableCell>
                     <TableCell className="text-xs text-on-surface-variant">
@@ -1416,6 +1077,7 @@ export default function AstrologerPanelPage() {
                         type="button"
                         size="sm"
                         variant="ghost"
+                        disabled={!c.latestBooking.birthProfile}
                         onClick={() => handleOpenKundli(c.latestBooking)}
                       >
                         Open Chart
@@ -1432,15 +1094,23 @@ export default function AstrologerPanelPage() {
               Console Notifications
             </h2>
             <div className="space-y-3">
-              {(notificationsQuery.data ?? FALLBACK_NOTIFICATIONS).map((n) => (
-                <Card key={n.id} className="space-y-1.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="font-semibold text-body-sm text-on-surface">{n.title}</span>
-                    {!n.isRead ? <Badge tone="gold">New</Badge> : null}
-                  </div>
-                  <p className="text-xs text-on-surface-variant leading-relaxed">{n.body}</p>
-                </Card>
-              ))}
+              {notificationsQuery.isError ? (
+                <p role="alert">Unable to load alerts.</p>
+              ) : notificationsQuery.isLoading ? (
+                <SkeletonCard />
+              ) : !notificationsQuery.data?.length ? (
+                <p>No notifications yet.</p>
+              ) : (
+                notificationsQuery.data.map((n) => (
+                  <Card key={n.id} className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-semibold text-body-sm text-on-surface">{n.title}</span>
+                      {!n.readAt ? <Badge tone="gold">New</Badge> : null}
+                    </div>
+                    <p className="text-xs text-on-surface-variant leading-relaxed">{n.body}</p>
+                  </Card>
+                ))
+              )}
             </div>
           </div>
         </section>
@@ -1465,21 +1135,31 @@ export default function AstrologerPanelPage() {
           <div className="space-y-5">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
               <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant/40">
-                <div className="text-[11px] uppercase text-on-surface-variant">Ascendant (Lagna)</div>
+                <div className="text-[11px] uppercase text-on-surface-variant">
+                  Ascendant (Lagna)
+                </div>
                 <div className="font-display font-bold text-primary mt-0.5">
                   {kundliResult.ascendant.sign}
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant/40">
-                <div className="text-[11px] uppercase text-on-surface-variant">Moon Sign (Rashi)</div>
-                <div className="font-display font-bold text-on-surface mt-0.5">{kundliResult.moonSign}</div>
+                <div className="text-[11px] uppercase text-on-surface-variant">
+                  Moon Sign (Rashi)
+                </div>
+                <div className="font-display font-bold text-on-surface mt-0.5">
+                  {kundliResult.moonSign}
+                </div>
               </div>
               <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant/40">
                 <div className="text-[11px] uppercase text-on-surface-variant">Nakshatra</div>
-                <div className="font-display font-bold text-on-surface mt-0.5">{kundliResult.nakshatra}</div>
+                <div className="font-display font-bold text-on-surface mt-0.5">
+                  {kundliResult.nakshatra}
+                </div>
               </div>
               <div className="p-3 rounded-xl bg-surface-container-low border border-outline-variant/40">
-                <div className="text-[11px] uppercase text-on-surface-variant">Active Mahadasha</div>
+                <div className="text-[11px] uppercase text-on-surface-variant">
+                  Active Mahadasha
+                </div>
                 <div className="font-display font-bold text-secondary mt-0.5">
                   {kundliResult.dashas.find((d) => d.isCurrent)?.planet ??
                     kundliResult.dashas[0]?.planet ??
@@ -1497,13 +1177,22 @@ export default function AstrologerPanelPage() {
 
             <div className="flex flex-wrap gap-2">
               <Badge tone={kundliResult.doshas.manglik.present ? 'error' : 'emerald'}>
-                Manglik: {kundliResult.doshas.manglik.present ? `Present (${kundliResult.doshas.manglik.severity})` : 'No Dosha'}
+                Manglik:{' '}
+                {kundliResult.doshas.manglik.present
+                  ? `Present (${kundliResult.doshas.manglik.severity})`
+                  : 'No Dosha'}
               </Badge>
               <Badge tone={kundliResult.doshas.kaalSarp.present ? 'saffron' : 'emerald'}>
-                Kaal Sarp: {kundliResult.doshas.kaalSarp.present ? (kundliResult.doshas.kaalSarp.type ?? 'Present') : 'None'}
+                Kaal Sarp:{' '}
+                {kundliResult.doshas.kaalSarp.present
+                  ? (kundliResult.doshas.kaalSarp.type ?? 'Present')
+                  : 'None'}
               </Badge>
               <Badge tone={kundliResult.doshas.sadeSati.active ? 'saffron' : 'neutral'}>
-                Sade Sati: {kundliResult.doshas.sadeSati.active ? (kundliResult.doshas.sadeSati.phase ?? 'Active Phase') : 'Inactive'}
+                Sade Sati:{' '}
+                {kundliResult.doshas.sadeSati.active
+                  ? (kundliResult.doshas.sadeSati.phase ?? 'Active Phase')
+                  : 'Inactive'}
               </Badge>
             </div>
           </div>
@@ -1574,9 +1263,7 @@ export default function AstrologerPanelPage() {
                     type="button"
                     size="sm"
                     variant="ghost"
-                    onClick={() =>
-                      setRemedyLines((prev) => prev.filter((_, i) => i !== idx))
-                    }
+                    onClick={() => setRemedyLines((prev) => prev.filter((_, i) => i !== idx))}
                   >
                     <MaterialIcon name="delete" className="text-[18px] text-error" />
                   </Button>
@@ -1694,21 +1381,25 @@ export default function AstrologerPanelPage() {
       >
         <form onSubmit={handleRequestPayout} className="space-y-4">
           <div className="rounded-xl bg-surface-container-low border border-outline-variant/40 p-3 flex items-center justify-between">
-            <span className="text-body-sm text-on-surface-variant">Settled Lifetime Earnings</span>
+            <span className="text-body-sm text-on-surface-variant">Available for payout</span>
             <span className="font-display font-bold text-primary">
-              {formatInrFromPaise(overview.earningsPaise)}
+              {summary ? formatInrFromPaise(summary.availableForPayoutPaise) : '—'}
             </span>
           </div>
           <Input
+            id="withdrawal"
             label="Withdrawal Amount (INR)"
             type="number"
             min={500}
+            step="0.01"
+            max={Math.min(500000, (summary?.availableForPayoutPaise ?? 0) / 100)}
             value={payoutAmountInr}
             onChange={(e) => setPayoutAmountInr(e.target.value)}
             required
           />
           <Input
-            label="Registered Settlement Bank Account"
+            id="bank-label"
+            label="Masked bank label (bank name and ****1234 only)"
             value={payoutBankLabel}
             onChange={(e) => setPayoutBankLabel(e.target.value)}
             required
@@ -1717,10 +1408,16 @@ export default function AstrologerPanelPage() {
             <Button type="button" variant="ghost" onClick={() => setPayoutModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit">Submit Payout Request</Button>
+            {withdraw.isError && <p role="alert">{withdraw.error.message}</p>}
+            <Button
+              type="submit"
+              disabled={!summary || summary.reconciliationPending || withdraw.isPending}
+            >
+              {withdraw.isPending ? 'Submitting…' : 'Submit Payout Request'}
+            </Button>
           </div>
         </form>
       </Modal>
-    </DashboardShell>
+    </>
   );
 }
