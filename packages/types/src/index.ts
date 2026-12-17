@@ -70,6 +70,11 @@ export enum TicketStatus {
   RESOLVED = 'RESOLVED',
 }
 
+export enum AdjustmentStatus {
+  PENDING = 'PENDING',
+  APPLIED = 'APPLIED',
+}
+
 export enum PayoutStatus {
   PROCESSING = 'PROCESSING',
   SETTLED = 'SETTLED',
@@ -660,7 +665,7 @@ export interface AstrologerBookingItem {
   notes: string | null;
   cancellationNote: string | null;
   createdAt: string;
-  user: { id: string; fullName: string; phone: string | null };
+  user: { id: string; fullName: string };
   service: Pick<ServiceSummary, 'id' | 'name' | 'slug' | 'durationMinutes'>;
   birthProfile?: {
     id: string;
@@ -674,7 +679,7 @@ export interface AstrologerBookingItem {
     longitude: number;
     timezoneOffsetMinutes: number;
   } | null;
-  session?: ConsultationSessionSummary | null;
+  session: Pick<ConsultationSessionSummary, 'id' | 'status' | 'startedAt' | 'endedAt' | 'ratePaisePerMin' | 'billedSeconds' | 'totalChargedPaise' | 'remediesJson' | 'summaryNote'> | null;
 }
 
 /** Paginated astrologer queue response. */
@@ -692,6 +697,13 @@ export interface AstrologerEarningsSummary {
   platformCommissionPaise: number;
   totalRequestedOrSettledPaise: number;
   availableForPayoutPaise: number;
+  netEarningsPaise: number;
+  processingPaise: number;
+  settledPaise: number;
+  rejectedPaise: number;
+  reconciliationPending: boolean;
+  formatRevenue: Record<ConsultationFormat, number>;
+  dailyRevenue: { date: string; amountPaise: number }[];
   completedSessions?: number;
   totalBilledMinutes?: number;
 }
@@ -700,7 +712,7 @@ export interface AstrologerEarningsSummary {
 export interface AstrologerPayoutRequest {
   amountPaise: number;
   bankLabel: string;
-  idempotencyKey?: string;
+  idempotencyKey: string;
 }
 
 /** Query filters for astrologer payout history. */
@@ -1222,11 +1234,9 @@ export interface AdminPayoutFilterQuery extends PaginationQuery {
 }
 
 /** Request payload to settle or reject an astrologer payout request. */
-export interface AdminUpdatePayoutStatusRequest {
-  status: PayoutStatus.SETTLED | PayoutStatus.REJECTED;
-  gatewayReference?: string;
-  failureReason?: string;
-}
+export type AdminUpdatePayoutStatusRequest =
+  | { status: PayoutStatus.SETTLED; gatewayReference: string; transferVerified: true }
+  | { status: PayoutStatus.REJECTED; failureReason: string };
 
 /** Query filters for Admin Pooja Anushthan orders queue. */
 export interface AdminPoojaOrderFilterQuery extends PaginationQuery {

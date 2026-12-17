@@ -5,14 +5,31 @@ import {
   Get,
   Module,
   NotFoundException,
-  Optional,
+  Query,
+  BadRequestException,
   Param,
   Patch,
   Post,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+import { PayoutsModule } from '../payouts/payouts.module';
+import { PayoutsService } from '../payouts/payouts.service';
+import { bookingFields, queue, upcoming } from './queue';
 import { UserRole } from '@astrodev/types';
 import {
+  astrologerQueueQuerySchema,
+  astrologerUpdateBookingStatusSchema,
+  updateAstrologerProfileSchema,
+  updateAstrologerStatusSchema,
+  astrologerPayoutQuerySchema,
+  createPayoutRequestSchema,
+  type AstrologerQueueQueryInput,
+  type AstrologerUpdateBookingStatusInput,
+  type UpdateAstrologerProfileInput,
+  type UpdateAstrologerStatusInput,
+  type AstrologerPayoutQueryInput,
+  type CreatePayoutRequestInput,
   prescribeRemediesSchema,
   updateAvailabilitySchema,
   type PrescribeRemediesInput,
@@ -20,6 +37,7 @@ import {
 } from '@astrodev/validations';
 import { CurrentUser, JwtUserPayload, Roles } from '../../common/decorators/auth.decorators';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import { RedisService } from '../../database/redis.service';
 import { PrismaService } from '../../database/prisma.service';
 import { ConsultationsModule } from '../consultations/consultations.module';
 import { ConsultationsService } from '../consultations/consultations.service';
@@ -33,8 +51,10 @@ import { ServicesModule } from '../services/services.module';
 export class AstrologerPanelController {
   constructor(
     private readonly prisma: PrismaService,
-    @Optional() private readonly availabilityService?: AvailabilityService,
-    @Optional() private readonly consultationsService?: ConsultationsService,
+    private readonly availabilityService: AvailabilityService,
+    private readonly consultationsService: ConsultationsService,
+    private readonly payouts: PayoutsService,
+    private readonly redis: RedisService,
   ) {}
 
   async resolveAstrologer(userId: string, role?: UserRole) {
@@ -51,51 +71,143 @@ export class AstrologerPanelController {
       if (primary) return primary;
     }
 
-    throw new NotFoundException({ code: 'ASTROLOGER_NOT_FOUND', message: 'Astrologer profile not found' });
+    throw new NotFoundException({
+      code: 'ASTROLOGER_NOT_FOUND',
+      message: 'Astrologer profile not found',
+    });
   }
 
   @Get('overview')
   async overview(@CurrentUser() user: JwtUserPayload) {
     const astrologer = await this.resolveAstrologer(user.sub, user.role);
-    const [bookings, sessions, availability] = await Promise.all([
-      this.prisma.booking.findMany({
-        where: { astrologerId: astrologer.id, deletedAt: null },
-        include: {
-          user: { select: { id: true, fullName: true, phone: true } },
-          service: true,
-          birthProfile: true,
-          session: true,
-        },
-        orderBy: { scheduledStartAt: 'desc' },
-        take: 30,
-      }),
-      this.prisma.consultationSession.aggregate({
-        where: { astrologerId: astrologer.id, status: 'COMPLETED' },
-        _sum: { totalChargedPaise: true, billedSeconds: true },
-        _count: { id: true },
-      }),
+    const where = { astrologerId: astrologer.id, deletedAt: null };
+    const [completedSessions, liveOrUpcomingCount, availability] = await Promise.all([
+      this.prisma.booking.count({ where: { ...where, status: 'COMPLETED' } }),
+      this.prisma.booking.count({ where: { ...where, status: { in: [...upcoming] } } }),
       this.prisma.astrologerAvailability.findMany({
         where: { astrologerId: astrologer.id },
-        orderBy: { dayOfWeek: 'asc' },
+        orderBy: [{ dayOfWeek: 'asc' }, { startTimeIst: 'asc' }],
       }),
     ]);
-
     return {
       astrologer,
-      earningsPaise: sessions._sum.totalChargedPaise ?? 0,
-      completedSessions: sessions._count.id,
-      totalBilledMinutes: Math.round((sessions._sum.billedSeconds ?? 0) / 60),
-      bookings,
+      canManage: astrologer.userId === user.sub,
+      completedSessions,
+      liveOrUpcomingCount,
       availability,
     };
   }
 
-  @Patch('status')
-  async toggleOnline(@CurrentUser() user: JwtUserPayload, @Body('isOnline') isOnline: boolean) {
+  @Get('bookings')
+  @Throttle({ default: { limit: 120, ttl: 60000 } })
+  async bookings(
+    @CurrentUser() user: JwtUserPayload,
+    @Query(new ZodValidationPipe(astrologerQueueQuerySchema)) query: AstrologerQueueQueryInput,
+  ) {
     const astrologer = await this.resolveAstrologer(user.sub, user.role);
+    return queue(this.prisma, astrologer.id, query);
+  }
+
+  @Patch('profile')
+  @Throttle({ default: { limit: 20, ttl: 60000 } })
+  async profile(
+    @CurrentUser() user: JwtUserPayload,
+    @Body(new ZodValidationPipe(updateAstrologerProfileSchema)) body: UpdateAstrologerProfileInput,
+  ) {
+    const { id } = await this.resolveAstrologer(user.sub);
+    const updated = await this.prisma.astrologer.update({
+      where: { id, userId: user.sub },
+      data: body,
+    });
+    if (updated.slug === 'acharya-dev-sharma') {
+      await this.redis.del('astrologer:primary', 'services:list:all', 'services:list:CONSULTATION');
+    }
+    return updated;
+  }
+
+  @Patch('bookings/:id/status')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  async transition(
+    @CurrentUser() user: JwtUserPayload,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(astrologerUpdateBookingStatusSchema))
+    body: AstrologerUpdateBookingStatusInput,
+  ) {
+    const { id: astrologerId } = await this.resolveAstrologer(user.sub);
+    const where = { id, astrologerId, deletedAt: null };
+    const booking = await this.prisma.booking.findFirst({
+      where,
+      select: {
+        status: true,
+        session: { select: { id: true, status: true, startedAt: true, astrologerId: true } },
+      },
+    });
+    if (!booking) throw new NotFoundException('Booking not found');
+    const { session, status } = booking;
+    if (!session || session.astrologerId !== astrologerId)
+      throw new BadRequestException('Missing or inconsistent consultation');
+    if (status !== body.status) {
+      const scheduled = status === 'CONFIRMED' || status === 'RESCHEDULED';
+      if (
+        scheduled &&
+        body.status === 'IN_PROGRESS' &&
+        !session.startedAt &&
+        (session.status === 'SCHEDULED' || session.status === 'WAITING')
+      ) {
+        await this.consultationsService.startSession(id, user.sub, user.role, true);
+      } else if (
+        status === 'IN_PROGRESS' &&
+        body.status === 'COMPLETED' &&
+        session.startedAt &&
+        (session.status === 'ACTIVE' || session.status === 'PAUSED')
+      ) {
+        await this.consultationsService.endSession(
+          session.id,
+          user.sub,
+          user.role,
+          undefined,
+          'COMPLETED_BY_ASTROLOGER',
+        );
+      } else if (scheduled && body.status === 'NO_SHOW') {
+        await this.consultationsService.markNoShow(id, astrologerId, user.sub, body.reason);
+      } else
+        throw new BadRequestException({
+          code: 'INVALID_STATUS_TRANSITION',
+          message: 'Invalid booking transition',
+        });
+    }
+    return this.prisma.booking.findUniqueOrThrow({ where, select: bookingFields });
+  }
+
+  @Get('payouts')
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  async history(
+    @CurrentUser() user: JwtUserPayload,
+    @Query(new ZodValidationPipe(astrologerPayoutQuerySchema)) query: AstrologerPayoutQueryInput,
+  ) {
+    const { id } = await this.resolveAstrologer(user.sub);
+    return this.payouts.list(query, id);
+  }
+
+  @Post('payouts')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  async request(
+    @CurrentUser() user: JwtUserPayload,
+    @Body(new ZodValidationPipe(createPayoutRequestSchema)) body: CreatePayoutRequestInput,
+  ) {
+    const { id } = await this.resolveAstrologer(user.sub);
+    return this.payouts.request(id, user.sub, body);
+  }
+
+  @Patch('status')
+  async toggleOnline(
+    @CurrentUser() user: JwtUserPayload,
+    @Body(new ZodValidationPipe(updateAstrologerStatusSchema)) body: UpdateAstrologerStatusInput,
+  ) {
+    const astrologer = await this.resolveAstrologer(user.sub);
     return this.prisma.astrologer.update({
-      where: { id: astrologer.id },
-      data: { isOnline: Boolean(isOnline) },
+      where: { id: astrologer.id, userId: user.sub },
+      data: body,
     });
   }
 
@@ -104,12 +216,11 @@ export class AstrologerPanelController {
     @CurrentUser() user: JwtUserPayload,
     @Body(new ZodValidationPipe(updateAvailabilitySchema)) body: UpdateAvailabilityInput,
   ) {
-    const astrologer = await this.resolveAstrologer(user.sub, user.role);
+    const astrologer = await this.resolveAstrologer(user.sub);
     const existingRules = await this.prisma.astrologerAvailability.findMany({
       where: { astrologerId: astrologer.id, dayOfWeek: body.dayOfWeek },
     });
-    const checker = this.availabilityService ?? new AvailabilityService(this.prisma);
-    checker.assertNoRuleOverlapForUpdate(existingRules, {
+    this.availabilityService.assertNoRuleOverlapForUpdate(existingRules, {
       dayOfWeek: body.dayOfWeek,
       startTimeIst: body.startTimeIst,
       endTimeIst: body.endTimeIst,
@@ -158,14 +269,12 @@ export class AstrologerPanelController {
       });
     }
 
-    if (user.role !== UserRole.ADMIN) {
-      const astrologer = await this.resolveAstrologer(user.sub, user.role);
-      if (session.astrologerId !== astrologer.id) {
-        throw new ForbiddenException({
-          code: 'FORBIDDEN',
-          message: 'Not assigned to prescribe remedies for this consultation session',
-        });
-      }
+    const astrologer = await this.resolveAstrologer(user.sub);
+    if (session.astrologerId !== astrologer.id || session.booking.astrologerId !== astrologer.id) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN',
+        message: 'Not assigned to prescribe remedies for this consultation session',
+      });
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -188,7 +297,7 @@ export class AstrologerPanelController {
       return saved;
     });
 
-    this.consultationsService?.emitToRoom(session.id, 'session:remedies', {
+    this.consultationsService.emitToRoom(session.id, 'session:remedies', {
       sessionId: session.id,
       bookingId: session.bookingId,
       remediesJson: updated.remediesJson,
@@ -201,7 +310,7 @@ export class AstrologerPanelController {
 }
 
 @Module({
-  imports: [ServicesModule, ConsultationsModule],
+  imports: [ServicesModule, ConsultationsModule, PayoutsModule],
   controllers: [AstrologerPanelController],
 })
 export class AstrologerPanelModule {}

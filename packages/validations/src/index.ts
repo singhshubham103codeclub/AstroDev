@@ -602,8 +602,8 @@ export const createPayoutRequestSchema = z
       50_000_000,
       'Payout amount must be an integer between 50,000 paise (₹500) and 50,000,000 paise',
     ),
-    bankLabel: z.string().trim().min(4, 'Bank account label is required').max(160),
-    idempotencyKey: idempotencyKeySchema.optional(),
+    bankLabel: z.string().trim().max(90).regex(/^[A-Za-z][A-Za-z .&'-]{1,75} (?:\*{4}|•{4}) ?\d{4}$/, 'Use a bank name and masked suffix, e.g. HDFC ****1234'),
+    idempotencyKey: idempotencyKeySchema,
   })
   .strict();
 
@@ -850,29 +850,20 @@ export const adminPayoutsQuerySchema = paginationSchema.extend({
   status: z.nativeEnum(PayoutStatus).optional(),
 });
 
-export const updatePayoutStatusSchema = z
-  .object({
-    status: z.enum([PayoutStatus.SETTLED, PayoutStatus.REJECTED]),
-    gatewayReference: z.string().trim().min(3).max(120).optional(),
-    failureReason: z.string().trim().min(3).max(300).optional(),
-  })
-  .strict()
-  .superRefine((data, ctx) => {
-    if (data.status === PayoutStatus.SETTLED && !data.gatewayReference) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Gateway/UTR reference is required when settling a payout',
-        path: ['gatewayReference'],
-      });
-    }
-    if (data.status === PayoutStatus.REJECTED && !data.failureReason) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Failure reason is required when rejecting a payout',
-        path: ['failureReason'],
-      });
-    }
-  });
+export const transferReferenceSchema = z.string().trim().min(3).max(120)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9_/-]*$/).transform(value => value.toUpperCase());
+
+export const updatePayoutStatusSchema = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal(PayoutStatus.SETTLED),
+    gatewayReference: transferReferenceSchema,
+    transferVerified: z.literal(true),
+  }).strict(),
+  z.object({
+    status: z.literal(PayoutStatus.REJECTED),
+    failureReason: z.string().trim().min(3).max(300),
+  }).strict(),
+]);
 
 export const adminPoojaOrdersQuerySchema = paginationSchema.extend({
   status: z.enum(['CONFIRMED', 'STREAM_SCHEDULED', 'COMPLETED', 'CANCELLED']).optional(),

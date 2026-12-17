@@ -22,19 +22,6 @@ export interface AutoRechargeConfig {
   paymentMethod: 'UPI' | 'CARD';
 }
 
-export interface AstrologerProfilePatch {
-  displayName: string;
-  title: string;
-  lineage: string;
-  bio: string;
-  experienceYears: number;
-  languages: string[];
-  specializations: string[];
-  chatRatePaisePerMin: number;
-  audioRatePaisePerMin: number;
-  videoRatePaisePerMin: number;
-}
-
 export interface BookingSummaryItem {
   id: string;
   bookingCode: string;
@@ -77,8 +64,6 @@ export interface WalletTxItem {
   createdAt: string;
 }
 
-const ASTROLOGER_PROFILE_KEY = 'astrodev_mock_astrologer_profile';
-const ASTROLOGER_BOOKING_STATUS_KEY = 'astrodev_mock_astrologer_booking_statuses';
 
 export async function fetchMe(token?: string | null): Promise<AuthUserSummary> {
   return apiRequest<AuthUserSummary>('/auth/me', { token });
@@ -221,54 +206,4 @@ export function getAutoRechargeConfig(): AutoRechargeConfig {
  */
 export function saveAutoRechargeConfig(config: AutoRechargeConfig): AutoRechargeConfig {
   return config;
-}
-
-/**
- * Mock adapter for PATCH /api/v1/astrologer-panel/profile (backend currently exposes read-only overview).
- */
-export function getAstrologerProfileOverride(): Partial<AstrologerProfilePatch> | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(ASTROLOGER_PROFILE_KEY);
-    return raw ? (JSON.parse(raw) as Partial<AstrologerProfilePatch>) : null;
-  } catch {
-    return null;
-  }
-}
-
-export async function saveAstrologerProfileOverride(
-  patch: AstrologerProfilePatch,
-): Promise<AstrologerProfilePatch> {
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(ASTROLOGER_PROFILE_KEY, JSON.stringify(patch));
-    } catch {
-      // Ignore storage error
-    }
-  }
-  return patch;
-}
-
-/**
- * Mock adapter for PATCH /api/v1/astrologer-panel/bookings/:id/status until backend adds endpoint.
- */
-export function getAstrologerBookingStatusOverrides(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = window.localStorage.getItem(ASTROLOGER_BOOKING_STATUS_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
-  } catch {
-    return {};
-  }
-}
-
-export function setAstrologerBookingStatusOverride(bookingId: string, status: string) {
-  if (typeof window === 'undefined') return;
-  try {
-    const map = getAstrologerBookingStatusOverrides();
-    map[bookingId] = status;
-    window.localStorage.setItem(ASTROLOGER_BOOKING_STATUS_KEY, JSON.stringify(map));
-  } catch {
-    // Ignore storage error
-  }
 }

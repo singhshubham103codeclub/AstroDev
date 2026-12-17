@@ -1,3 +1,4 @@
+import { PayoutsService } from './modules/payouts/payouts.service';
 import 'reflect-metadata';
 import { ForbiddenException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
@@ -80,7 +81,7 @@ describe('Phase 2B.3 Live PostgreSQL + Redis Consultation Lifecycle & Billing Su
     consultationsB = new ConsultationsService(prismaService, walletService, new RtcMediaAdapter());
     tickerA = new ConsultationBillingTickerService(prismaService, redisService, consultationsA);
     tickerB = new ConsultationBillingTickerService(prismaService, redisService, consultationsB);
-    panelController = new AstrologerPanelController(prismaService, availabilityService, consultationsA);
+    panelController = new AstrologerPanelController(prismaService, availabilityService, consultationsA, new PayoutsService(prismaService), redisService);
 
     const custRole = await prisma.role.findUniqueOrThrow({ where: { code: UserRole.CUSTOMER } });
     const astroRole = await prisma.role.findUniqueOrThrow({ where: { code: UserRole.ASTROLOGER } });

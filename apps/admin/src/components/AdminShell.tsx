@@ -34,6 +34,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'Finance & Governance',
     items: [
       { href: '/payments', label: 'Payments', icon: 'payments' },
+      { href: '/payouts', label: 'Payouts', icon: 'account_balance' },
       { href: '/wallets', label: 'Wallets', icon: 'account_balance_wallet' },
       { href: '/refunds', label: 'Refunds', icon: 'currency_rupee' },
       { href: '/notifications', label: 'Notifications', icon: 'campaign' },

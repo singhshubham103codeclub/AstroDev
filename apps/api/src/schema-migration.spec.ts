@@ -114,9 +114,10 @@ describe('Phase 2A.1 Offline Schema, Migration & Seed Regression Suite', () => {
     });
   });
 
-  it('includes all 33 models and required Phase 2A.1 extensions in schema.prisma', () => {
+  it('includes all 34 models and required Phase 2A.1 extensions in schema.prisma', () => {
     const mappedTables = [...schema.matchAll(/@@map\("([a-z_]+)"\)/g)].map((m) => m[1]);
-    expect(mappedTables).toHaveLength(EXPECTED_TABLES.length);
+    expect(mappedTables).toHaveLength(EXPECTED_TABLES.length + 1);
+    expect(mappedTables).toContain('consultation_adjustments');
     for (const table of EXPECTED_TABLES) {
       expect(mappedTables).toContain(table);
     }
@@ -188,7 +189,17 @@ describe('Phase 2A.1 Offline Schema, Migration & Seed Regression Suite', () => {
     );
     expect(ratingsMigration).toContain('ALTER TABLE "astrologers" ALTER COLUMN "rating_avg" SET DEFAULT 0');
     expect(schemaDiff).toContain('"rating_avg" DOUBLE PRECISION NOT NULL DEFAULT 0');
+    const earningsMigration = fs.readFileSync(
+      path.join(MIGRATIONS_DIR, '20261217130000_astrologer_earnings', 'migration.sql'), 'utf8',
+    );
+    expect(earningsMigration).toContain('CREATE UNIQUE INDEX payout_transfer_reference_unique');
+    expect(schemaDiff).toContain('    "commission_percent" INTEGER,');
     const normalizedSchemaDiff = schemaDiff
+      .replace('    "commission_percent" INTEGER,\n', '')
+      .replace(/-- (?:CreateEnum|CreateTable|CreateIndex|AddForeignKey)\n[^\n]*(?:"AdjustmentStatus"|"consultation_adjustments")[^;]*;\n*/g, (ddl) => {
+        expect(earningsMigration).toContain(ddl.trim());
+        return '';
+      })
       .replace('"rating_avg" DOUBLE PRECISION NOT NULL DEFAULT 0,', '"rating_avg" DOUBLE PRECISION NOT NULL DEFAULT 4.9,')
       .replace(/\r\n/g, '\n')
       .replace('    "family_id" TEXT NOT NULL,\n', '')

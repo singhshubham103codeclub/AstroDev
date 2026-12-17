@@ -79,7 +79,7 @@ function SidebarNavContent({
         <div className="flex items-center gap-2">
           <span className="font-headline-md text-title text-on-surface font-bold truncate">
             {mode === 'astrologer'
-              ? user?.fullName ?? 'Acharya Dev Sharma'
+              ? (user?.fullName ?? 'Signed out')
               : formatInrFromPaise(user?.walletBalancePaise ?? 0)}
           </span>
           <span className="w-2 h-2 rounded-full bg-tertiary animate-pulse flex-shrink-0" />
@@ -192,14 +192,16 @@ export function DashboardShell({
             >
               {language === 'en' ? 'EN / हिं' : 'हिं / EN'}
             </button>
-            <Link
-              href="/wallet"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container border border-outline-variant text-xs font-bold text-primary"
-            >
-              <MaterialIcon name="account_balance_wallet" className="text-[16px]" />
-              <span>{formatInrFromPaise(user?.walletBalancePaise ?? 0)}</span>
-              <span className="text-tertiary ml-0.5">+ Add</span>
-            </Link>
+            {mode === 'customer' && (
+              <Link
+                href="/wallet"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container border border-outline-variant text-xs font-bold text-primary"
+              >
+                <MaterialIcon name="account_balance_wallet" className="text-[16px]" />
+                <span>{formatInrFromPaise(user?.walletBalancePaise ?? 0)}</span>
+                <span className="text-tertiary ml-0.5">+ Add</span>
+              </Link>
+            )}
           </div>
         </header>
 

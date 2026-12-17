@@ -4,6 +4,7 @@ import {
   ServiceCategory,
   UserRole,
   type AdminRefundsFilterQuery,
+  type AstrologerPayoutItem, type AdminUpdatePayoutStatusRequest, type PayoutStatus,
   type AdminReviewItem,
   type AdminReviewsFilterQuery,
   type AdminReviewSummaryStats,
@@ -617,4 +618,22 @@ export function appendLocalAuditLog(entry: Omit<AdminAuditLogItem, 'id' | 'creat
     createdAt: new Date().toISOString(),
   };
   writeAdapterJson('astrodev_admin_local_logs', [next, ...current].slice(0, 50));
+}
+
+export async function fetchPayouts(token: string, page: number, status: PayoutStatus | '') {
+  const params = new URLSearchParams({ page: String(page), limit: '15' });
+  if (status) params.set('status', status);
+  const { data, meta } = await adminRequestWithMeta<AstrologerPayoutItem[], ApiPaginationMeta>(
+    '/admin/payouts?' + params,
+    token,
+    { cache: 'no-store' },
+  );
+  if (!meta) throw new Error('Missing payout pagination.');
+  return { items: data, meta };
+}
+export function decidePayout(token: string, id: string, input: AdminUpdatePayoutStatusRequest) {
+  return adminRequest<AstrologerPayoutItem>('/admin/payouts/' + id, token, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
 }
