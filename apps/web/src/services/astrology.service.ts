@@ -1,5 +1,11 @@
 import type {
-  ApiPaginationMeta,
+  PublicReviewItem,
+  PublicReviewsFilterQuery,
+  PublicReviewListResponse,
+  PublicReviewSummary,
+  ReviewPageMeta,
+  ReviewSubmission,
+  ReviewEligibleBooking,
   KundliCalculationResult,
   KundliMatchingResult,
   PanchangResult,
@@ -101,17 +107,6 @@ export interface PoojaOrderRecord {
   service?: { name: string; slug: string };
 }
 
-export interface ReviewRecord {
-  id: string;
-  rating: number;
-  topic: string;
-  comment: string;
-  isVerified: boolean;
-  createdAt: string;
-  user?: { fullName: string };
-  format?: 'CHAT' | 'AUDIO' | 'VIDEO';
-}
-
 export const FALLBACK_ASTROLOGER: PrimaryAstrologer = {
   id: 'acharya-dev-sharma',
   slug: 'acharya-dev-sharma',
@@ -131,7 +126,7 @@ export const FALLBACK_ASTROLOGER: PrimaryAstrologer = {
   chatRatePaisePerMin: 2100,
   audioRatePaisePerMin: 3100,
   videoRatePaisePerMin: 4100,
-  ratingAvg: 4.9,
+  ratingAvg: 0,
   totalConsultations: 12480,
   isOnline: true,
 };
@@ -256,69 +251,6 @@ export const FALLBACK_SERVICES: CatalogService[] = [
     durationMinutes: 90,
     pricePaise: 610000,
     ratePerMinPaise: null,
-  },
-];
-
-export const FALLBACK_REVIEWS: ReviewRecord[] = [
-  {
-    id: 'rev_seed_1',
-    rating: 5,
-    topic: 'Career & Job Progression',
-    comment: 'Acharya Dev Sharma identified my Saturn Antardasha transition to the exact week and suggested simple Guru Gayatri discipline without expensive upsells.',
-    isVerified: true,
-    createdAt: '2026-10-10T10:30:00.000Z',
-    user: { fullName: 'Amit Rawat' },
-    format: 'CHAT',
-  },
-  {
-    id: 'rev_seed_2',
-    rating: 5,
-    topic: 'Marriage & Kundli Matching',
-    comment: 'Clear, calm explanation of Nadi and Bhakoot nuances in our 28/36 Ashtakoot chart. Brought immense peace to both families.',
-    isVerified: true,
-    createdAt: '2026-10-08T14:15:00.000Z',
-    user: { fullName: 'Priya Sharma' },
-    format: 'VIDEO',
-  },
-  {
-    id: 'rev_seed_3',
-    rating: 5,
-    topic: 'Business & Wealth',
-    comment: 'During our audio call, Acharya ji pinpointed my 10th lord combustion and recommended delaying my partnership signing until Shukla Paksha. Best decision.',
-    isVerified: true,
-    createdAt: '2026-10-05T08:45:00.000Z',
-    user: { fullName: 'Rajesh Vardhan' },
-    format: 'AUDIO',
-  },
-  {
-    id: 'rev_seed_4',
-    rating: 5,
-    topic: 'Love & Relationships',
-    comment: 'Compassionate D-9 Navamsha reading. Zero fear-mongering, deeply practical clarity.',
-    isVerified: true,
-    createdAt: '2026-10-02T17:20:00.000Z',
-    user: { fullName: 'Neha Mukherjee' },
-    format: 'CHAT',
-  },
-  {
-    id: 'rev_seed_5',
-    rating: 4,
-    topic: 'Vedic Pooja & Remedies',
-    comment: 'Live 1080p stream of our Kashi Rudrabhishek Sankalp arrived right on time, and Prasad reached Bengaluru within 4 days.',
-    isVerified: true,
-    createdAt: '2026-09-28T06:30:00.000Z',
-    user: { fullName: 'S. Kulkarni' },
-    format: 'VIDEO',
-  },
-  {
-    id: 'rev_seed_6',
-    rating: 5,
-    topic: 'Education & Abroad',
-    comment: 'Predicted my visa approval window during Rahu-Jupiter transit accurately. Grateful for the honest guidance.',
-    isVerified: true,
-    createdAt: '2026-09-21T11:10:00.000Z',
-    user: { fullName: 'Ananya Deshmukh' },
-    format: 'AUDIO',
   },
 ];
 
@@ -635,33 +567,28 @@ export function getMockPoojaOrders(): PoojaOrderRecord[] {
   }
 }
 
-export async function fetchReviewsPage(
-  page = 1,
-  limit = 12,
-): Promise<{ items: ReviewRecord[]; meta: ApiPaginationMeta; fromFallback: boolean }> {
-  try {
-    const res = await apiRequestWithMeta<ReviewRecord[]>(`/reviews?page=${page}&limit=${limit}`);
-    if (res.data.length > 0) {
-      return {
-        items: res.data,
-        meta: res.meta ?? { page, limit, total: res.data.length, totalPages: 1 },
-        fromFallback: false,
-      };
-    }
-  } catch {
-    // Fall through to seeded sanctuary reviews
+export async function fetchReviewsPage(query: PublicReviewsFilterQuery): Promise<PublicReviewListResponse> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(key, String(value));
   }
-  return {
-    items: FALLBACK_REVIEWS,
-    meta: { page: 1, limit, total: FALLBACK_REVIEWS.length, totalPages: 1 },
-    fromFallback: true,
-  };
+  const { data, meta } = await apiRequestWithMeta<PublicReviewItem[], ReviewPageMeta<PublicReviewSummary>>(
+    `/reviews?${params}`, { cache: 'no-store' },
+  );
+  if (!meta?.summary) throw new Error('Review statistics are unavailable.');
+  return { items: data, meta, summary: meta.summary };
 }
 
-export async function submitReview(input: CreateReviewInput, token: string): Promise<ReviewRecord> {
-  return apiRequest<ReviewRecord>('/reviews', {
-    method: 'POST',
-    token,
-    body: JSON.stringify(input),
+export async function fetchReviewBookings(page: number, token: string) {
+  const { data, meta } = await apiRequestWithMeta<ReviewEligibleBooking[]>(
+    `/bookings?reviewEligible=true&page=${page}&limit=10`, { token },
+  );
+  if (!meta) throw new Error('Booking history is unavailable.');
+  return { items: data, meta };
+}
+
+export async function submitReview(input: CreateReviewInput, token: string): Promise<ReviewSubmission> {
+  return apiRequest<ReviewSubmission>('/reviews', {
+    method: 'POST', token, body: JSON.stringify(input),
   });
 }

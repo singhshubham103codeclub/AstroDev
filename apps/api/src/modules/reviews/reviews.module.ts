@@ -1,63 +1,50 @@
 import { Body, Controller, Get, Module, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { normalizePagination } from '@astrodev/utils';
-import { createReviewSchema, type CreateReviewInput } from '@astrodev/validations';
-import { CurrentUser, JwtUserPayload, Public } from '../../common/decorators/auth.decorators';
+import { Throttle } from '@nestjs/throttler';
+import { UserRole } from '@astrodev/types';
+import {
+  createReviewSchema,
+  publicReviewsQuerySchema,
+  type CreateReviewInput,
+  type PublicReviewsQueryInput,
+} from '@astrodev/validations';
+import {
+  CurrentUser,
+  JwtUserPayload,
+  Public,
+  Roles,
+} from '../../common/decorators/auth.decorators';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
-import { PrismaService } from '../../database/prisma.service';
+import { ReviewsService } from './reviews.service';
 
 @ApiTags('Reviews')
 @Controller('reviews')
 export class ReviewsController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly reviews: ReviewsService) {}
 
   @Public()
   @Get()
-  async listReviews(@Query('page') page?: string, @Query('limit') limit?: string) {
-    const pg = normalizePagination(page ? Number(page) : 1, limit ? Number(limit) : 12);
-    const [items, total] = await Promise.all([
-      this.prisma.review.findMany({
-        where: { isPublished: true },
-        include: { user: { select: { fullName: true } } },
-        orderBy: { createdAt: 'desc' },
-        skip: pg.skip,
-        take: pg.limit,
-      }),
-      this.prisma.review.count({ where: { isPublished: true } }),
-    ]);
-
-    return {
-      items,
-      meta: {
-        page: pg.page,
-        limit: pg.limit,
-        total,
-        totalPages: Math.max(1, Math.ceil(total / pg.limit)),
-      },
-    };
+  listReviews(
+    @Query(new ZodValidationPipe(publicReviewsQuerySchema)) query: PublicReviewsQueryInput,
+  ) {
+    return this.reviews.listPublic(query);
   }
 
   @Post()
   @ApiBearerAuth()
+  @Roles(UserRole.CUSTOMER)
+  @Throttle({ default: { limit: 5, ttl: 600_000 } })
   createReview(
     @CurrentUser() user: JwtUserPayload,
     @Body(new ZodValidationPipe(createReviewSchema)) body: CreateReviewInput,
   ) {
-    return this.prisma.review.create({
-      data: {
-        userId: user.sub,
-        bookingId: body.bookingId,
-        rating: body.rating,
-        topic: body.topic,
-        comment: body.comment,
-        isVerified: true,
-        isPublished: true,
-      },
-    });
+    return this.reviews.create(user.sub, body);
   }
 }
 
 @Module({
   controllers: [ReviewsController],
+  providers: [ReviewsService],
+  exports: [ReviewsService],
 })
 export class ReviewsModule {}

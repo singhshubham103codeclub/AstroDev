@@ -4,11 +4,11 @@ import { API_BASE_URL, ApiClientError, webRequestWithMeta } from './web-auth-cli
 
 export { API_BASE_URL, ApiClientError };
 
-export async function apiRequestWithMeta<T>(
+export async function apiRequestWithMeta<T, M extends ApiPaginationMeta = ApiPaginationMeta>(
   path: string,
   options: AuthFetchRequestInit = {},
-): Promise<{ data: T; meta?: ApiPaginationMeta }> {
-  return webRequestWithMeta<T>(path, options);
+): Promise<{ data: T; meta?: M }> {
+  return webRequestWithMeta<T, M>(path, options);
 }
 
 export async function apiRequest<T>(

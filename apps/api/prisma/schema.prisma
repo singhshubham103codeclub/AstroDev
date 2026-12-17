@@ -237,7 +237,7 @@ model Astrologer {
   chatRatePaisePerMin Int      @map("chat_rate_paise_per_min")
   audioRatePaisePerMin Int     @map("audio_rate_paise_per_min")
   videoRatePaisePerMin Int     @map("video_rate_paise_per_min")
-  ratingAvg           Float                        @default(4.9) @map("rating_avg")
+  ratingAvg           Float                        @default(0) @map("rating_avg")
   totalConsultations  Int                          @default(0) @map("total_consultations")
   isOnline            Boolean                      @default(true) @map("is_online")
   verifiedStatus      AstrologerVerificationStatus @default(VERIFIED) @map("verified_status")

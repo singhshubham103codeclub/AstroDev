@@ -994,6 +994,7 @@ export type ReviewSortOption = 'recent' | 'highest';
 
 /** Query filters for public review listing. */
 export interface PublicReviewsFilterQuery extends PaginationQuery {
+  astrologerId?: string;
   rating?: number;
   topic?: string;
   format?: ConsultationFormat;
@@ -1006,9 +1007,44 @@ export interface AdminReviewsFilterQuery extends PaginationQuery {
   moderationStatus?: ReviewModerationStatus;
 }
 
-/** Rating summary statistics for review moderation and storefront histograms. */
+export interface PublicReviewItem {
+  id: string;
+  rating: number;
+  topic: string;
+  comment: string;
+  format: ConsultationFormat | null;
+  isVerified: boolean;
+  createdAt: string;
+}
+
+export interface ReviewSubmission {
+  id: string;
+  isPublished: boolean;
+  moderationStatus: ReviewModerationStatus;
+}
+
+export interface ReviewEligibleBooking {
+  id: string;
+  bookingCode: string;
+  format: ConsultationFormat;
+  endedAt: string;
+}
+
+export interface PublicReviewSummary {
+  averageRating: number | null;
+  totalCount: number;
+  verifiedCount: number;
+  ratingHistogram: { stars: number; count: number; percentage: number }[];
+}
+
+export type ReviewPageMeta<S> = ApiPaginationMeta & { summary: S };
+
+export interface PublicReviewListResponse extends PaginatedResponse<PublicReviewItem> {
+  summary: PublicReviewSummary;
+}
+
 export interface AdminReviewSummaryStats {
-  averageRating: number;
+  averageRating: number | null;
   totalCount: number;
   visibleCount: number;
   flaggedOrHiddenCount: number;
@@ -1016,6 +1052,7 @@ export interface AdminReviewSummaryStats {
 
 /** Review item including moderation status and reviewer summary. */
 export interface AdminReviewItem {
+  booking: { bookingCode: string; status: BookingStatus; format: ConsultationFormat } | null;
   id: string;
   userId: string;
   bookingId: string | null;
@@ -1039,6 +1076,7 @@ export interface AdminReviewListResponse extends PaginatedResponse<AdminReviewIt
 
 /** Request payload to approve, flag, or hide a seeker review. */
 export interface AdminModerateReviewRequest {
+  expectedModeratedAt?: string | null;
   moderationStatus: ReviewModerationStatus;
   reason?: string;
 }

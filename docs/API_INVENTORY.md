@@ -1,6 +1,6 @@
 # AstroDev — Complete Backend API Inventory
 
-> **Last Verified**: `2026-12-15` | **Commit Baseline**: `ce09d4c` + Phase 2C.1 Customer Support Tickets (`feat/phase-2c1-support-tickets`)
+> **Verified 2026-12-17** against `f686e80` and `feat/phase-2c2-reviews-moderation`. Phase 2C.1 merged in [PR #8](https://github.com/singhshubham103codeclub/AstroDev/pull/8) at `f686e80`. [Main CI 49618099175](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49618099175) passed.
 > **Base Path**: `/api/v1` | **WebSocket Namespace**: `/consultations`
 > Audited directly against `apps/api/src/modules/`, `apps/api/src/websocket/`, `apps/api/src/integrations/`, `apps/web/src/`, `apps/admin/src/`, `packages/validations/`, and `apps/api/src/*.spec.ts`.
 > *(Framework-generated Swagger documentation routes at `/api/docs` are excluded from all counts.)*
@@ -21,19 +21,20 @@
 
 | Category | Count | Notes & Reconciliation |
 |---|---:|---|
-| **Total Existing REST Endpoints** | **65** | `56` baseline + `3` Phase 2B.2 + `2` Phase 2B.3 + **4** Phase 2C.1 routes (`POST/GET /support/tickets`, `GET/PATCH /admin/tickets`) across 12 active NestJS modules |
-| **Implemented (`Non-External` Core + Phase 2A.3–2C.1 Connected)** | **25+** | Includes newly added `support/tickets` (`POST`/`GET`), `admin/tickets` (`GET`/`PATCH`), `consultations/*`, `astrologer-panel/sessions/:sessionId/remedies`, `wallet/auto-recharge`, `admin/refunds`, and auth/booking safety |
-| **Remaining Partially Implemented / External Provider Dependent** | **38** | Includes external provider endpoints (`otp/request`, `payments/recharge/initiate`, `payments/recharge/verify`, `payments/webhooks/:provider`, `consultations/:id/media-token`, `admin/refunds` `SOURCE_GATEWAY` path) awaiting live third-party sandbox/production keys & WebRTC SDK |
+| **Total Existing REST Endpoints** | **67** | 27 GET, 29 POST, 9 PATCH, 1 PUT and 1 DELETE across 12 modules. Phase 2C.2 adds two admin routes. |
+| **Fully implemented** | **30** | Includes public reviews, submission, the moderation queue and moderation updates. |
+| **Partially implemented** | **28** | Includes the source-gateway refund path. |
+| **Implemented preferences only** | **2** | Wallet auto-recharge preferences. |
 | **Mock implementation** | **0** | Backend REST controllers contain 0 pure mock routes |
-| **Implemented but not connected** | **1** | `GET /api/v1/bookings/:id` |
-| **External provider dependent** | **4+** | `POST /api/v1/auth/otp/request`, `POST /api/v1/payments/recharge/initiate`, `POST /api/v1/payments/recharge/verify`, `POST /api/v1/consultations/:id/media-token` *(plus `POST /payments/webhooks/:provider`, `POST /admin/refunds` `SOURCE_GATEWAY`, and PDF object storage)* |
-| **Missing REST Endpoints** | **33** | Reduced from `37` after implementing `#5 POST /support/tickets`, `#6 GET /support/tickets`, `#7 GET /admin/tickets`, and `#8 PATCH /admin/tickets/:id` in Phase 2C.1 |
+| **Implemented but not connected** | **2** | Current inventory labels for auth refresh and booking detail. |
+| **External provider dependent** | **5** | OTP, recharge initiation and verification, webhooks and media tokens. |
+| **Missing REST Endpoints** | **31** | 11 of the 42 planned additions have shipped in the controllers. |
 | **Implemented WebSocket Events (`/consultations`)** | **6** | Client handlers: `session:join`, `session:message`, `session:typing`, `session:reconnect`, `session:authorize_paid`; Server->Room emissions: `session:state`, `session:message`, `session:typing`, `session:presence`, `session:tick`, `session:end`, `session:remedies`, `session:error` |
 | **Missing WebSocket Events** | **0** | `session:tick` and `session:end` implemented (`@socket.io/redis-adapter` horizontal WS pub/sub remains Phase 2C/Final) |
 
 ---
 
-## 2. Existing REST Endpoints Inventory (`59` Endpoints)
+## 2. Existing REST Endpoints Inventory (`67` Endpoints)
 
 ### 2.1 Health (`1` Endpoint)
 
@@ -94,7 +95,7 @@ Controller: `apps/api/src/modules/bookings/bookings.module.ts` (`BookingsControl
 | Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `POST` | `/api/v1/bookings` | `bookings.module.ts` (`create`) | `bookings.service.ts` (`createBooking`) | `JwtAuthGuard` | Owner (`user.sub`) | `createBookingSchema` | `Booking`, `BookingSlot`, `BookingStatusHistory`, `ConsultationSession`, `BirthProfile`, `Wallet`, `WalletTransaction`, `Notification`, `User`, BullMQ | `apps/web/src/app/book/page.tsx` | `booking-wallet.spec.ts` (concurrency, overlap, free trial claim) | **Partially implemented** | **IDOR**: omits ownership check on `birthProfileId`; skips `AstrologerAvailability` & `isOnline` checks; free trial un-capped; service omits persisting `Booking.holdPaise` & relies on `READ COMMITTED` overlap query until live PG migration (`20261207180000_init`) exclusion constraint is active. |
-| `GET` | `/api/v1/bookings` | `bookings.module.ts` (`list`) | `bookings.service.ts` (`listUserBookings`) | `JwtAuthGuard` | Owner (`user.sub`) | Query `page`, `limit` (`normalizePagination`) | `Booking`, `Service`, `Astrologer`, `ConsultationSession` | `apps/web/src/app/dashboard/page.tsx` | None | **Fully implemented** | Paginated & ownership-scoped. Enhancement: add server-side `status` & `search` filters. |
+| `GET` | `/api/v1/bookings` | `BookingsController` | `BookingsService` | JWT | Owner | `bookingFilterSchema` | Booking, session, review | Dashboard and review picker | `reviews.pg.spec.ts` | **Fully implemented** | `reviewEligible=true` selects unreviewed completed sessions. |
 | `GET` | `/api/v1/bookings/:id` | `bookings.module.ts` (`get`) | `bookings.service.ts` (`getBooking`) | `JwtAuthGuard` | Owner (`user.sub`) | None | `Booking`, `Service`, `Astrologer`, `ConsultationSession`, `BirthProfile`, `BookingStatusHistory` | **None** | None | **Implemented but not connected** | Properly ownership-scoped; not consumed by any frontend page yet. |
 | `PATCH` | `/api/v1/bookings/:id/reschedule` | `bookings.module.ts` (`reschedule`) | `bookings.service.ts` (`rescheduleBooking`) | `JwtAuthGuard` | Owner (`user.sub`) | `rescheduleBookingSchema` | `Booking`, `BookingSlot`, `BookingStatusHistory` | `apps/web/src/app/dashboard/page.tsx` | None | **Partially implemented** | Does not validate new slot against `AstrologerAvailability` shifts/off-days or dispatch notification; PG exclusion constraint migration still uncommitted/unapplied. |
 | `PATCH` | `/api/v1/bookings/:id/cancel` | `bookings.module.ts` (`cancel`) | `bookings.service.ts` (`cancelBooking`) | `JwtAuthGuard` | Owner (`user.sub`) | `cancelBookingSchema` | `Booking`, `BookingSlot`, `Wallet`, `WalletTransaction`, `ConsultationSession`, `BookingStatusHistory` | `apps/web/src/app/dashboard/page.tsx` | `booking-wallet.spec.ts` (hold release + completed rejection) | **Partially implemented** | Computes hold from `session.ratePaisePerMin * 5` instead of persisted `Booking.holdPaise`; lacks cancellation cutoff window and notification dispatch. |
@@ -154,12 +155,12 @@ Controller: `apps/api/src/modules/astrology/astrology.module.ts` (`AstrologyCont
 
 ### 2.9 Reviews (`2` Endpoints)
 
-Controller: `apps/api/src/modules/reviews/reviews.module.ts` (`ReviewsController`, inline Prisma)
+Controller `ReviewsController` delegates to `ReviewsService`.
 
 | Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `GET` | `/api/v1/reviews` | `reviews.module.ts` (`listReviews`) | Inline Prisma | `@Public()` | Public | Query `page`, `limit` (`normalizePagination` default 12) | `Review`, `User` | `page.tsx`, `astrologer/page.tsx`, `reviews/page.tsx`, `admin/reviews/page.tsx` | None | **Partially implemented** | Missing `rating`, `topic`, `format`, `sort` query filters and rating histogram aggregation; admin UI needs `/admin/reviews` to view `FLAGGED`/`HIDDEN` reviews. |
-| `POST` | `/api/v1/reviews` | `reviews.module.ts` (`createReview`) | Inline Prisma | `JwtAuthGuard` | Any authenticated role | `createReviewSchema` | `Review` | `reviews/page.tsx`, `consultation/[id]/completed/page.tsx` | None | **Partially implemented** | **IDOR & Integrity flaws**: does not verify `bookingId` ownership or `COMPLETED` status; hardcodes `isVerified: true, isPublished: true`; doesn't handle duplicate `bookingId` gracefully even with Phase 2A.1 `@@unique([userId, bookingId])`; never updates `Astrologer.ratingAvg` or flags 1–2★ reviews. |
+| `GET` | `/api/v1/reviews` | `ReviewsController` | `ReviewsService.listPublic` | Public | Public | `publicReviewsQuerySchema` | Review, booking, session | Home, profile, reviews | HTTP, PG, Playwright | **Fully implemented** | Filtered pages and complete rating statistics in `meta.summary`. |
+| `POST` | `/api/v1/reviews` | `ReviewsController` | `ReviewsService.create` | JWT | CUSTOMER | `createReviewSchema` | Review, booking, session, notification | Reviews and completed consultation | HTTP, PG, Playwright | **Fully implemented** | One per completed booking, pending approval. Low ratings alert admins. |
 
 ---
 
@@ -176,9 +177,9 @@ Controller: `apps/api/src/modules/astrologer-panel/astrologer-panel.module.ts` (
 
 ---
 
-### 2.11 Admin Portal (`10` Endpoints)
+### 2.11 Admin Portal (`12` Endpoints)
 
-Controller: `apps/api/src/modules/admin/admin.module.ts` (`AdminController`)
+Controllers `AdminController` and `AdminReviewsController` enforce the ADMIN role.
 
 | Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -190,6 +191,8 @@ Controller: `apps/api/src/modules/admin/admin.module.ts` (`AdminController`)
 | `POST` | `/api/v1/admin/refunds` | `admin.module.ts` (`processRefund`) | Inline Prisma + `PaymentGatewayProvider` | `JwtAuthGuard` | `@Roles(ADMIN)` | `processRefundSchema` | `Payment` (locked), `Refund`, `Wallet`, `WalletTransaction`, `AdminAuditLog` | `admin/refunds/page.tsx` | `booking-wallet.spec.ts`, `wallet-payments.spec.ts`, `wallet-payments.pg.spec.ts` | **Partially implemented** *(WALLET implemented; `SOURCE_GATEWAY` awaiting live Razorpay keys)* | Supports `RefundTarget.WALLET` & `SOURCE_GATEWAY` (`POST /v1/payments/:id/refund` pending/processed/failed without wallet double-credit) + `Refund.idempotencyKey` + `beforeJson`; `ipAddress` logging & live Razorpay test remain. |
 | `POST` | `/api/v1/admin/services` | `admin.module.ts` (`upsertService`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | `upsertServiceSchema` | `Service`, `AdminAuditLog` | `admin/services/page.tsx` | None | **Partially implemented** | **Cache Bug**: does not invalidate Redis `services:list:*`; audit log omits `beforeJson` & `ipAddress`. |
 | `PATCH` | `/api/v1/admin/services/:id/toggle` | `admin.module.ts` (`toggleService`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | None | `Service`, `AdminAuditLog` | `admin/services/page.tsx` | None | **Partially implemented** | **Cache + UI Bug**: does not invalidate Redis `services:list:*`; admin portal refreshes via public `GET /services`, hiding deactivated services; audit log omits `ipAddress`. |
+| `GET` | `/api/v1/admin/reviews` | `AdminReviewsController` | `ReviewsService.listAdmin` | JWT | ADMIN | `adminReviewsQuerySchema` | Review, user, booking, session | Admin reviews | HTTP, PG, Playwright | **Fully implemented** | Includes flagged and hidden feedback and queue-wide statistics. |
+| `PATCH` | `/api/v1/admin/reviews/:id/moderation` | `AdminReviewsController` | `ReviewsService.moderate` | JWT | ADMIN | `moderateReviewSchema` | Review, booking, astrologer, audit log | Admin reviews | HTTP, PG, Playwright | **Fully implemented** | Transactional decisions, stale version conflicts and profile rating updates. |
 | `GET` | `/api/v1/admin/tickets` | `admin.module.ts` (`listTickets`) | `support.service.ts` (`listAdminTickets`) | `JwtAuthGuard` | `@Roles(ADMIN)` | `adminTicketFilterSchema` | `SupportTicket`, `User` | `admin/tickets/page.tsx` | `support-tickets.spec.ts`, `support-tickets.pg.spec.ts` | **Fully implemented** | Paginated descending list with `status`, `category`, and multi-field `search`. |
 | `PATCH` | `/api/v1/admin/tickets/:id` | `admin.module.ts` (`updateTicket`) | `support.service.ts` (`updateAdminTicket`) | `JwtAuthGuard` | `@Roles(ADMIN)` | `updateSupportTicketSchema` | `SupportTicket` (CAS), `AdminAuditLog`, `Notification` | `admin/tickets/page.tsx` | `support-tickets.spec.ts`, `support-tickets.pg.spec.ts` | **Fully implemented** *(Email/SMS deferred)* | Enforces workflow transitions, reply required on resolve, `409` concurrency lock, atomic audit log & in-app `Notification`. |
 
@@ -222,9 +225,9 @@ Namespace: `/consultations` | Handshake Auth: JWT verified from `handshake.auth.
 
 ---
 
-## 4. Remaining Missing REST Endpoints (`33` Endpoints)
+## 4. Remaining Missing REST Endpoints (`31` Endpoints)
 
-*(Implemented in Phases 2B.2–2C.1 and moved to Section 2 above: `GET/PUT /wallet/auto-recharge`, `GET /admin/refunds`, `POST /consultations/:id/pause`, `POST /consultations/:id/resume`, `POST/GET /support/tickets`, `GET/PATCH /admin/tickets`.)*
+Implemented additions are crossed out below and listed in section 2.
 
 1. `GET /api/v1/platform/config` — Public platform configuration (`maintenanceMode`, `maintenanceBanner`, `minRechargeInr`, `freeTrialEnabled`, recharge packs & promo rules).
 2. `PATCH /api/v1/users/me/notifications/read-all` — Mark all authenticated user notifications as read.
@@ -256,8 +259,8 @@ Namespace: `/consultations` | Handshake Auth: JWT verified from `handshake.auth.
 28. `POST /api/v1/admin/wallets/:userId/adjust` — Atomic `ADMIN_ADJUSTMENT` credit or debit.
 29. `GET /api/v1/admin/wallets/adjustments` — Paginated `ADMIN_ADJUSTMENT` ledger history.
 30. ~~`GET /api/v1/admin/refunds`~~ *(Implemented in Phase 2B.2 — see Section 2.11).*
-31. `GET /api/v1/admin/reviews` — List all reviews including `FLAGGED` and `HIDDEN`.
-32. `PATCH /api/v1/admin/reviews/:id/moderation` — Approve / flag / hide review & recalculate `Astrologer.ratingAvg`.
+31. ~~`GET /api/v1/admin/reviews`~~ (Implemented in Phase 2C.2, section 2.11.)
+32. ~~`PATCH /api/v1/admin/reviews/:id/moderation`~~ (Implemented in Phase 2C.2, section 2.11.)
 33. `GET /api/v1/admin/notifications/broadcasts` — List platform notification broadcasts (`NotificationBroadcast` added locally in Phase 2A.1 schema).
 34. `POST /api/v1/admin/notifications/broadcast` — Dispatch broadcast to `ALL` / `SEEKERS` / `ASTROLOGER`.
 35. `GET /api/v1/admin/audit-logs` — Paginated & searchable `AdminAuditLog` explorer.

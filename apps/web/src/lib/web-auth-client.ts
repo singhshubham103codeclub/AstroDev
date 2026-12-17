@@ -32,12 +32,12 @@ export const webAuthClient = createAuthFetchClient({
   },
 });
 
-export async function webRequestWithMeta<T>(
+export async function webRequestWithMeta<T, M extends ApiPaginationMeta = ApiPaginationMeta>(
   path: string,
   options: AuthFetchRequestInit = {},
-): Promise<{ data: T; meta?: ApiPaginationMeta }> {
+): Promise<{ data: T; meta?: M }> {
   try {
-    return await webAuthClient.requestWithMeta<T, ApiPaginationMeta>(path, options);
+    return await webAuthClient.requestWithMeta<T, M>(path, options);
   } catch (error) {
     if (error instanceof AuthHttpError) {
       throw new ApiClientError(error.status, error.code, error.message, error.details);

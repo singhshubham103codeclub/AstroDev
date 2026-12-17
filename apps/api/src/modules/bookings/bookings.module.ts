@@ -1,6 +1,8 @@
 import { Body, Controller, Get, Module, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import {
+  bookingFilterSchema,
+  type BookingFilterInput,
   cancelBookingSchema,
   createBookingSchema,
   rescheduleBookingSchema,
@@ -29,14 +31,9 @@ export class BookingsController {
   @Get()
   list(
     @CurrentUser() user: JwtUserPayload,
-    @Query('page') page?: string,
-    @Query('limit') limit?: string,
+    @Query(new ZodValidationPipe(bookingFilterSchema)) query: BookingFilterInput,
   ) {
-    return this.bookingsService.listUserBookings(
-      user.sub,
-      page ? Number(page) : undefined,
-      limit ? Number(limit) : undefined,
-    );
+    return this.bookingsService.listUserBookings(user.sub, query.page, query.limit, query.reviewEligible);
   }
 
   @Get(':id')

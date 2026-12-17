@@ -14,13 +14,13 @@ export class ApiClientError extends Error {
   }
 }
 
-export async function apiRequestWithMeta<T>(
+export async function apiRequestWithMeta<T, M extends ApiPaginationMeta = ApiPaginationMeta>(
   path: string,
   options: RequestInit & { token?: string | null } = {},
-): Promise<{ data: T; meta?: ApiPaginationMeta }> {
+): Promise<{ data: T; meta?: M }> {
   if (process.env.NEXT_PUBLIC_ASTRODEV_PREVIEW === '1') {
     const { previewRequest } = await import('./preview-api');
-    return (await previewRequest(path, options)) as { data: T; meta?: ApiPaginationMeta };
+    return (await previewRequest(path, options)) as { data: T; meta?: M };
   }
   const { token, headers, ...rest } = options;
   const res = await fetch(`${API_BASE_URL}${path}`, {
@@ -48,7 +48,7 @@ export async function apiRequestWithMeta<T>(
     );
   }
 
-  return { data: payload.data, meta: payload.meta };
+  return { data: payload.data, meta: payload.meta as M };
 }
 
 export async function apiRequest<T>(

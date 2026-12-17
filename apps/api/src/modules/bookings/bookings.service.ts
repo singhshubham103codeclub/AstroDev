@@ -19,6 +19,7 @@ import { normalizePagination } from '@astrodev/utils';
 import type { CreateBookingInput } from '@astrodev/validations';
 import { PrismaService } from '../../database/prisma.service';
 import { JobsService } from '../../jobs/jobs.module';
+import { eligibleBookings } from '../reviews/eligibility';
 import { AvailabilityService } from '../services/availability.service';
 import { WalletService } from '../wallet/wallet.service';
 
@@ -480,8 +481,13 @@ export class BookingsService {
     }
   }
 
-  async listUserBookings(userId: string, page?: number, limit?: number) {
+  async listUserBookings(userId: string, page?: number, limit?: number, reviewEligible = false) {
     const pg = normalizePagination(page, limit);
+    if (reviewEligible) {
+      return this.prisma.$transaction((tx) => eligibleBookings(tx, userId, pg), {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      });
+    }
     const [items, total] = await Promise.all([
       this.prisma.booking.findMany({
         where: { userId, deletedAt: null },

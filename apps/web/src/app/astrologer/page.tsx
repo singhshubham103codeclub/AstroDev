@@ -8,7 +8,6 @@ import { formatInrFromPaise } from '@astrodev/utils';
 import { PublicShell } from '@/components/layout/PublicShell';
 import {
   FALLBACK_ASTROLOGER,
-  FALLBACK_REVIEWS,
   fetchPrimaryAstrologer,
   fetchReviewsPage,
 } from '@/services/astrology.service';
@@ -19,13 +18,18 @@ export default function AstrologerProfilePage() {
     queryFn: fetchPrimaryAstrologer,
   });
 
+  const astrologerId = astroQuery.data === FALLBACK_ASTROLOGER ? undefined : astroQuery.data?.id;
   const reviewsQuery = useQuery({
-    queryKey: ['astrologer-reviews'],
-    queryFn: () => fetchReviewsPage(1, 3),
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    enabled: Boolean(astrologerId),
+    queryKey: ['public-reviews', 'profile', { page: 1, limit: 3, astrologerId }],
+    queryFn: () => fetchReviewsPage({ page: 1, limit: 3, astrologerId }),
   });
 
   const astro = astroQuery.data ?? FALLBACK_ASTROLOGER;
-  const reviews = (reviewsQuery.data?.items ?? FALLBACK_REVIEWS).slice(0, 3);
+  const reviews = reviewsQuery.data?.items ?? [];
+  const summary = reviewsQuery.data?.summary;
 
   return (
     <PublicShell>
@@ -55,8 +59,8 @@ export default function AstrologerProfilePage() {
                 <div className="text-[#c5b49d]">Experience</div>
               </div>
               <div className="rounded-xl bg-[#150d01] border border-[#3f301d] p-2.5">
-                <div className="font-bold text-[#5edf7e]">{astro.ratingAvg.toFixed(1)} ★</div>
-                <div className="text-[#c5b49d]">2,340+ Reviews</div>
+                <div className="font-bold text-[#5edf7e]">{summary?.averageRating ? `${summary.averageRating.toFixed(1)} ★` : summary ? 'Unrated' : '—'}</div>
+                <div className="text-[#c5b49d]">{summary?.totalCount ?? '—'} Reviews</div>
               </div>
               <div className="rounded-xl bg-[#150d01] border border-[#3f301d] p-2.5">
                 <div className="font-bold text-white">
@@ -217,25 +221,26 @@ export default function AstrologerProfilePage() {
           ))}
         </section>
 
-        {/* Recent Verified Consultations */}
+        {/* Recent Customer Reviews */}
         <section className="space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="font-headline-lg text-headline-lg text-white">
-              Recent Verified Consultations
+              Recent Customer Reviews
             </h2>
             <Link href="/reviews" className="text-label-md text-[#f7ee7a] hover:underline">
               All Reviews →
             </Link>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {reviews.map((r) => (
+            {reviewsQuery.isError || (!astroQuery.isLoading && !astrologerId) ? <p>Reviews are unavailable.</p> : astroQuery.isLoading || reviewsQuery.isLoading ? <p>Loading reviews…</p> : !reviews.length ? <p>No published reviews yet.</p> : null}
+              {reviews.map((r) => (
               <Card key={r.id} className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <Badge tone="gold">{r.topic}</Badge>
                   <span className="text-[#f7ee7a] font-bold">{'★'.repeat(r.rating)}</span>
                 </div>
                 <p className="text-body-sm text-[#f3e0c4]">“{r.comment}”</p>
-                <div className="text-xs text-[#c5b49d]">— {r.user?.fullName ?? 'Verified Seeker'}</div>
+                <div className="text-xs text-[#c5b49d]">— {r.isVerified ? 'Verified consultation' : 'Customer feedback'}</div>
               </Card>
             ))}
           </div>

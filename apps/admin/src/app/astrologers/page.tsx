@@ -109,7 +109,7 @@ export default function AdminAstrologersPage() {
         />
         <StatCard
           label="Average Rating"
-          value={`${merged.ratingAvg.toFixed(1)} ★`}
+          value={merged.ratingAvg > 0 ? `${merged.ratingAvg.toFixed(1)} ★` : 'Unrated'}
           subtitle="Verified seeker reviews"
           icon="star"
           tone="gold"
