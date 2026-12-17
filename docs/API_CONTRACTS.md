@@ -2,7 +2,7 @@
 
 > **Last Verified**: `2026-12-17` | **Base URL**: `/api/v1` | **WebSocket Namespace**: `/consultations`
 > All endpoints must conform to `ResponseEnvelopeInterceptor` (`{ success: true, data, meta?, timestamp }`) and `GlobalExceptionFilter` (`{ success: false, error: { code, message, details? }, timestamp }`), validated via `ZodValidationPipe` with shared schemas in `packages/validations` and shared interfaces/enums in `packages/types`.
-> **Phase 2C.2** — Phase 2C.1 merged in [PR #8](https://github.com/singhshubham103codeclub/AstroDev/pull/8) at `f686e80`. [Main CI 49618099175](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49618099175) passed. Controllers expose 67 REST endpoints across 12 modules, including 11 of the 42 additions. 31 remain planned. All six WebSocket events remain active.
+> Phase 2C.2 merged in [PR #9](https://github.com/singhshubham103codeclub/AstroDev/pull/9) at [`8f323dd`](https://github.com/singhshubham103codeclub/AstroDev/commit/8f323ddb4af7b8ec2e57c6e1f38f33d12c708078). [Main CI 49992582330](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49992582330) passed. Phase 2C.3 brings the controller inventory to 74 REST routes. Of 42 planned additions, 18 are implemented and 24 remain. The six WebSocket events are unchanged.
 
 ---
 
@@ -45,7 +45,7 @@ For full request/response contracts of the `56` already-implemented REST routes 
 
 ---
 
-## 2. Planned REST API Contracts (11 implemented, 31 remaining)
+## 2. Planned REST API Contracts (18 implemented, 24 remaining)
 
 ### 2.1 Platform Configuration (`PlatformController`)
 
@@ -291,27 +291,17 @@ For full request/response contracts of the `56` already-implemented REST routes 
 
 ### 2.7 Astrologer Panel (`AstrologerPanelController`)
 
+All panel routes require an authenticated ASTROLOGER or ADMIN. The account determines the profile. Only an unlinked ADMIN can inspect the primary overview and queue without a profile. The overview returns `canManage`, the profile, availability and completed and upcoming counts. All writes, including presence, shifts and remedies, and personal earnings require a linked profile. Role denial returns 403. Missing profiles and out-of-scope bookings return 404.
+
 #### 16. `GET /api/v1/astrologer-panel/bookings`
-- **Implementation Status**: `NOT_IMPLEMENTED`.
-- **Business Purpose**: Paginated, searchable, filterable booking queue for Acharya Console (removes 30-item cap in `overview`).
-- **Auth & RBAC**: `ASTROLOGER`, `ADMIN`.
-- **Resource Ownership & Idempotency**: Scoped to resolved `astrologer.id` via `user.sub`; safe/idempotent `GET`.
-- **Shared TypeScript Types & Zod Validation**: `astrologerQueueQuerySchema` in `@astrodev/validations` and `BookingStatus`, `ConsultationFormat`, and `AstrologerBookingListResponse` in `@astrodev/types`.
-- **Query Params**: `page?` (1), `limit?` (10), `statusGroup?` (`ALL | UPCOMING_LIVE | COMPLETED | CANCELLED`), `format?` (`CHAT | AUDIO | VIDEO`), `search?`.
-- **Response (`data` + `meta`)**: Paginated `Booking[]` with `user`, `service`, `birthProfile`, `session`.
-- **Validation Rules**: `astrologerQueueQuerySchema`.
-- **Database Operations**: `prisma.booking.findMany` + `count` scoped to resolved `astrologer.id`.
-- **Transactions / Pagination / Filtering**: Read-only; paginated & filtered.
-- **Rate Limit**: `120 req / 60s`.
-- **Error Codes**: `401`, `403 FORBIDDEN_ROLE`.
-- **Acceptance Criteria**: Matches all tab, format, search, and pagination controls in `astrologer-panel/page.tsx`.
-- **Required Tests**: Filter & pagination integration test.
+
+Implemented with `astrologerQueueQuerySchema` and a limit of 120 requests per minute. Supply `page`, `limit`, `format` (CHAT, AUDIO or VIDEO), `search` (case-insensitive literal substring of booking code or customer name) and `statusGroup`. ALL includes every undeleted booking, UPCOMING_LIVE includes CONFIRMED, RESCHEDULED and IN_PROGRESS, COMPLETED includes completed bookings, and CANCELLED includes cancellations and no-shows. The last two groups sort newest first. Other groups sort earliest first. Booking ID breaks ties. The response includes `data` rows with customer ID and name, service, attached birth details and limited session fields. The separate `meta` counts use the same database snapshot.
 
 #### 17. `PATCH /api/v1/astrologer-panel/profile`
-- **Implementation Status**: `NOT_IMPLEMENTED`.
+- **Implementation Status**: `IMPLEMENTED`.
 - **Business Purpose**: Persist Acharya profile fields and per-minute consultation rates (replaces `astrodev_mock_astrologer_profile`).
 - **Auth & RBAC**: `ASTROLOGER`, `ADMIN`.
-- **Resource Ownership & Idempotency**: Resolved `astrologer.id` (`where: { userId: user.sub }` — tighten fallback for non-primary astrologers); idempotent `PATCH` field update.
+- **Resource Ownership & Idempotency**: Resolved `astrologer.id` (`where: { userId: user.sub }`); idempotent `PATCH` field update.
 - **Shared TypeScript Types & Zod Validation**: `updateAstrologerProfileSchema` in `@astrodev/validations` and `AstrologerProfileUpdateRequest` / `AstrologerProfileSummary` in `@astrodev/types`.
 - **Request Body (`updateAstrologerProfileSchema`)**:
   ```json
@@ -319,7 +309,7 @@ For full request/response contracts of the `56` already-implemented REST routes 
     "displayName": "Acharya Dev Sharma",
     "title": "Jyotish Acharya • Kashi Vidvat Parishad Lineage",
     "lineage": "Traditional Varanasi Vedic Jyotish & Navamsha Specialist",
-    "bio": "...",
+    "bio": "I teach Vedic astrology.",
     "experienceYears": 18,
     "languages": ["English", "Hindi", "Sanskrit"],
     "specializations": ["Vedic Jyotish", "Kundli Matching"],
@@ -330,60 +320,30 @@ For full request/response contracts of the `56` already-implemented REST routes 
   ```
 - **Validation Rules**: `experienceYears` int `1..80`; rates int `100..100000` (₹1–₹1000/min); `languages` & `specializations` non-empty arrays max 15 items; `bio` 10..2000 chars.
 - **Response (`data`)**: Updated `Astrologer`.
-- **Database Operations**: `$transaction`: update `Astrologer` -> also sync `ratePerMinPaise` / `pricePaise` on linked consultation `Service` rows (or keep `Astrologer` rates canonical) -> invalidate Redis cache (`astrologer:primary`, `services:list:*`).
-- **Transactions / Pagination / Filtering**: `$transaction`.
-- **Rate Limit**: `20 req / 60s`.
-- **Error Codes**: `400 VALIDATION_ERROR`, `403 FORBIDDEN_ROLE`, `404 ASTROLOGER_NOT_FOUND`.
-- **Acceptance Criteria**: Public `/astrologer`, `/book`, and landing hero immediately show updated bio and rates.
-- **Required Tests**: Validation + DB persistence + cache invalidation test.
+- The profile update is a single atomic write. Only the listed fields are accepted. Ownership and verification are immutable. New bookings lock and read current rates. Existing session rates and charges remain unchanged. Successful primary edits invalidate Redis catalog entries and the web client refreshes profile and booking queries.
+- The limit is 20 requests per minute. Invalid fields return 400.
 
 #### 18. `PATCH /api/v1/astrologer-panel/bookings/:id/status`
-- **Implementation Status**: `NOT_IMPLEMENTED`.
-- **Business Purpose**: Allow Acharya to mark a confirmed/live booking `IN_PROGRESS`, `COMPLETED`, or `NO_SHOW` (replaces `astrodev_mock_astrologer_booking_statuses`).
-- **Auth & RBAC**: `ASTROLOGER`, `ADMIN`.
-- **Resource Ownership & Idempotency**: Must assert `booking.astrologerId === astrologer.id`; conditional transition guards repeat settlement or duplicate hold release.
-- **Shared TypeScript Types & Zod Validation**: `BookingStatus` and `AstrologerBookingStatusUpdateRequest` in `@astrodev/types`; `astrologerUpdateBookingStatusSchema` in `@astrodev/validations`.
-- **Request Params & Body (`astrologerUpdateBookingStatusSchema`)**: Param `id`; Body `{ status: 'IN_PROGRESS' | 'COMPLETED' | 'NO_SHOW', reason?: string }`.
-- **Validation Rules**: Cannot transition from `CANCELLED` or `COMPLETED`; `reason` max 300.
-- **Response (`data`)**: Updated `Booking` + `session`.
-- **Database Operations**: Verify `booking.astrologerId === astrologer.id`; if transitioning to `COMPLETED` and session isn't closed, delegate to `ConsultationsService.endSession` inside transaction; if `NO_SHOW`, release `BookingSlot`, release `Wallet` hold (`releaseHoldInTx`), update `ConsultationSession` -> `CANCELLED`, record `BookingStatusHistory`, notify user.
-- **Transactions / Pagination / Filtering**: `$transaction`.
-- **Rate Limit**: `60 req / 60s`.
-- **Error Codes**: `400 INVALID_STATUS_TRANSITION`, `403 FORBIDDEN`, `404 BOOKING_NOT_FOUND`.
-- **Acceptance Criteria**: Releasing a `NO_SHOW` booking unlocks wallet hold and frees the booking slot atomically.
-- **Required Tests**: `COMPLETED` settlement vs `NO_SHOW` hold-release test + ownership test.
+
+Implemented with `astrologerUpdateBookingStatusSchema` and a limit of 60 requests per minute. Send `status` and an optional `reason` of 3–300 characters for a no-show. Returns the updated queue row. Equal states are safe retries. Invalid transitions return 400.
+
+| Current booking | Requested status | Operation |
+|---|---|---|
+| CONFIRMED or RESCHEDULED | IN_PROGRESS | Start the assigned, unstarted session |
+| IN_PROGRESS | COMPLETED | Settle the active or paused session once using the contracted rate |
+| CONFIRMED or RESCHEDULED | NO_SHOW | After scheduled end, cancel the unstarted session, release the hold and slot, record history and notify the customer in one transaction |
+
+Booking locks serialize competing starts, cancellations, reschedules and finishes. Room events follow commit.
 
 #### 19. `GET /api/v1/astrologer-panel/payouts`
-- **Implementation Status**: `NOT_IMPLEMENTED` (`AstrologerPayout` model & `PayoutStatus` enum added locally in Phase 2A.1 `schema.prisma`; endpoint & `PayoutStatus` shared export missing).
-- **Business Purpose**: Retrieve Acharya's payout settlement request history and current withdrawable balance.
-- **Auth & RBAC**: `ASTROLOGER`, `ADMIN`.
-- **Resource Ownership & Idempotency**: Scoped to resolved `astrologer.id`; safe/idempotent `GET`.
-- **Shared TypeScript Types & Zod Validation**: `PayoutStatus` and `AstrologerPayoutHistoryResponse` in `@astrodev/types`; `astrologerPayoutQuerySchema` / `paginationSchema` in `@astrodev/validations`.
-- **Query Params**: `page?`, `limit?`, `status?` (`PROCESSING | SETTLED | REJECTED`).
-- **Response (`data` + `meta`)**: `{ summary: { totalEarnedPaise, platformCommissionPaise, totalRequestedOrSettledPaise, availableForPayoutPaise }, items: AstrologerPayout[], meta }`.
-- **Validation Rules**: `paginationSchema`.
-- **Database Operations**: Aggregate completed sessions (`totalChargedPaise`), subtract commission (`PlatformSetting.platformCommissionPercent`) and non-rejected `AstrologerPayout` sum, query `AstrologerPayout[]`.
-- **Transactions / Pagination / Filtering**: Read-only; paginated & status filter.
-- **Rate Limit**: `60 req / 60s`.
-- **Error Codes**: `401`, `403 FORBIDDEN_ROLE`.
-- **Acceptance Criteria**: Prevents requesting payouts exceeding net earned balance.
-- **Required Tests**: Balance computation & pagination test.
+
+Implemented with `astrologerPayoutQuerySchema` and a limit of 60 requests per minute. Optional `page`, `limit` and `status` (PROCESSING, SETTLED or REJECTED) filter newest-first history. The envelope has `data.items`, lifetime `data.summary` and separate `meta`. The history filter never changes the balance.
+
+`totalEarnedPaise` is matched consultation revenue after applied deductions. Subtract `platformCommissionPaise` to obtain `netEarningsPaise`. Subtract `processingPaise` and `settledPaise` (together `totalRequestedOrSettledPaise`) for `availableForPayoutPaise`. `rejectedPaise` is informational. A reconciliation hold sets `reconciliationPending` and reports zero available. `formatRevenue` and the last seven IST dates in `dailyRevenue` use eligible revenue before commission.
 
 #### 20. `POST /api/v1/astrologer-panel/payouts`
-- **Implementation Status**: `NOT_IMPLEMENTED` (`AstrologerPayout.idempotencyKey` added locally in Phase 2A.1 `schema.prisma`; endpoint not implemented).
-- **Business Purpose**: Create a persisted payout settlement request (replaces `astrodev_astrologer_payout_requests`).
-- **Auth & RBAC**: `ASTROLOGER`, `ADMIN`.
-- **Resource Ownership & Idempotency**: Scoped to caller's `astrologer.id` with row/advisory lock against earnings overdraw; idempotent when `idempotencyKey` supplied.
-- **Shared TypeScript Types & Zod Validation**: `createPayoutRequestSchema` in `@astrodev/validations`; `PayoutStatus`, `AstrologerPayoutRequest`, and `AstrologerPayoutItem` in `@astrodev/types`.
-- **Request Body (`createPayoutRequestSchema`)**: `{ amountPaise: number, bankLabel: string, idempotencyKey?: string }`.
-- **Validation Rules**: `amountPaise` int `>= 50000` (₹500 min); `bankLabel` string 4..160.
-- **Response (`data`)**: `AstrologerPayout` (`status: 'PROCESSING'`).
-- **Database Operations**: `$transaction` with advisory/row lock on `Astrologer`: check idempotency -> calculate `availableForPayoutPaise` -> reject `400 INSUFFICIENT_EARNINGS_BALANCE` if `amountPaise > availableForPayoutPaise` -> create `AstrologerPayout` -> notify Admin.
-- **Transactions / Pagination / Filtering**: `$transaction`.
-- **Rate Limit**: `10 req / 60s`.
-- **Error Codes**: `400 VALIDATION_ERROR`, `400 INSUFFICIENT_EARNINGS_BALANCE`, `403 FORBIDDEN_ROLE`.
-- **Acceptance Criteria**: Concurrent payout requests cannot overdraw astrologer's available earnings.
-- **Required Tests**: Concurrency overdraw test + min ₹500 validation test.
+
+Implemented with `createPayoutRequestSchema` and a limit of 10 requests per minute. Supply an integer `amountPaise` from 50,000 through 50,000,000, a bank name with a masked suffix such as `HDFC ****1234`, and a stable `idempotencyKey` of 8–120 characters. Full credentials are rejected. The amount is net. Under the astrologer lock, the transaction creates a PROCESSING reservation with zero additional commission and alerts active administrators. Exact retries return the existing record. Key conflicts and reconciliation holds return 409. Insufficient earnings return 400.
 
 ---
 
@@ -688,36 +648,16 @@ Implemented for `ADMIN` with 60 requests per minute. The strict `moderateReviewS
 - **Required Tests**: CSV format & formula-injection escaping unit test.
 
 #### 39. `GET /api/v1/admin/payouts`
-- **Implementation Status**: `NOT_IMPLEMENTED` (`AstrologerPayout` model & `PayoutStatus` enum added locally in Phase 2A.1 `schema.prisma`; endpoint missing).
-- **Business Purpose**: List all Acharya payout settlement requests for Admin approval/disbursement.
-- **Auth & RBAC**: `ADMIN`.
-- **Resource Ownership & Idempotency**: Admin-global read across `AstrologerPayout`; safe/idempotent `GET`.
-- **Shared TypeScript Types & Zod Validation**: `PayoutStatus` and `AdminPayoutFilterQuery` in `@astrodev/types`; `adminPayoutsQuerySchema` / `paginationSchema` in `@astrodev/validations`.
-- **Query Params**: `page?`, `limit?`, `status?` (`PROCESSING | SETTLED | REJECTED`).
-- **Response (`data` + `meta`)**: Paginated `AstrologerPayout[]` with `astrologer: { id, displayName }`.
-- **Validation Rules**: `paginationSchema`.
-- **Database Operations**: `prisma.astrologerPayout.findMany` + `count`.
-- **Transactions / Pagination / Filtering**: Read-only; paginated & status filter.
-- **Rate Limit**: `120 req / 60s`.
-- **Error Codes**: `401`, `403 FORBIDDEN_ROLE`.
-- **Acceptance Criteria**: Admin can review pending `PROCESSING` requests.
-- **Required Tests**: RBAC + status filter test.
+
+Implemented for ADMIN only with `adminPayoutsQuerySchema` and a limit of 120 requests per minute. Optional `status`, `page` and `limit` select newest-first requests, with ID breaking ties. The envelope includes `data` rows with astrologer ID, display name, masked bank label, amount and processing details, plus `meta`. Idempotency keys are omitted.
 
 #### 40. `PATCH /api/v1/admin/payouts/:id`
-- **Implementation Status**: `NOT_IMPLEMENTED` (`AstrologerPayout` added locally in Phase 2A.1 `schema.prisma`; endpoint missing).
-- **Business Purpose**: Mark an Acharya payout request `SETTLED` (with UTR/bank ref) or `REJECTED` (with reason).
-- **Auth & RBAC**: `ADMIN`.
-- **Resource Ownership & Idempotency**: Admin RBAC; conditional SQL/ORM update `where: { id, status: 'PROCESSING' }` guarantees single settlement transition.
-- **Shared TypeScript Types & Zod Validation**: `PayoutStatus` and `AdminUpdatePayoutStatusRequest` in `@astrodev/types`; `updatePayoutStatusSchema` in `@astrodev/validations`.
-- **Request Params & Body (`updatePayoutStatusSchema`)**: Param `id`; Body `{ status: 'SETTLED' | 'REJECTED', gatewayReference?: string, failureReason?: string }`.
-- **Validation Rules**: `gatewayReference` required if `SETTLED`; `failureReason` required if `REJECTED`.
-- **Response (`data`)**: Updated `AstrologerPayout`.
-- **Database Operations**: `$transaction`: conditional `updateMany` where `status = 'PROCESSING'` -> emit `AdminAuditLog` (`ASTROLOGER_PAYOUT_UPDATED`) -> notify Acharya.
-- **Transactions / Pagination / Filtering**: `$transaction`.
-- **Rate Limit**: `30 req / 60s`.
-- **Error Codes**: `400 PAYOUT_ALREADY_PROCESSED`, `403 FORBIDDEN_ROLE`, `404 PAYOUT_NOT_FOUND`.
-- **Acceptance Criteria**: Cannot double-settle an already settled or rejected payout.
-- **Required Tests**: Concurrent settlement guard test.
+
+Implemented for ADMIN only with `updatePayoutStatusSchema` and a limit of 30 requests per minute. The recipient cannot decide their own request. Only PROCESSING requests may change.
+
+- For SETTLED, send `{"status":"SETTLED","gatewayReference":"UTR12345","transferVerified":true}`. The administrator attests that they verified the recipient, amount and completed external transfer against bank records. The reference is trimmed, uppercased and globally unique. The API records the manual transfer and never sends funds.
+- For REJECTED, send `{"status":"REJECTED","failureReason":"Destination mismatch"}`. A reason of 3–300 characters is required. Rejection releases the reservation immediately.
+- The response contains the updated payout. Each decision locks the astrologer, records actor and time, writes a sanitized audit record and notifies the owner atomically. Identical retries by that actor are harmless. Conflicting terminal decisions, reused references and settlement during a reconciliation hold return 409.
 
 #### 41. `GET /api/v1/admin/pooja-orders`
 - **Implementation Status**: `NOT_IMPLEMENTED`.
@@ -762,7 +702,7 @@ The following existing endpoints remain `PARTIALLY_IMPLEMENTED` or `EXTERNAL_PRO
 | `POST /api/v1/auth/otp/request` | **Phase 2A.3 security applied**: active-OTP cooldown (`OTP_RESEND_COOLDOWN_SECONDS`), Redis IP+identifier throttling (`5 req / 60s`, 300s block), HMAC hashing, no `devOtpPreview` in `production`. **External blocker remains**: `msg91` lacks DLT `template_id` and email supports Resend only. | Complete live MSG91 (`template_id` DLT) and Resend/SMTP transports when external credentials are configured. | `5 req / 60s` per IP + identifier hash; `requestOtpSchema` (`@astrodev/validations`) |
 | `POST /api/v1/auth/otp/verify`, `POST /auth/refresh` & `POST /auth/logout` | **Phase 2A.3 completed**: `AuthSessionValidatorService` validates `sessionId`, Redis revocation cache (`auth:revoked:session:<id>`), and authoritative PG `UserSession` + live `User` (`isActive`, `deletedAt`, live `role.code`); `/auth/refresh` performs atomic CAS rotation + lineage (`familyId`) + grace-vs-theft `REUSE_DETECTED` family revocation; `@Public()` `/auth/logout` revokes sessions even on expired access tokens and clears matching cookies; `CsrfOriginGuard` enforces allowed origins & custom header/JSON checks; `apps/web` & `apps/admin` share single-flight refresh + `credentials: 'include'`. | None for core session/token security; monitor Redis connection availability in staging/prod. | Per-route Redis `@Throttle` (`verify`: 10/60s, `login`: 10/60s, `register`: 5/300s, `refresh`: 30/60s, `logout`: 30/60s) |
 | `DELETE /api/v1/users/me/birth-profiles/:id` & `PATCH /notifications/:id/read` | `updateMany` returns HTTP `200` `{ deleted: true }` / `{ read: true }` silently even when `count === 0` (missing or unowned ID). | Check `updateMany.count === 0` and throw `404` (`BIRTH_PROFILE_NOT_FOUND` / `NOTIFICATION_NOT_FOUND`) instead of silent `{ deleted: true }` / `{ read: true }`. | Existing `JwtAuthGuard` + `user.sub` ownership |
-| `GET /api/v1/users/me/notifications` | Hardcodes `take: 30` with no pagination and omits `isRead` boolean expected by `astrologer-panel/page.tsx` (`readAt` only). | Add optional `page`, `limit`, and map computed `isRead: Boolean(readAt)` alongside `readAt` so `astrologer-panel/page.tsx` renders unread badges accurately. | Existing auth |
+| `GET /api/v1/users/me/notifications` | The panel reads persisted `readAt`. | Notification history remains limited to 30 rows. | Existing auth |
 | `GET /api/v1/users/me/kundli-reports` | Hardcodes `take: 20` and returns full `calculationJson` + `birthSnapshot` blobs per list item. | Add `page`, `limit` pagination; omit heavy `calculationJson` from list response (fetch via `GET /astrology/kundli/:id`). | Existing auth |
 | `GET /api/v1/astrologers/:id/slots` | **Phase 2B.1 implemented**: `AvailabilityService` validates query via `astrologerSlotQuerySchema` (`slotMinutes` 15..120), resolves `Asia/Kolkata` calendar date, returns `slots: []` when any `isActive: false` rule disables the day (with 0 active rules), iterates sorted multi-shifts, marks past and full-interval-overlapping `BookingSlot` intervals (`existing.start < requested.end && existing.end > requested.start`) as `available: false`, and returns UTC `slotStartIso` + `labelIst`. | Existing behavior enforced (`PATCH /astrologer-panel/availability` also rejects overlapping shifts via `OVERLAPPING_AVAILABILITY_RULES`). | `120 req / 60s` (`@Public()`) |
 | `POST /api/v1/bookings` & `PATCH /bookings/:id/reschedule` & `/cancel` | **Phase 2B.1 implemented**: (1) `resolveOwnedBirthProfileId` verifies `birthProfileId` ownership (`403`/`404`) + preserves inline `birthDetails`; (2) `AvailabilityService` enforces active shifts & `400 ASTROLOGER_UNAVAILABLE`; (3) `assertAstrologerBookable` enforces active/verified astrologer & `400 ASTROLOGER_OFFLINE` for instant calls; (4) persists `Booking.holdPaise` and releases exact persisted hold via `WalletTransactionType.BOOKING_RELEASE` (free trial hold `0`); (5) translates Prisma `P2002` + PostgreSQL SQLSTATE `23P01` (`booking_slots_no_overlap_excl`) to `409 SLOT_ALREADY_BOOKED` on create & reschedule; (6) collision-resistant `bookingCode`. **Remaining**: check `PlatformSetting.freeTrialEnabled` / single-trial eligibility (Phase 2B.2). | Wire `PlatformSetting.freeTrialEnabled` / single-free-trial eligibility in Phase 2B.2. | `20 req / 60s`; `createBookingSchema`, `rescheduleBookingSchema`, `cancelBookingSchema` |
@@ -773,5 +713,5 @@ The following existing endpoints remain `PARTIALLY_IMPLEMENTED` or `EXTERNAL_PRO
 | `POST /api/v1/astrology/kundli` & `GET /kundli/:id/pdf` | Anonymous `POST /astrology/kundli` inserts permanent orphan `KundliReport` (`userId: null`); `/kundli/:id/pdf` is `@Public()` (IDOR on saved user reports) and generates PDFKit stream inline bypassing `ObjectStorageProvider` and `pdfStorageKey`. | Stop inserting permanent orphan `KundliReport` rows for anonymous preview calculations (or set TTL / return ephemeral signed or client-stateless result unless authenticated); persist PDFs via `ObjectStorageProvider` (`pdfStorageKey`); enforce ownership check on `/kundli/:id/pdf` when `report.userId !== null`. | `30 req / 60s` for PDF/Kundli; `birthDetailsSchema` |
 | `GET /api/v1/astrology/panchang`, `/horoscope`, `/calculators/:slug`, `/tarot`, `/pooja` | (1) `panchang` uses Varanasi coords & skips `PanchangEntry`; (2) `horoscope` fallback static scores/object `transitContext`; (3) `calculators/:slug` ignores `:slug`; (4) `tarot` draws 5 cards; (5) **Phase 2B.2 fixed `POST /pooja`**: persists & enforces `PoojaOrder.idempotencyKey`, rejects param mismatch (`409`), aligns `navagraha-shanti-pooja` fallback price (`310000`). **Remaining**: `GET /astrology/pooja` history route. | Complete `panchang`, `horoscope`, `calculators/:slug`, `tarot`, and `GET /astrology/pooja` in Phase 2C. | `60 req / 60s`; `poojaOrderSchema` (`idempotencyKey` required) |
 | `GET /api/v1/reviews` & `POST /api/v1/reviews` | Implemented in Phase 2C.2 | See public reviews and customer eligibility above for the booking requirement, moderation policy and analytics. | `5 req / 10min` on POST |
-| `PATCH /api/v1/astrologer-panel/status`, `/availability`, `/sessions/:sessionId/remedies` | **Phase 2B.1 & 2B.3 partial**: `/availability` wired to `updateAvailabilitySchema` + overlap rejection (`2B.1`); `/sessions/:sessionId/remedies` wired to `ZodValidationPipe(prescribeRemediesSchema)` + `resolveAstrologer(user.sub, user.role)` (no non-ADMIN `acharya-dev-sharma` fallback) + `session.astrologerId` ownership check + seeker notification + WS `session:remedies` emit (`2B.3`). `/status` still omits `ZodValidationPipe` (`Phase 2C`). | Wire `ZodValidationPipe(updateAstrologerStatusSchema)` on `PATCH /astrologer-panel/status` in Phase 2C. | `30 req / 60s` + `@Roles(ASTROLOGER, ADMIN)` |
+| Panel presence, availability and remedies | Linked profile required. All three use strict shared Zod inputs. Remedies require an assigned session and booking. | Implemented in Phase 2C.3 | ASTROLOGER or ADMIN |
 | `GET /api/v1/admin/analytics`, `/customers`, `/bookings`, `/payments`, `POST /refunds`, `POST /services`, `PATCH /services/:id/toggle` | `/bookings` & `/payments` capped at `take: 50` without pagination/filters; `/customers` lacks `search`/`status`; `/analytics` omits chart time-series, format mix, active sessions, open tickets; `/services` mutations skip Redis invalidation; `POST /admin/refunds` skips external gateway refund (`Refund.refundTarget` / `Refund.idempotencyKey` schema fields unwired); audit logs miss `beforeJson` & `ipAddress`. | Add pagination + filters on `/customers`, `/bookings`, `/payments`; return 7-day & 6-month revenue series + format mix + open tickets + active sessions in `/analytics`; invalidate Redis `services:list:*` on `/services` mutations; wire gateway refund option (`RefundTarget`) + `Refund.idempotencyKey` in `POST /admin/refunds`; record `beforeJson` and `ipAddress` in all `AdminAuditLog` entries. | `ADMIN` role (`@Roles(UserRole.ADMIN)`) |

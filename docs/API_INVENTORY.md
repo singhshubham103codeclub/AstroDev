@@ -1,6 +1,6 @@
 # AstroDev — Complete Backend API Inventory
 
-> **Verified 2026-12-17** against `f686e80` and `feat/phase-2c2-reviews-moderation`. Phase 2C.1 merged in [PR #8](https://github.com/singhshubham103codeclub/AstroDev/pull/8) at `f686e80`. [Main CI 49618099175](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49618099175) passed.
+> Phase 2C.2 merged in [PR #9](https://github.com/singhshubham103codeclub/AstroDev/pull/9) at [`8f323dd`](https://github.com/singhshubham103codeclub/AstroDev/commit/8f323ddb4af7b8ec2e57c6e1f38f33d12c708078). [Main CI 49992582330](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49992582330) passed. Phase 2C.3 brings the controller inventory to 74 REST routes. Of 42 planned additions, 18 are implemented and 24 remain. The six WebSocket events are unchanged.
 > **Base Path**: `/api/v1` | **WebSocket Namespace**: `/consultations`
 > Audited directly against `apps/api/src/modules/`, `apps/api/src/websocket/`, `apps/api/src/integrations/`, `apps/web/src/`, `apps/admin/src/`, `packages/validations/`, and `apps/api/src/*.spec.ts`.
 > *(Framework-generated Swagger documentation routes at `/api/docs` are excluded from all counts.)*
@@ -21,20 +21,20 @@
 
 | Category | Count | Notes & Reconciliation |
 |---|---:|---|
-| **Total Existing REST Endpoints** | **67** | 27 GET, 29 POST, 9 PATCH, 1 PUT and 1 DELETE across 12 modules. Phase 2C.2 adds two admin routes. |
-| **Fully implemented** | **30** | Includes public reviews, submission, the moderation queue and moderation updates. |
-| **Partially implemented** | **28** | Includes the source-gateway refund path. |
+| **Total Existing REST Endpoints** | **74** | 30 GET, 30 POST, 12 PATCH, 1 PUT and 1 DELETE across 12 route groups. |
+| **Fully implemented** | **40** | Includes seven new operations routes and three completed panel routes. |
+| **Partially implemented** | **25** | Includes the source-gateway refund path. |
 | **Implemented preferences only** | **2** | Wallet auto-recharge preferences. |
 | **Mock implementation** | **0** | Backend REST controllers contain 0 pure mock routes |
 | **Implemented but not connected** | **2** | Current inventory labels for auth refresh and booking detail. |
 | **External provider dependent** | **5** | OTP, recharge initiation and verification, webhooks and media tokens. |
-| **Missing REST Endpoints** | **31** | 11 of the 42 planned additions have shipped in the controllers. |
+| **Missing REST Endpoints** | **24** | 18 of the 42 planned additions have shipped in the controllers. |
 | **Implemented WebSocket Events (`/consultations`)** | **6** | Client handlers: `session:join`, `session:message`, `session:typing`, `session:reconnect`, `session:authorize_paid`; Server->Room emissions: `session:state`, `session:message`, `session:typing`, `session:presence`, `session:tick`, `session:end`, `session:remedies`, `session:error` |
 | **Missing WebSocket Events** | **0** | `session:tick` and `session:end` implemented (`@socket.io/redis-adapter` horizontal WS pub/sub remains Phase 2C/Final) |
 
 ---
 
-## 2. Existing REST Endpoints Inventory (`67` Endpoints)
+## 2. Existing REST Endpoints Inventory (`74` Endpoints)
 
 ### 2.1 Health (`1` Endpoint)
 
@@ -70,7 +70,7 @@ Controller: `apps/api/src/modules/users/users.module.ts` (`UsersController`, inl
 | `GET` | `/api/v1/users/me/birth-profiles` | `users.module.ts` (`listBirthProfiles`) | Inline Prisma | `JwtAuthGuard` | Owner (`user.sub`) | None | `BirthProfile` | `book/page.tsx`, `dashboard/page.tsx`, `free-kundli/page.tsx` | None | **Fully implemented** | Scoped to `userId: user.sub, deletedAt: null`. Minor: unbounded list (no limit/cap). |
 | `POST` | `/api/v1/users/me/birth-profiles` | `users.module.ts` (`createBirthProfile`) | Inline Prisma | `JwtAuthGuard` | Owner (`user.sub`) | `birthDetailsSchema` | `BirthProfile` | `apps/web/src/app/dashboard/page.tsx` | None | **Fully implemented** | Scoped & Zod-validated; minor gap: no max profile count per user. |
 | `DELETE` | `/api/v1/users/me/birth-profiles/:id` | `users.module.ts` (`deleteBirthProfile`) | Inline Prisma | `JwtAuthGuard` | Owner (`user.sub`) | None | `BirthProfile` | `apps/web/src/app/dashboard/page.tsx` | None | **Partially implemented** | `updateMany` returns `{ deleted: true }` even when `count === 0` (missing/unowned ID) instead of `404`. |
-| `GET` | `/api/v1/users/me/notifications` | `users.module.ts` (`listNotifications`) | Inline Prisma | `JwtAuthGuard` | Owner (`user.sub`) | None | `Notification` | `dashboard/page.tsx`, `astrologer-panel/page.tsx` | None | **Partially implemented** | Hardcoded `take: 30` with no pagination/unread count; returns `readAt` while `astrologer-panel` checks `isRead`. |
+| `GET` | `/api/v1/users/me/notifications` | `users.module.ts` (`listNotifications`) | Inline Prisma | `JwtAuthGuard` | Owner (`user.sub`) | None | `Notification` | `dashboard/page.tsx`, `astrologer-panel/page.tsx` | None | **Partially implemented** | Hardcoded `take: 30` with no pagination/unread count; the panel uses persisted `readAt`. |
 | `PATCH` | `/api/v1/users/me/notifications/:id/read` | `users.module.ts` (`markRead`) | Inline Prisma | `JwtAuthGuard` | Owner (`user.sub`) | None | `Notification` | `apps/web/src/app/dashboard/page.tsx` | None | **Partially implemented** | Returns `{ read: true }` silently when `count === 0`; lacks bulk read-all route. |
 | `GET` | `/api/v1/users/me/kundli-reports` | `users.module.ts` (`listKundliReports`) | Inline Prisma | `JwtAuthGuard` | Owner (`user.sub`) | None | `KundliReport` | `apps/web/src/app/dashboard/page.tsx` | None | **Partially implemented** | Hardcoded `take: 20` without pagination; returns heavy `calculationJson` & `birthSnapshot` JSON blobs per row. |
 
@@ -164,22 +164,27 @@ Controller `ReviewsController` delegates to `ReviewsService`.
 
 ---
 
-### 2.10 Astrologer Panel (`4` Endpoints)
+### 2.10 Astrologer Panel (`9` Endpoints)
 
 Controller: `apps/api/src/modules/astrologer-panel/astrologer-panel.module.ts` (`AstrologerPanelController`, inline Prisma)
 
 | Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `GET` | `/api/v1/astrologer-panel/overview` | `astrologer-panel.module.ts` (`overview`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ASTROLOGER, ADMIN)` | None | `Astrologer`, `Booking`, `ConsultationSession`, `AstrologerAvailability` | `apps/web/src/app/astrologer-panel/page.tsx` | None | **Partially implemented** | Capped at 30 bookings without pagination/filters; lacks withdrawable payout summary & 7-day trend; fallback to `acharya-dev-sharma` exposes default queue if called by another astrologer/admin without linked profile. |
-| `PATCH` | `/api/v1/astrologer-panel/status` | `astrologer-panel.module.ts` (`toggleOnline`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ASTROLOGER, ADMIN)` | **None** | `Astrologer` | `apps/web/src/app/astrologer-panel/page.tsx` | None | **Partially implemented** | No Zod validation pipe; no audit event or Redis cache invalidation. |
-| `PATCH` | `/api/v1/astrologer-panel/availability` | `astrologer-panel.module.ts` (`updateAvailability`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ASTROLOGER, ADMIN)` | **None** | `Astrologer`, `AstrologerAvailability` | `apps/web/src/app/astrologer-panel/page.tsx` | None | **Partially implemented** | **DoS Risk**: no Zod validation (`slotMinutes <= 0` loops infinitely in `GET /astrologers/:id/slots`); misses `dayOfWeek` `0..6`, `HH:MM`, and `start < end` checks. |
-| `POST` | `/api/v1/astrologer-panel/sessions/:sessionId/remedies` | `astrologer-panel.module.ts` (`prescribeRemedies`) | Inline Prisma + `ConsultationsService` | `JwtAuthGuard` | `@Roles(ASTROLOGER, ADMIN)` + session ownership | `prescribeRemediesSchema` | `ConsultationSession`, `Astrologer`, `Notification` | `apps/web/src/app/astrologer-panel/page.tsx` | `consultations-lifecycle.spec.ts`, `consultations-lifecycle.pg.spec.ts` | **Fully implemented** | Verifies `session.astrologerId === astrologer.id` (blocks non-ADMIN fallback), validates with Zod pipe, notifies customer, and emits WS `session:remedies`. |
+| `GET` | `/api/v1/astrologer-panel/overview` | `AstrologerPanelController` | `overview` | JWT | ASTROLOGER or ADMIN | None | PostgreSQL | web/astrologer-panel | Operations and lifecycle suites | **Fully implemented** | Profile, shifts and counts. Unlinked admins have read-only access. |
+| `PATCH` | `/api/v1/astrologer-panel/status` | `AstrologerPanelController` | `toggleOnline` | JWT | ASTROLOGER or ADMIN | updateAstrologerStatusSchema | PostgreSQL | web/astrologer-panel | Operations and lifecycle suites | **Fully implemented** | Linked profile only. |
+| `PATCH` | `/api/v1/astrologer-panel/availability` | `AstrologerPanelController` | `AvailabilityService` | JWT | ASTROLOGER or ADMIN | updateAvailabilitySchema | PostgreSQL | web/astrologer-panel | Operations and lifecycle suites | **Fully implemented** | Linked shifts validated in IST. |
+| `POST` | `/api/v1/astrologer-panel/sessions/:sessionId/remedies` | `AstrologerPanelController` | `prescribeRemedies` | JWT | ASTROLOGER or ADMIN | prescribeRemediesSchema | PostgreSQL | web/astrologer-panel | Operations and lifecycle suites | **Fully implemented** | Requires matching ownership. Emits after commit. |
+| `GET` | `/api/v1/astrologer-panel/bookings` | `AstrologerPanelController` | `queue` | JWT | ASTROLOGER or ADMIN | astrologerQueueQuerySchema | PostgreSQL | web/astrologer-panel | Operations and lifecycle suites | **Fully implemented** | Search, filters, stable pages and snapshot counts. |
+| `PATCH` | `/api/v1/astrologer-panel/profile` | `AstrologerPanelController` | `profile` | JWT | ASTROLOGER or ADMIN | updateAstrologerProfileSchema | PostgreSQL | web/astrologer-panel | Operations and lifecycle suites | **Fully implemented** | Rate changes affect future contracts. |
+| `PATCH` | `/api/v1/astrologer-panel/bookings/:id/status` | `AstrologerPanelController` | `ConsultationsService` | JWT | ASTROLOGER or ADMIN | astrologerUpdateBookingStatusSchema | PostgreSQL | web/astrologer-panel | Operations and lifecycle suites | **Fully implemented** | Guarded start, settlement or no-show. |
+| `GET` | `/api/v1/astrologer-panel/payouts` | `AstrologerPanelController` | `PayoutsService.list` | JWT | ASTROLOGER or ADMIN | astrologerPayoutQuerySchema | PostgreSQL | web/astrologer-panel | Operations and lifecycle suites | **Fully implemented** | Lifetime earnings and paged history. |
+| `POST` | `/api/v1/astrologer-panel/payouts` | `AstrologerPanelController` | `PayoutsService.request` | JWT | ASTROLOGER or ADMIN | createPayoutRequestSchema | PostgreSQL | web/astrologer-panel | Operations and lifecycle suites | **Fully implemented** | Idempotent net reservation under lock. |
 
 ---
 
-### 2.11 Admin Portal (`12` Endpoints)
+### 2.11 Admin Portal (`14` Endpoints)
 
-Controllers `AdminController` and `AdminReviewsController` enforce the ADMIN role.
+Controllers `AdminController`, `AdminReviewsController` and `AdminPayoutsController` enforce the ADMIN role.
 
 | Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -193,6 +198,8 @@ Controllers `AdminController` and `AdminReviewsController` enforce the ADMIN rol
 | `PATCH` | `/api/v1/admin/services/:id/toggle` | `admin.module.ts` (`toggleService`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | None | `Service`, `AdminAuditLog` | `admin/services/page.tsx` | None | **Partially implemented** | **Cache + UI Bug**: does not invalidate Redis `services:list:*`; admin portal refreshes via public `GET /services`, hiding deactivated services; audit log omits `ipAddress`. |
 | `GET` | `/api/v1/admin/reviews` | `AdminReviewsController` | `ReviewsService.listAdmin` | JWT | ADMIN | `adminReviewsQuerySchema` | Review, user, booking, session | Admin reviews | HTTP, PG, Playwright | **Fully implemented** | Includes flagged and hidden feedback and queue-wide statistics. |
 | `PATCH` | `/api/v1/admin/reviews/:id/moderation` | `AdminReviewsController` | `ReviewsService.moderate` | JWT | ADMIN | `moderateReviewSchema` | Review, booking, astrologer, audit log | Admin reviews | HTTP, PG, Playwright | **Fully implemented** | Transactional decisions, stale version conflicts and profile rating updates. |
+| `GET` | `/api/v1/admin/payouts` | `AdminPayoutsController` | `PayoutsService.list` | JWT | ADMIN | adminPayoutsQuerySchema | PostgreSQL | admin/payouts | Operations and lifecycle suites | **Fully implemented** | Paged settlement queue. |
+| `PATCH` | `/api/v1/admin/payouts/:id` | `AdminPayoutsController` | `PayoutsService.decide` | JWT | ADMIN | updatePayoutStatusSchema | PostgreSQL | admin/payouts | Operations and lifecycle suites | **Fully implemented** | Record verified manual transfer or release reservation with reason. |
 | `GET` | `/api/v1/admin/tickets` | `admin.module.ts` (`listTickets`) | `support.service.ts` (`listAdminTickets`) | `JwtAuthGuard` | `@Roles(ADMIN)` | `adminTicketFilterSchema` | `SupportTicket`, `User` | `admin/tickets/page.tsx` | `support-tickets.spec.ts`, `support-tickets.pg.spec.ts` | **Fully implemented** | Paginated descending list with `status`, `category`, and multi-field `search`. |
 | `PATCH` | `/api/v1/admin/tickets/:id` | `admin.module.ts` (`updateTicket`) | `support.service.ts` (`updateAdminTicket`) | `JwtAuthGuard` | `@Roles(ADMIN)` | `updateSupportTicketSchema` | `SupportTicket` (CAS), `AdminAuditLog`, `Notification` | `admin/tickets/page.tsx` | `support-tickets.spec.ts`, `support-tickets.pg.spec.ts` | **Fully implemented** *(Email/SMS deferred)* | Enforces workflow transitions, reply required on resolve, `409` concurrency lock, atomic audit log & in-app `Notification`. |
 
@@ -225,7 +232,7 @@ Namespace: `/consultations` | Handshake Auth: JWT verified from `handshake.auth.
 
 ---
 
-## 4. Remaining Missing REST Endpoints (`31` Endpoints)
+## 4. Remaining Missing REST Endpoints (`24` Endpoints)
 
 Implemented additions are crossed out below and listed in section 2.
 
@@ -244,11 +251,11 @@ Implemented additions are crossed out below and listed in section 2.
 13. `GET /api/v1/astrology/dossiers` — List authenticated user's Dossier orders.
 14. ~~`POST /api/v1/consultations/:id/pause`~~ *(Implemented in Phase 2B.3 — see Section 2.7).*
 15. ~~`POST /api/v1/consultations/:id/resume`~~ *(Implemented in Phase 2B.3 — see Section 2.7).*
-16. `GET /api/v1/astrologer-panel/bookings` — Paginated & filtered Acharya bookings queue.
-17. `PATCH /api/v1/astrologer-panel/profile` — Update Acharya profile & per-minute tariffs.
-18. `PATCH /api/v1/astrologer-panel/bookings/:id/status` — Mark booking completed / no-show / in-progress.
-19. `GET /api/v1/astrologer-panel/payouts` — List Acharya settlement payout requests & withdrawable balance (`AstrologerPayout` added locally in Phase 2A.1 schema).
-20. `POST /api/v1/astrologer-panel/payouts` — Submit settlement payout request.
+16. ~~`GET /api/v1/astrologer-panel/bookings`~~ (Implemented in Phase 2C.3.)
+17. ~~`PATCH /api/v1/astrologer-panel/profile`~~ (Implemented in Phase 2C.3.)
+18. ~~`PATCH /api/v1/astrologer-panel/bookings/:id/status`~~ (Implemented in Phase 2C.3.)
+19. ~~`GET /api/v1/astrologer-panel/payouts`~~ (Implemented in Phase 2C.3.)
+20. ~~`POST /api/v1/astrologer-panel/payouts`~~ (Implemented in Phase 2C.3.)
 21. `PATCH /api/v1/admin/customers/:id/status` — Suspend / activate customer account + revoke active sessions.
 22. `PATCH /api/v1/admin/astrologers/:id` — Governance override of astrologer presence, verification status, bio, rates.
 23. `GET /api/v1/admin/services` — List all catalog services including inactive (`isActive: false`).
@@ -267,7 +274,7 @@ Implemented additions are crossed out below and listed in section 2.
 36. `GET /api/v1/admin/settings` — Fetch global `PlatformSetting` configuration (`PlatformSetting` added locally in Phase 2A.1 schema).
 37. `PATCH /api/v1/admin/settings` — Update global `PlatformSetting` configuration.
 38. `GET /api/v1/admin/reports/export` — Export financial reconciliation CSV report.
-39. `GET /api/v1/admin/payouts` — List Acharya payout requests for settlement approval.
-40. `PATCH /api/v1/admin/payouts/:id` — Approve / mark settled / reject Acharya payout request.
+39. ~~`GET /api/v1/admin/payouts`~~ (Implemented in Phase 2C.3.)
+40. ~~`PATCH /api/v1/admin/payouts/:id`~~ (Implemented in Phase 2C.3.)
 41. `GET /api/v1/admin/pooja-orders` — List customer Pooja Sankalp orders for Kashi operations.
 42. `PATCH /api/v1/admin/pooja-orders/:id` — Update Pooja livestream URL, status, and Prasad courier tracking.
