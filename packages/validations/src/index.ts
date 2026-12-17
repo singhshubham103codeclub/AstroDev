@@ -317,6 +317,7 @@ export const createBookingSchema = z
   });
 
 export const bookingFilterSchema = paginationSchema.extend({
+  reviewEligible: queryBooleanSchema.optional(),
   status: z.nativeEnum(BookingStatus).optional(),
   search: z.string().trim().min(1).max(100).optional(),
 });
@@ -434,7 +435,7 @@ export const tarotOrderSchema = z
 
 export const createReviewSchema = z
   .object({
-    bookingId: bookingIdentifierSchema.optional(),
+    bookingId: bookingIdentifierSchema,
     rating: z.number().finite().int().min(1).max(5),
     topic: z.string().trim().min(2).max(60),
     comment: z.string().trim().min(10, 'Please write at least 10 characters').max(1000),
@@ -442,6 +443,7 @@ export const createReviewSchema = z
   .strict();
 
 export const publicReviewsQuerySchema = paginationSchema.extend({
+  astrologerId: resourceIdSchema.optional(),
   limit: queryIntSchema(1, 100, 'Limit').default(12),
   rating: queryIntSchema(1, 5, 'Rating').optional(),
   topic: z.string().trim().min(1).max(60).optional(),
@@ -753,6 +755,7 @@ export const adminReviewsQuerySchema = paginationSchema.extend({
 export const moderateReviewSchema = z
   .object({
     moderationStatus: z.nativeEnum(ReviewModerationStatus),
+    expectedModeratedAt: z.string().datetime().nullable().optional(),
     reason: z.string().trim().min(3).max(300).optional(),
   })
   .strict();

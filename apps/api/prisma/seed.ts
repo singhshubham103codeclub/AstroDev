@@ -103,7 +103,6 @@ async function main() {
       chatRatePaisePerMin: 2100, // ₹21/min
       audioRatePaisePerMin: 3100, // ₹31/min
       videoRatePaisePerMin: 4100, // ₹41/min
-      ratingAvg: 4.9,
       totalConsultations: 12480,
       isOnline: true,
     },
@@ -148,7 +147,6 @@ async function main() {
   });
 
   const allowDemoSeeker = !isProd || process.env.ALLOW_DEMO_SEED === 'true';
-  let seekerId: string | null = null;
 
   if (allowDemoSeeker) {
     const seeker = await prisma.user.upsert({
@@ -165,7 +163,6 @@ async function main() {
         wallet: { create: { balancePaise: 49900 } },
       },
     });
-    seekerId = seeker.id;
 
     const seekerWallet = await prisma.wallet.findUnique({ where: { userId: seeker.id } });
     if (seekerWallet) {
@@ -318,36 +315,7 @@ async function main() {
     },
   });
 
-  // 7. Seed Verified Reviews (only when demo seeker is enabled)
-  if (seekerId) {
-    const reviewCount = await prisma.review.count();
-    if (reviewCount === 0) {
-      await prisma.review.createMany({
-        data: [
-          {
-            userId: seekerId,
-            rating: 5,
-            topic: 'Career & Finance',
-            comment:
-              'Acharya Dev Sharma identified my Saturn Antardasha transition to the exact week and gave practical remedies without pushing expensive stones.',
-            isVerified: true,
-            isPublished: true,
-          },
-          {
-            userId: seekerId,
-            rating: 5,
-            topic: 'Kundli Matching',
-            comment:
-              'Very calm, transparent explanation of Bhakoot and Nadi points during our pre-marriage consultation.',
-            isVerified: true,
-            isPublished: true,
-          },
-        ],
-      });
-    }
-  }
-
-  // 8. Seed Default Platform Governance Settings
+  // 7. Seed Default Platform Governance Settings
   await prisma.platformSetting.upsert({
     where: { id: 'global' },
     update: {},
@@ -362,7 +330,7 @@ async function main() {
     },
   });
 
-  // 9. Seed Default Wallet Promo Codes
+  // 8. Seed Default Wallet Promo Codes
   const promos = [
     {
       code: 'WELCOME100',

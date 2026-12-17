@@ -38,6 +38,8 @@ import {
   PAYMENT_GATEWAY_PROVIDER,
   PaymentGatewayProvider,
 } from '../../integrations/interfaces/providers.interface';
+import { ReviewsModule } from '../reviews/reviews.module';
+import { AdminReviewsController } from './admin-reviews.controller';
 import { SupportModule } from '../support/support.module';
 import { SupportService } from '../support/support.service';
 
@@ -633,7 +635,7 @@ export class AdminController {
 }
 
 @Module({
-  imports: [SupportModule],
-  controllers: [AdminController],
+  imports: [SupportModule, ReviewsModule],
+  controllers: [AdminController, AdminReviewsController],
 })
 export class AdminModule {}

@@ -6,10 +6,10 @@
 
 ## 1. Project Status
 
-- **Last Verified Date**: `2026-12-15`
-- **Baseline `origin/main` SHA**: [`ce09d4c`](../.git/refs/heads/main)
-- **Active Feature Branch**: `feat/phase-2c1-support-tickets` (branched from `main` at `ce09d4c`)
-- **Current Development Phase**: **Phase 2C.1** (Production Customer Support Ticket System — `IN_PROGRESS` locally; awaiting live PostgreSQL 16 CI verification on PR)
+- **Last verified** 2026-12-17
+- **Baseline** [`f686e80`](https://github.com/singhshubham103codeclub/AstroDev/commit/f686e80eb8da9c794d468b0fcbfcae985df06714)
+- **Branch** `feat/phase-2c2-reviews-moderation`
+- **Phase 2C.2** — Reviews, moderation and rating analytics implemented. PR verification pending.
 - **Completed Milestones**:
   - `Phase 0` — Project requirements and design (`COMPLETED`)
   - `Phase 1` — Architecture, monorepo and frontend (`COMPLETED`)
@@ -20,9 +20,9 @@
   - `Phase 2B.1` — Booking ownership, availability validation, and double-booking protection (`COMPLETED` — verified in GitHub Actions CI run [`49487716184`](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49487716184) including live PostgreSQL 16 + Redis 7 `test:db` `13/13`, merged into `main` `d41f18d`)
   - `Phase 2B.2` — Wallet, payments, refunds, and financial safety (`COMPLETED` — merged into `main` PR `#6` `656b1d5`; live Razorpay merchant keys pending external credentials)
   - `Phase 2B.3` — Consultation lifecycle, billing, and WebSocket reliability (`COMPLETED` — merged into `main` PR [`#7`](https://github.com/singhshubham103codeclub/AstroDev/pull/7) at `ce09d4c` with CI green; live A/V WebRTC SDK pending external RTC credentials)
-- **In-Progress / Partially Implemented Milestones**:
-  - `Phase 2C.1` (`IN_PROGRESS` — `SupportModule`, `POST/GET /support/tickets`, `GET/PATCH /admin/tickets`, `/help` + `/tickets` real API wiring, offline `170/170` tests, Stitch `30/30` + `build:stitch`, and Playwright `3/3` complete; pending PR CI live PostgreSQL `test:db`; email/SMS ticket notifications await configured transports)
-  - `Phase 2C` (`2C.2+`) & `Phase 2D` (`PARTIALLY_IMPLEMENTED` — `33` missing REST routes remaining)
+  - Phase 2C.1 merged in [PR #8](https://github.com/singhshubham103codeclub/AstroDev/pull/8) at `f686e80`. [Main CI 49618099175](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49618099175) passed.
+- **In-progress milestones**
+  - Phase 2C.3 and later phases have 31 remaining REST additions.
 - **Not Started Milestones**:
   - `Final Phase` — Production readiness and deployment (`NOT_STARTED`)
 
@@ -44,9 +44,10 @@ Status definitions: `COMPLETED` | `IN_PROGRESS` | `PARTIALLY_IMPLEMENTED` | `NOT
 | **Phase 2B.1** | Services, availability and bookings | `COMPLETED` | Implemented [`AvailabilityService`](../apps/api/src/modules/services/availability.service.ts) (IST weekday resolution, disabled-day `slots: []`, multi-shift sorting & overlap rejection, interval overlap slot checks, Zod slot-query/rule validation), `birthProfileId` ownership check (`403`/`404`), `astrologer.isOnline` instant-booking enforcement, recursive Prisma `P2002` + PostgreSQL SQLSTATE `23P01` (`booking_slots_no_overlap_excl`) -> `409 SLOT_ALREADY_BOOKED` translation across `createBooking` & `rescheduleBooking`, persisted `Booking.holdPaise` + `WalletTransactionType.BOOKING_RELEASE`, IST booking date handling in `book/page.tsx` & `dashboard/page.tsx` (`booking-time.ts`), and offline + live PG suites. Verified green in GitHub Actions CI run [`49487716184`](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49487716184) (`13/13` live PG/Redis `test:db` including `booking-safety.pg.spec.ts` `3/3`; existing endpoints hardened, `0 / 42` new REST). |
 | **Phase 2B.2** | Wallet, payments and financial safety | `COMPLETED` | Implemented DB-driven `PlatformSetting.minRechargeInr` + `PromoCode` policy validation (`Payment.promoCode` via `20261215150000_payment_promo_code`), `GET`/`PUT /wallet/auto-recharge` (`PREFERENCE_ONLY_UNCONFIGURED`), server-filtered `/wallet/transactions`, authoritative Razorpay `GET /v1/payments/:id` capture verification, native Razorpay webhooks (`payment.captured`, `payment.failed`, `refund.*`), `RefundTarget.WALLET` & `SOURCE_GATEWAY` refund flows + `GET /admin/refunds`, `PoojaOrder.idempotencyKey` + `navagraha-shanti-pooja` price alignment (`310000`), Razorpay Checkout JS SDK in `wallet/page.tsx`, and live `/admin/refunds` console (`59` REST total / `39` missing remaining). Merged into `main` PR `#6` (`656b1d5`); live Razorpay merchant keys still pending external credentials. |
 | **Phase 2B.3** | Consultation lifecycle and WebSockets | `COMPLETED` | Implemented canonical `ConsultationSession.id` room resolution, atomic `POST /consultations/:id/pause` & `/resume`, additive `20261215180000_consultation_billing_idempotency` migration, pause-excluding settlement using persisted `Booking.holdPaise` & single-increment `Astrologer.totalConsultations`, `300s` free-trial enforcement (`paidContinuationAuthorizedAt`), Redis-locked `ConsultationBillingTickerService` (`session:tick`, low-balance/trial-limit auto-end, single `session:end`), unified REST/WS chat + `clientMessageId` dedup + `REMEDY` RBAC, `resolveAstrologer(userId, role)` & remedies ownership (`61` REST total / `37` missing remaining, `6/6` core WS events). Merged into `main` PR [`#7`](https://github.com/singhshubham103codeclub/AstroDev/pull/7) (`ce09d4c`) with CI green; live A/V WebRTC client SDK pending external credentials. |
-| **Phase 2C.1** | Production customer support tickets | `IN_PROGRESS` | Implemented [`SupportModule`](../apps/api/src/modules/support/support.module.ts), authenticated customer `POST /support/tickets` & `GET /support/tickets` (sanitized text, collision-resistant `TKT-...` code, strict booking/order `403`/`404` ownership, cross-customer isolation), admin `GET /admin/tickets` & `PATCH /admin/tickets/:id` (workflow transitions, reply required on `RESOLVED`, conditional `409` concurrency CAS, `AdminAuditLog` + in-app `Notification`, idempotent retry), customer `/help` & admin `/tickets` real PostgreSQL integration (`65` REST total / `33` missing remaining). Offline `170/170`, Stitch `30/30` + `build:stitch`, and E2E `3/3` pass; live PG `support-tickets.pg.spec.ts` queued on PR CI; external email/SMS alerts await provider config. |
-| **Phase 2C** (`2C.2+`) | Reviews, Astrologer Panel, Admin & workers | `PARTIALLY_IMPLEMENTED` | Remaining Phase 2C scope: `reviews` (`GET /admin/reviews`, moderation, histogram/filters), `astrologer-panel` (queue/profile/mark-done/payouts), remaining Admin routes (`settings`, `platform/config`, `customers/:id/status`, `astrologers/:id`, `services`, `consultations/*`, `wallets/*`, `broadcasts`, `audit-logs`, `reports/export`, `payouts/*`, `pooja-orders/*`), astrology dossier/history routes, and real `apps/worker` / S3 / SMTP / RTC SDK transports (`33` missing REST remaining). |
-| **Phase 2D** | Frontend-backend integration | `PARTIALLY_IMPLEMENTED` | Customer auth, bookings, wallet passbook, kundli, matching, love calc, reviews, and live chat connect to APIs (with offline fallbacks); `tarot`, `pooja`, `help`, `wallet` auto-recharge, `astrologer-panel` profile/mark-done/payouts, and 10+ `apps/admin` pages still persist to `localStorage` adapters; missing 401 silent `/auth/refresh`, `credentials: 'include'` in `admin-api.ts`, Razorpay Checkout, and LiveKit SDK. |
+| **Phase 2C.1** | Production customer support tickets | `COMPLETED` | Phase 2C.1 merged in [PR #8](https://github.com/singhshubham103codeclub/AstroDev/pull/8) at `f686e80`. [Main CI 49618099175](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49618099175) passed. External email and SMS delivery still require configured providers. |
+| **Phase 2C.2** | Production reviews and moderation | `IMPLEMENTED` | Local checks passed. PR verification pending. |
+| **Phase 2C.3+** | Astrologer and admin workflows | `PARTIALLY_IMPLEMENTED` | 31 REST additions remain, including profile, queue, earnings and payout requests. |
+| **Phase 2D** | Frontend-backend integration | `PARTIALLY_IMPLEMENTED` | Reviews and support tickets now use the live API. Unrelated admin, astrologer and external-provider workflows remain. |
 | **Final Phase** | Production readiness and deployment | `NOT_STARTED` | `infrastructure/docker/Dockerfile.*` and `.github/workflows/ci.yml` exist; production deployment guide, reverse-proxy/TLS manifests, live external provider verification, Redis horizontal adapters (`@socket.io/redis-adapter`, Redis throttler), and full-stack live E2E remain unstarted. |
 
 ---
@@ -166,7 +167,9 @@ Status definitions: `COMPLETED` | `IN_PROGRESS` | `PARTIALLY_IMPLEMENTED` | `NOT
 - **REST & WS Delta**: Added **2** planned REST endpoints (`POST /consultations/:id/pause`, `POST /consultations/:id/resume`) bringing total REST routes from `59` to **`61`** (`37 / 42` missing remaining) and completed **`6 / 6`** core WebSocket events (`session:tick`, `session:end`, plus `session:authorize_paid` & `session:remedies`).
 - **Tests & Merge Evidence**: Offline `164/164` tests (`consultations-lifecycle.spec.ts` `5/5`, `consultation-helpers.test.ts` `4/4`), `typecheck`, `lint`, `build`, Stitch `27/27`, Playwright `3/3`, and PR [`#7`](https://github.com/singhshubham103codeclub/AstroDev/pull/7) CI all passed cleanly and merged into `main` at `ce09d4c`.
 
-### Phase 2C.1 — Production Customer Support Ticket System (`IN_PROGRESS` — Awaiting PR CI `test:db`)
+### Phase 2C.1 — Production Customer Support Ticket System (`COMPLETED`)
+
+Phase 2C.1 merged in [PR #8](https://github.com/singhshubham103codeclub/AstroDev/pull/8) at `f686e80`. [Main CI 49618099175](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49618099175) passed.
 - **Implemented Functionality**:
   - **Support Module & Customer APIs (`apps/api/src/modules/support/`)**: Implemented `POST /api/v1/support/tickets` (`@Throttle` `10/10m`, `createSupportTicketSchema`) and `GET /api/v1/support/tickets` (`supportTicketQuerySchema`, descending pagination) requiring authenticated customer JWTs (`401` on unauthenticated calls), deriving `userId` exclusively from `user.sub`, stripping HTML/script blocks cleanly, generating collision-resistant `TKT-YYYY-XXXXXXXX` codes with `P2002` retry, and enforcing strict `Booking` / `PoojaOrder` reference ownership (`403` foreign, `404` unknown). Omitted internal `resolvedBy` actor IDs from customer responses.
   - **Admin Support Desk APIs (`AdminController` + `SupportService`)**: Added `@Roles(UserRole.ADMIN)` `GET /api/v1/admin/tickets` (`adminTicketFilterSchema`: `status`, `category`, `search`, descending `createdAt` pagination) and `PATCH /api/v1/admin/tickets/:id` (`updateSupportTicketSchema`), enforcing `OPEN -> IN_PROGRESS -> RESOLVED` transitions (plus direct `OPEN -> RESOLVED`), requiring a meaningful `adminReply` on resolution, persisting `AdminAuditLog` (`beforeJson`/`afterJson`/`ipAddress`) and an in-app `Notification` atomically inside `$transaction`, guarding simultaneous updates via conditional `(status, updatedAt)` CAS (`409 TICKET_UPDATE_CONFLICT`), and handling identical retries idempotently without duplicate logs or notifications. *(Note: Email/SMS ticket reply delivery remains deferred until external SMTP/MSG91 transports are configured.)*
@@ -176,14 +179,22 @@ Status definitions: `COMPLETED` | `IN_PROGRESS` | `PARTIALLY_IMPLEMENTED` | `NOT
   - `bun run db:generate`: Prisma Client `v6.19.3` generated cleanly.
   - `bun run typecheck`: **8/8** workspace tasks passed.
   - `bun run lint`: **8/8** workspace tasks passed (`0` errors; 4 pre-existing Next.js font warnings).
-  - `bun run test` (`SKIP_DB_CONNECT=true SKIP_REDIS_CONNECT=true`): **170/170** tests passed across `19` files (`@astrodev/api` `48/48` across `9` files including [`support-tickets.spec.ts`](../apps/api/src/support-tickets.spec.ts) `3/3`; `@astrodev/utils` `11/11`; `@astrodev/validations` `96/96`; `@astrodev/web` `15/15` including [`support-helpers.test.ts`](../apps/web/src/lib/support-helpers.test.ts) `3/3`). *(Live PostgreSQL 16 ownership, concurrency & audit suite in [`support-tickets.pg.spec.ts`](../apps/api/src/support-tickets.pg.spec.ts) runs in PR CI `test:db`.)*
+  - `bun run test` (`SKIP_DB_CONNECT=true SKIP_REDIS_CONNECT=true`): **170/170** tests passed across `19` files (`@astrodev/api` `48/48` across `9` files including [`support-tickets.spec.ts`](../apps/api/src/support-tickets.spec.ts) `3/3`; `@astrodev/utils` `11/11`; `@astrodev/validations` `96/96`; `@astrodev/web` `15/15` including [`support-helpers.test.ts`](../apps/web/src/lib/support-helpers.test.ts) `3/3`).
   - `bun run build`: **4/4** app builds succeeded.
   - `bun run test:stitch` (**30/30**: `19/19` web + `11/11` utils) & `bun run build:stitch`: passed cleanly without modifying visual Stitch design.
   - `bun run test:e2e`: **3/3** Playwright smoke tests passed (`23.8s`).
 
 ---
 
-## 4. Next Recommended Implementation Task
+### Phase 2C.2 — Production reviews, moderation and rating analytics
 
-**Phase 2C.2 — Reviews Moderation, Rating Histogram and Public Review Filtering**:
-- Implement `GET /api/v1/admin/reviews` & `PATCH /api/v1/admin/reviews/:id/moderation`, enforce `bookingId` ownership/completion/uniqueness on `POST /reviews`, recalculate `Astrologer.ratingAvg`, add server-side filtering & rating histogram on `GET /reviews`, and connect `/reviews` and `/admin/reviews`.
+- Customer submission requires an owned, completed booking and matching completed session with positive duration. Each booking allows one review. New feedback awaits approval in `FLAGGED` and remains unpublished. Ratings of one or two stars create administrator alerts without initiating financial actions.
+- Public data includes filtered pages and whole-scope rating statistics. Legacy feedback without evidence remains unverified. The profile average uses only verified, visible and published consultations. Migration `20261217090000_review_ratings` backfills this average and uses zero for an unrated profile.
+- Admin decisions update publication, moderator, timestamp, profile rating and audit history atomically. Identical retries are safe. A stale conflicting version returns 409.
+- The customer reviews page, consultation completion form, homepage, profile and admin moderation queue consume live data. The preview overlay stays separate.
+- The controller inventory adds `GET /api/v1/admin/reviews` and `PATCH /api/v1/admin/reviews/:id/moderation`. There are now 67 REST routes (11 of 42 additions implemented) and six WebSocket events.
+- Local verification passed Prisma generation, typecheck, lint, 174 offline tests, 25 live PostgreSQL and Redis tests, four production builds, seven Playwright tests and 30 Stitch tests plus preview build.
+
+## 4. Next recommended implementation
+
+**Phase 2C.3 — Astrologer Profile Management, Booking Queue, Earnings and Payout Requests.**

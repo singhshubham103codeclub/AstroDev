@@ -3,10 +3,10 @@
  * payment processing, provider delivery, or a production database.
  * Do not use real personal or payment data here.
  */
-import { UserRole, type AuthUserSummary, type ApiPaginationMeta } from '@astrodev/types';
+import { UserRole, type AuthUserSummary, type ApiPaginationMeta, type PublicReviewSummary } from '@astrodev/types';
 import { calculateJanamKundli } from '@astrodev/utils';
 import { ApiClientError } from './api';
-import { FALLBACK_ASTROLOGER, FALLBACK_SERVICES, FALLBACK_REVIEWS } from '@/services/astrology.service';
+import { FALLBACK_ASTROLOGER, FALLBACK_SERVICES } from '@/services/astrology.service';
 
 // This flag is enabled only by the private static Sites build.
 export const IS_PREVIEW = process.env.NEXT_PUBLIC_ASTRODEV_PREVIEW === '1';
@@ -48,7 +48,7 @@ function paginate(rows:Row[],q:URLSearchParams) {
   const page=Math.max(1,Number(q.get('page')||1)),limit=Math.max(1,Math.min(100,Number(q.get('limit')||15)));
   return {data:rows.slice((page-1)*limit,page*limit),meta:{page,limit,total:rows.length,totalPages:Math.max(1,Math.ceil(rows.length/limit))}};
 }
-export async function previewRequest(path:string,options:RequestInit & {token?:string|null}):Promise<{data:unknown;meta?:ApiPaginationMeta}>{
+export async function previewRequest(path:string,options:RequestInit & {token?:string|null}):Promise<{data:unknown;meta?:ApiPaginationMeta & {summary?:PublicReviewSummary}}>{
   if(typeof window==='undefined') fail('Preview is available in the browser only.',503);
   const [pathname,search='']=path.split('?');
   const q=new URLSearchParams(search);
@@ -85,10 +85,16 @@ export async function previewRequest(path:string,options:RequestInit & {token?:s
     })});
   }
   if(pathname==='/reviews'){
-    if(method==='GET') return paginate([...s.reviews,...FALLBACK_REVIEWS],q);
+    if(method==='GET') {
+      // This isolated preview has no moderation service. Submitted feedback stays private.
+      const page = paginate([],q);
+      const summary = {totalCount:0, verifiedCount:0, averageRating:null,
+        ratingHistogram:[5,4,3,2,1].map(stars=>({stars,count:0,percentage:0}))};
+      return {...page,meta:{...page.meta,summary}};
+    }
     const u=auth();
     if(s.reviews.some(x=>x.bookingId&&x.bookingId===b.bookingId)) fail('A review has already been saved for this session.');
-    const r={id:id('review'),...b,isVerified:false,createdAt:now(),user:{fullName:u.fullName}};
+    const r={id:id('review'),...b,isVerified:false,isPublished:false,moderationStatus:'FLAGGED',createdAt:now(),user:{fullName:u.fullName}};
     s.reviews.unshift(r); return out(r);
   }
   // Existing deterministic services use their original local calculation fallbacks.

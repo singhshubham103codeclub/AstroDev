@@ -735,7 +735,7 @@ describe('@astrodev/validations shared Zod schemas', () => {
           topic: 'Career Guidance',
           comment: 'Very clear and compassionate guidance from Acharya ji.',
         }).success,
-      ).toBe(true);
+      ).toBe(false);
       expect(
         createReviewSchema.safeParse({
           bookingId: 'bk_1234',
@@ -1321,7 +1321,7 @@ describe('@astrodev/validations shared Zod schemas', () => {
       [
         'createReviewSchema',
         createReviewSchema,
-        { rating: 5, topic: 'Career', comment: 'Helpful and accurate Vedic guidance.' },
+        { bookingId: 'bk_1234', rating: 5, topic: 'Career', comment: 'Helpful and accurate Vedic guidance.' },
       ],
       ['updateAstrologerProfileSchema', updateAstrologerProfileSchema, { experienceYears: 18 }],
       ['updateAstrologerStatusSchema', updateAstrologerStatusSchema, { isOnline: true }],

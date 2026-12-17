@@ -4,6 +4,12 @@ import {
   ServiceCategory,
   UserRole,
   type AdminRefundsFilterQuery,
+  type AdminReviewItem,
+  type AdminReviewsFilterQuery,
+  type AdminReviewSummaryStats,
+  type AdminReviewListResponse,
+  type AdminModerateReviewRequest,
+  type ReviewPageMeta,
   type AdminSupportTicketItem,
   type AdminTicketFilterQuery,
   type AdminUpdateSupportTicketRequest,
@@ -160,17 +166,6 @@ export interface AdminAstrologerItem {
   verifiedStatus: 'VERIFIED' | 'REVIEW';
 }
 
-export interface AdminReviewItem {
-  id: string;
-  rating: number;
-  topic: string;
-  comment: string;
-  isVerified: boolean;
-  moderationStatus: 'VISIBLE' | 'HIDDEN' | 'FLAGGED';
-  createdAt: string;
-  user?: { fullName: string };
-}
-
 export interface AdminSupportTicket {
   id: string;
   fullName: string;
@@ -258,6 +253,26 @@ export async function fetchAdminRefunds(
     items: res.data,
     meta: res.meta ?? { page: query.page ?? 1, limit: query.limit ?? 20, total: res.data.length, totalPages: 1 },
   };
+}
+
+export async function fetchAdminReviews(
+  token: string, query: AdminReviewsFilterQuery,
+): Promise<AdminReviewListResponse> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined) params.set(key, String(value));
+  }
+  const { data, meta } = await adminRequestWithMeta<AdminReviewItem[], ReviewPageMeta<AdminReviewSummaryStats>>(
+    `/admin/reviews?${params}`, token, { cache: 'no-store' },
+  );
+  if (!meta?.summary) throw new Error('Review statistics are unavailable.');
+  return { items: data, meta, summary: meta.summary };
+}
+
+export function moderateAdminReview(token: string, id: string, input: AdminModerateReviewRequest) {
+  return adminRequest<AdminReviewItem>(`/admin/reviews/${id}/moderation`, token, {
+    method: 'PATCH', body: JSON.stringify(input),
+  });
 }
 
 export async function fetchAdminTickets(
@@ -509,44 +524,11 @@ export const SEED_ASTROLOGER: AdminAstrologerItem = {
   chatRatePaisePerMin: 2100,
   audioRatePaisePerMin: 3100,
   videoRatePaisePerMin: 4100,
-  ratingAvg: 4.9,
+  ratingAvg: 0,
   totalConsultations: 12480,
   isOnline: true,
   verifiedStatus: 'VERIFIED',
 };
-
-export const SEED_REVIEWS: AdminReviewItem[] = [
-  {
-    id: 'rev-1',
-    rating: 5,
-    topic: 'Career & Finance',
-    comment: 'Acharya Dev Sharma pinpointed my Saturn antardasha shift down to the week. Deeply reassuring.',
-    isVerified: true,
-    moderationStatus: 'VISIBLE',
-    createdAt: '2026-10-12T09:30:00.000Z',
-    user: { fullName: 'Vikramaditya Rao' },
-  },
-  {
-    id: 'rev-2',
-    rating: 5,
-    topic: 'Kundli Matching',
-    comment: 'Explained Nadi Dosha cancellation nuances clearly instead of creating fear. Grateful!',
-    isVerified: true,
-    moderationStatus: 'VISIBLE',
-    createdAt: '2026-10-08T15:12:00.000Z',
-    user: { fullName: 'Priya Iyer' },
-  },
-  {
-    id: 'rev-3',
-    rating: 4,
-    topic: 'Vedic Pooja & Remedies',
-    comment: 'Kashi Rudrabhishek Sankalp stream was punctual and serene.',
-    isVerified: true,
-    moderationStatus: 'VISIBLE',
-    createdAt: '2026-09-29T07:45:00.000Z',
-    user: { fullName: 'S. Kulkarni' },
-  },
-];
 
 export const SEED_TICKETS: AdminSupportTicket[] = [
   {

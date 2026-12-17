@@ -1,8 +1,8 @@
 # AstroDev — Proposed & Remediation API Contracts
 
-> **Last Verified**: `2026-12-15` | **Base URL**: `/api/v1` | **WebSocket Namespace**: `/consultations`
+> **Last Verified**: `2026-12-17` | **Base URL**: `/api/v1` | **WebSocket Namespace**: `/consultations`
 > All endpoints must conform to `ResponseEnvelopeInterceptor` (`{ success: true, data, meta?, timestamp }`) and `GlobalExceptionFilter` (`{ success: false, error: { code, message, details? }, timestamp }`), validated via `ZodValidationPipe` with shared schemas in `packages/validations` and shared interfaces/enums in `packages/types`.
-> **Synchronization Summary (`2026-12-15`)**: **`9 / 42`** new operational REST contracts and **`2 / 2`** new WS events are implemented (**`65`** total REST endpoints across `12` NestJS modules, **`33`** missing remaining). Phase 2A.1–2B.3 are complete (`ce09d4c`) and **Phase 2C.1** (`SupportModule` + Admin ticket endpoints) is implemented locally (`IN_PROGRESS` pending live PG CI; email/SMS ticket alerts await configured providers). Live A/V RTC SDK & remaining Phase 2C.2+ routes remain scheduled.
+> **Phase 2C.2** — Phase 2C.1 merged in [PR #8](https://github.com/singhshubham103codeclub/AstroDev/pull/8) at `f686e80`. [Main CI 49618099175](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49618099175) passed. Controllers expose 67 REST endpoints across 12 modules, including 11 of the 42 additions. 31 remain planned. All six WebSocket events remain active.
 
 ---
 
@@ -35,7 +35,7 @@
 
 ### Rate-Limiting Implementation
 - **Implemented (`Phase 2A.3`)**: Global `120 req / 60s` backed by **`RedisThrottlerStorage`** (atomic Lua `EVAL`) + `AppThrottlerGuard` (trusted IP + normalized identifier/refresh digest tracking) with tightened `@Throttle` overrides on `otp/request`, `otp/verify`, `login`, `register`, `refresh`, and `logout` (falls back to bounded per-instance memory unless `RATE_LIMIT_FAIL_CLOSED=true`).
-- **Remaining Route Throttles**: Per-route `@Throttle` additions for non-auth endpoints (`/astrology/kundli`, `/support/tickets`, `/reviews`, etc.) remain scoped to Phases 2B–2C as those endpoints are wired.
+- **Remaining Route Throttles**: Per-route `@Throttle` additions for non-auth endpoints (including `/astrology/kundli`) remain scoped to Phases 2B–2C as those endpoints are wired.
 
 ---
 
@@ -45,7 +45,7 @@ For full request/response contracts of the `56` already-implemented REST routes 
 
 ---
 
-## 2. Missing REST API Contracts (42 Endpoints)
+## 2. Planned REST API Contracts (11 implemented, 31 remaining)
 
 ### 2.1 Platform Configuration (`PlatformController`)
 
@@ -557,36 +557,29 @@ For full request/response contracts of the `56` already-implemented REST routes 
 - **Verification**: Offline Supertest + PostgreSQL integration specs in `wallet-payments.spec.ts` and `wallet-payments.pg.spec.ts`.
 
 #### 31. `GET /api/v1/admin/reviews`
-- **Implementation Status**: `NOT_IMPLEMENTED` (`Review.moderationStatus` & `ReviewModerationStatus` enum added locally in Phase 2A.1 `schema.prisma`; admin list endpoint & shared enum export missing).
-- **Business Purpose**: List all seeker reviews across `VISIBLE`, `FLAGGED`, and `HIDDEN` states for `/reviews` moderation (public `/reviews` hides non-published reviews).
-- **Auth & RBAC**: `ADMIN`.
-- **Resource Ownership & Idempotency**: Admin-global read; safe/idempotent `GET`.
-- **Shared TypeScript Types & Zod Validation**: `ReviewModerationStatus` and `AdminReviewListResponse` in `@astrodev/types`; `adminReviewsQuerySchema` in `@astrodev/validations`.
-- **Query Params**: `page?`, `limit?`, `rating?` (`1..5`), `moderationStatus?` (`VISIBLE | FLAGGED | HIDDEN`).
-- **Response (`data` + `meta`)**: `{ summary: { averageRating, totalCount, visibleCount, flaggedOrHiddenCount }, items: Review[], meta }`.
-- **Validation Rules**: `adminReviewsQuerySchema`.
-- **Database Operations**: `prisma.review.findMany` + `aggregate` + `groupBy`.
-- **Transactions / Pagination / Filtering**: Read-only; paginated & filtered.
-- **Rate Limit**: `120 req / 60s`.
-- **Error Codes**: `401`, `403 FORBIDDEN_ROLE`.
-- **Acceptance Criteria**: Hidden reviews remain visible in Admin UI so they can be re-approved.
-- **Required Tests**: Hidden review visibility + summary stats test.
+
+Implemented for `ADMIN`. The shared `adminReviewsQuerySchema` accepts `page`, `limit` (default 20), exact `rating` (1–5) and `moderationStatus` (`VISIBLE`, `FLAGGED`, `HIDDEN`). The newest reviews appear first, with ID as a tie-breaker.
+
+The `data` array includes review and moderation fields, reviewer name and, when linked, booking code, format and status. Contact details, messages, notes and billing data are excluded. Pagination totals reflect the filters. `meta.summary` covers the entire queue and contains `totalCount`, nullable `averageRating`, `visibleCount` (published and visible) and `flaggedOrHiddenCount`. Reads use a consistent PostgreSQL snapshot. The client exposes this as `AdminReviewListResponse`.
 
 #### 32. `PATCH /api/v1/admin/reviews/:id/moderation`
-- **Implementation Status**: `NOT_IMPLEMENTED` (`Review.moderationStatus`, `moderatedBy`, `moderatedAt` added locally in Phase 2A.1 `schema.prisma`; moderation route not implemented).
-- **Business Purpose**: Approve, flag, or hide a review (replaces `astrodev_admin_review_moderation`).
-- **Auth & RBAC**: `ADMIN`.
-- **Resource Ownership & Idempotency**: Admin RBAC; idempotent state update + recalculates `Astrologer.ratingAvg` cleanly.
-- **Shared TypeScript Types & Zod Validation**: `ReviewModerationStatus` and `AdminModerateReviewRequest` in `@astrodev/types`; `moderateReviewSchema` in `@astrodev/validations`.
-- **Request Params & Body (`moderateReviewSchema`)**: Param `id`; Body `{ moderationStatus: 'VISIBLE' | 'FLAGGED' | 'HIDDEN', reason?: string }`.
-- **Validation Rules**: Valid enum; `reason` optional max 300.
-- **Response (`data`)**: Updated `Review`.
-- **Database Operations**: `$transaction`: update `Review.moderationStatus`, `isPublished = (moderationStatus === 'VISIBLE')`, `moderatedBy`, `moderatedAt` -> recalculate `Astrologer.ratingAvg` from `VISIBLE` reviews -> write `AdminAuditLog` (`REVIEW_MODERATED`).
-- **Transactions / Pagination / Filtering**: `$transaction`.
-- **Rate Limit**: `60 req / 60s`.
-- **Error Codes**: `400 VALIDATION_ERROR`, `403 FORBIDDEN_ROLE`, `404 REVIEW_NOT_FOUND`.
-- **Acceptance Criteria**: Hidden reviews disappear immediately from public `GET /reviews` and update aggregate rating.
-- **Required Tests**: Public visibility toggle & `ratingAvg` recalculation test.
+
+Implemented for `ADMIN` with 60 requests per minute. The strict `moderateReviewSchema` accepts `moderationStatus`, optional trimmed `reason` (3–300 characters) and optional `expectedModeratedAt` (UTC ISO timestamp or null). The admin UI always sends the displayed timestamp, including null for an untouched submission.
+
+- Approving sets `VISIBLE` and publishes. Flagging or hiding unpublishes. A first explicit flag records a decision even when a submission already awaits moderation in `FLAGGED`.
+- A row lock serializes changes. Repeating an applied state returns the current review without another audit or timestamp change. Conflicting stale decisions return `409 REVIEW_UPDATE_CONFLICT`. Refresh before resubmission.
+- One transaction saves the reviewer decision, moderator and timestamp, locks the linked astrologer, recalculates the verified public average, and appends `REVIEW_MODERATED` to `AdminAuditLog` with before/after states and reason. Failure rolls back the transaction. The response uses the admin projection.
+- Both admin endpoints enforce validation (400), authentication (401), role checks (403) and throttling (429). A missing moderation target returns `404 REVIEW_NOT_FOUND`.
+
+#### Public reviews and customer eligibility
+
+- `GET /api/v1/bookings?reviewEligible=true` returns an authenticated customer’s paginated, unreviewed consultations as `id`, `bookingCode`, `format` and `endedAt`. Any existing review for that user and booking excludes the booking, including hidden and pending feedback.
+- `POST /api/v1/reviews` requires `CUSTOMER` and allows five attempts per ten minutes. The strict `createReviewSchema` requires canonical `bookingId`, integer `rating` (1–5), trimmed public `topic` (2–60) and `comment` (10–1000). Do not send flags, author, format or astrologer. The server derives them from the authenticated user and booking.
+- The owned, undeleted booking and its matching astrologer session must both be `COMPLETED`, with `endedAt > startedAt`. Free trials qualify. New feedback starts verified, `FLAGGED` and unpublished. A 201 response returns `id`, `moderationStatus` and `isPublished`. Errors include 400 for validation or ineligibility, 401 for guests, 403 for wrong role or owner, 404 for missing bookings, `409 REVIEW_ALREADY_EXISTS` for duplicate submissions and 429 for throttling.
+- The unique insert and one in-app notification per active administrator for 1–2 stars commit together. The queue dispatches after commit. Alerts reference only review ID and rating. They never trigger a refund.
+- Public `GET /api/v1/reviews` uses `publicReviewsQuerySchema` with `page`, `limit` (default 12), exact `rating`, literal case-insensitive `topic` substring, `format` and `sort` (`recent` or `highest`). Only published `VISIBLE` feedback qualifies. Optional `astrologerId` restricts both items and summary to verified consultations with that astrologer.
+- `data` contains only `id`, `rating`, `topic`, `comment`, `format`, effective `isVerified` and `createdAt`. The UI uses anonymous labels. Existing visible feedback without valid consultation evidence remains in platform totals as unverified, regardless of historical verification defaults.
+- `meta` holds filtered pagination. `meta.summary` covers the full public scope before filtering or paging, with `totalCount`, `verifiedCount`, `averageRating` and five `ratingHistogram` buckets (`stars`, `count`, `percentage` rounded to two decimals). Empty summaries have a null average and zero counts and percentages. The non-nullable profile cache uses 0 for unrated.
 
 #### 33. `GET /api/v1/admin/notifications/broadcasts`
 - **Implementation Status**: `NOT_IMPLEMENTED` (`NotificationBroadcast` model added locally in Phase 2A.1 `schema.prisma`; endpoint missing).
@@ -779,6 +772,6 @@ The following existing endpoints remain `PARTIALLY_IMPLEMENTED` or `EXTERNAL_PRO
 | `POST /api/v1/consultations/:id/messages`, `/end`, `/start`, `/pause`, `/resume` | **Phase 2B.3 implemented**: Canonical `session.id` room & lookup (`OR: [{ id }, { bookingId }]`), active-session pause/resume (`pausedAt`, `totalPausedSeconds`), `saveMessage` WS broadcast + `clientMessageId` unique dedup (`@@unique([sessionId, clientMessageId])`) + `REMEDY`/`SYSTEM` role restriction, `endSession` Zod `summaryNote` + atomic settlement (`Astrologer.totalConsultations` +1 once, pause exclusion, 300s free trial + `paidContinuationAuthorizedAt` check, single `session:end` emit). `ConsultationBillingTickerService` uses Redis locks (`tryAcquireLock`) for `session:tick` & low-balance / trial-limit auto-end. *Note*: scheduled start window guard & live RTC A/V client SDK remain separate/P1. | Maintain Redis availability for multi-pod tick coordination; wire WebRTC provider SDK when RTC credentials are configured. | Participant/Admin check + `pauseConsultationSchema`, `resumeConsultationSchema`, `endConsultationSchema`, `postMessageSchema` |
 | `POST /api/v1/astrology/kundli` & `GET /kundli/:id/pdf` | Anonymous `POST /astrology/kundli` inserts permanent orphan `KundliReport` (`userId: null`); `/kundli/:id/pdf` is `@Public()` (IDOR on saved user reports) and generates PDFKit stream inline bypassing `ObjectStorageProvider` and `pdfStorageKey`. | Stop inserting permanent orphan `KundliReport` rows for anonymous preview calculations (or set TTL / return ephemeral signed or client-stateless result unless authenticated); persist PDFs via `ObjectStorageProvider` (`pdfStorageKey`); enforce ownership check on `/kundli/:id/pdf` when `report.userId !== null`. | `30 req / 60s` for PDF/Kundli; `birthDetailsSchema` |
 | `GET /api/v1/astrology/panchang`, `/horoscope`, `/calculators/:slug`, `/tarot`, `/pooja` | (1) `panchang` uses Varanasi coords & skips `PanchangEntry`; (2) `horoscope` fallback static scores/object `transitContext`; (3) `calculators/:slug` ignores `:slug`; (4) `tarot` draws 5 cards; (5) **Phase 2B.2 fixed `POST /pooja`**: persists & enforces `PoojaOrder.idempotencyKey`, rejects param mismatch (`409`), aligns `navagraha-shanti-pooja` fallback price (`310000`). **Remaining**: `GET /astrology/pooja` history route. | Complete `panchang`, `horoscope`, `calculators/:slug`, `tarot`, and `GET /astrology/pooja` in Phase 2C. | `60 req / 60s`; `poojaOrderSchema` (`idempotencyKey` required) |
-| `GET /api/v1/reviews` & `POST /api/v1/reviews` | `GET /reviews` omits filters (`rating`/`topic`/`format`/`sort`) and histogram summary; `POST /reviews` skips `bookingId` ownership/status checks, hardcodes `isVerified: true, isPublished: true`, and never updates `Astrologer.ratingAvg` (Phase 2A.1 added `@@unique([userId, bookingId])` & `moderationStatus` in schema only). | `GET /reviews`: add `rating`, `topic`, `format`, `sort` filters + rating histogram summary; `POST /reviews`: verify `bookingId` ownership + `COMPLETED` status + handle uniqueness (`409` duplicate), set `isVerified: Boolean(validBooking)`, update `Astrologer.ratingAvg`, enqueue admin alert on 1–2★ ratings. | `5 req / 10min` on POST; `createReviewSchema` |
+| `GET /api/v1/reviews` & `POST /api/v1/reviews` | Implemented in Phase 2C.2 | See public reviews and customer eligibility above for the booking requirement, moderation policy and analytics. | `5 req / 10min` on POST |
 | `PATCH /api/v1/astrologer-panel/status`, `/availability`, `/sessions/:sessionId/remedies` | **Phase 2B.1 & 2B.3 partial**: `/availability` wired to `updateAvailabilitySchema` + overlap rejection (`2B.1`); `/sessions/:sessionId/remedies` wired to `ZodValidationPipe(prescribeRemediesSchema)` + `resolveAstrologer(user.sub, user.role)` (no non-ADMIN `acharya-dev-sharma` fallback) + `session.astrologerId` ownership check + seeker notification + WS `session:remedies` emit (`2B.3`). `/status` still omits `ZodValidationPipe` (`Phase 2C`). | Wire `ZodValidationPipe(updateAstrologerStatusSchema)` on `PATCH /astrologer-panel/status` in Phase 2C. | `30 req / 60s` + `@Roles(ASTROLOGER, ADMIN)` |
 | `GET /api/v1/admin/analytics`, `/customers`, `/bookings`, `/payments`, `POST /refunds`, `POST /services`, `PATCH /services/:id/toggle` | `/bookings` & `/payments` capped at `take: 50` without pagination/filters; `/customers` lacks `search`/`status`; `/analytics` omits chart time-series, format mix, active sessions, open tickets; `/services` mutations skip Redis invalidation; `POST /admin/refunds` skips external gateway refund (`Refund.refundTarget` / `Refund.idempotencyKey` schema fields unwired); audit logs miss `beforeJson` & `ipAddress`. | Add pagination + filters on `/customers`, `/bookings`, `/payments`; return 7-day & 6-month revenue series + format mix + open tickets + active sessions in `/analytics`; invalidate Redis `services:list:*` on `/services` mutations; wire gateway refund option (`RefundTarget`) + `Refund.idempotencyKey` in `POST /admin/refunds`; record `beforeJson` and `ipAddress` in all `AdminAuditLog` entries. | `ADMIN` role (`@Roles(UserRole.ADMIN)`) |

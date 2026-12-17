@@ -8,7 +8,6 @@ import { formatInrFromPaise } from '@astrodev/utils';
 import { PublicShell } from '@/components/layout/PublicShell';
 import {
   FALLBACK_ASTROLOGER,
-  FALLBACK_REVIEWS,
   fetchHoroscope,
   fetchPrimaryAstrologer,
   fetchReviewsPage,
@@ -92,7 +91,7 @@ const FAQS = [
   },
   {
     q: 'What if I am dissatisfied or disconnected mid-session?',
-    a: 'Our double-entry ledger bills only verified active minutes and pauses immediately during network interruptions. 1–2★ sessions trigger an automatic Dakshina audit.',
+    a: 'Our double-entry ledger bills only verified active minutes and pauses immediately during network interruptions. A 1–2★ review alerts our moderation team.',
   },
 ];
 
@@ -111,8 +110,10 @@ export default function LandingPage() {
   });
 
   const reviewsQuery = useQuery({
-    queryKey: ['landing-reviews'],
-    queryFn: () => fetchReviewsPage(1, 3),
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    queryKey: ['public-reviews', { page: 1, limit: 3 }],
+    queryFn: () => fetchReviewsPage({ page: 1, limit: 3 }),
   });
 
   useEffect(() => {
@@ -124,7 +125,8 @@ export default function LandingPage() {
 
   const astro = astrologerQuery.data ?? FALLBACK_ASTROLOGER;
   const horoscope = horoscopeQuery.data;
-  const reviews = (reviewsQuery.data?.items ?? FALLBACK_REVIEWS).slice(0, 3);
+  const reviews = reviewsQuery.data?.items ?? [];
+  const summary = reviewsQuery.data?.summary;
   const avgPillar = horoscope
     ? Math.round((horoscope.loveScore + horoscope.careerScore + horoscope.healthScore) / 3)
     : 84;
@@ -207,8 +209,8 @@ export default function LandingPage() {
                 {[
                   { val: `${astro.totalConsultations.toLocaleString('en-IN')}+`, label: 'Consultations' },
                   { val: `${astro.experienceYears}+ Years`, label: 'Kashi Lineage' },
-                  { val: `${astro.ratingAvg.toFixed(1)} ★`, label: 'Verified Rating' },
-                  { val: '2,340+', label: 'Audited Reviews' },
+                  { val: summary?.averageRating ? `${summary.averageRating.toFixed(1)} ★` : '—', label: 'Average Rating' },
+                  { val: summary?.totalCount.toLocaleString('en-IN') ?? '—', label: 'Published Reviews' },
                 ].map((stat) => (
                   <div
                     key={stat.label}
@@ -482,17 +484,18 @@ export default function LandingPage() {
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <span className="text-label-sm uppercase tracking-widest text-[#f08a2c]">
-                  Audited Feedback • 4.9 ★
+                  Customer Feedback {summary?.averageRating ? `• ${summary.averageRating.toFixed(1)} ★` : ''}
                 </span>
                 <h2 className="font-headline-lg text-headline-lg text-white mt-1">
                   Real People. Real Solace.
                 </h2>
               </div>
               <Link href="/reviews" className="text-label-md text-[#f7ee7a] hover:underline">
-                Read all 2,340+ reviews →
+                Read all reviews →
               </Link>
             </div>
             <div className="space-y-4">
+              {reviewsQuery.isError ? <p>Reviews are unavailable.</p> : reviewsQuery.isLoading ? <p>Loading reviews…</p> : !reviews.length ? <p>No published reviews yet.</p> : null}
               {reviews.map((r) => (
                 <div
                   key={r.id}
@@ -504,7 +507,7 @@ export default function LandingPage() {
                   </div>
                   <p className="text-body-md text-[#f3e0c4]">“{r.comment}”</p>
                   <div className="text-xs text-[#c5b49d]">
-                    — {r.user?.fullName ?? 'Verified Seeker'} • Audited Consultation
+                    — {r.isVerified ? 'Verified consultation' : 'Customer feedback'}
                   </div>
                 </div>
               ))}

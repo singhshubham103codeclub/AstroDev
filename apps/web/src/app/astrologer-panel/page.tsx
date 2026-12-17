@@ -816,7 +816,7 @@ export default function AstrologerPanelPage() {
                 {effectiveAstrologer.isOnline ? 'Online for Consultations' : 'Currently Offline'}
               </Badge>
               <Badge tone="gold">
-                {effectiveAstrologer.ratingAvg.toFixed(1)} ★ ({effectiveAstrologer.totalConsultations.toLocaleString('en-IN')} consultations)
+                {effectiveAstrologer.ratingAvg > 0 ? `${effectiveAstrologer.ratingAvg.toFixed(1)} ★` : 'Unrated'} ({effectiveAstrologer.totalConsultations.toLocaleString('en-IN')} consultations)
               </Badge>
               {isLiveBackend ? (
                 <Badge tone="neutral">Live Backend Connected</Badge>

@@ -183,7 +183,13 @@ describe('Phase 2A.1 Offline Schema, Migration & Seed Regression Suite', () => {
       },
     );
 
+    const ratingsMigration = fs.readFileSync(
+      path.join(MIGRATIONS_DIR, '20261217090000_review_ratings', 'migration.sql'), 'utf8',
+    );
+    expect(ratingsMigration).toContain('ALTER TABLE "astrologers" ALTER COLUMN "rating_avg" SET DEFAULT 0');
+    expect(schemaDiff).toContain('"rating_avg" DOUBLE PRECISION NOT NULL DEFAULT 0');
     const normalizedSchemaDiff = schemaDiff
+      .replace('"rating_avg" DOUBLE PRECISION NOT NULL DEFAULT 0,', '"rating_avg" DOUBLE PRECISION NOT NULL DEFAULT 4.9,')
       .replace(/\r\n/g, '\n')
       .replace('    "family_id" TEXT NOT NULL,\n', '')
       .replace('    "parent_session_id" TEXT,\n', '')

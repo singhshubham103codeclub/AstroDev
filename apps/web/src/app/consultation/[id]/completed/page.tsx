@@ -4,14 +4,20 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { Badge, Button, Card, MaterialIcon, Textarea, useToast } from '@astrodev/ui';
+import { Badge, Button, Card, MaterialIcon, Textarea, Input } from '@astrodev/ui';
 import { formatDurationClock, formatInrFromPaise } from '@astrodev/utils';
 import { PublicShell } from '@/components/layout/PublicShell';
+import { UserRole } from '@astrodev/types';
+import { REVIEW_CONFIRMATION, useSubmitReview } from '@/lib/use-submit-review';
 import { apiRequest } from '@/lib/api';
 import { useAuthStore } from '@/store/auth.store';
 
 interface CompletedSessionDetails {
   id: string;
+  status: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  astrologerId: string;
   billedSeconds: number;
   totalChargedPaise: number;
   remediesJson: string[] | null;
@@ -19,6 +25,8 @@ interface CompletedSessionDetails {
   booking: {
     id: string;
     bookingCode: string;
+    status: string;
+    astrologerId: string;
     topic: string;
     format: string;
     service: { name: string };
@@ -29,58 +37,69 @@ const FEEDBACK_TAGS = ['Deep Accuracy', 'Compassionate', 'Clear Remedies', 'Prom
 
 export default function SessionCompletedPage() {
   const params = useParams<{ id: string }>();
-  const toast = useToast();
-  const { accessToken } = useAuthStore();
+  const { accessToken, user, hydrated } = useAuthStore();
   const [rating, setRating] = useState(5);
   const [hoverRating, setHoverRating] = useState<number | null>(null);
-  const [selectedTags, setSelectedTags] = useState<string[]>(['Deep Accuracy', 'Compassionate']);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [comment, setComment] = useState('');
-  const [submitted, setSubmitted] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-
+  const submission = useSubmitReview(accessToken);
+  const [topic, setTopic] = useState('');
   const sessionQuery = useQuery({
-    queryKey: ['completed-session', params.id],
+    queryKey: ['completed-session', user?.id, params.id],
     queryFn: () =>
       apiRequest<CompletedSessionDetails>(`/consultations/${params.id}`, {
         token: accessToken,
       }),
-    enabled: Boolean(accessToken),
+    enabled: Boolean(accessToken && user?.role === UserRole.CUSTOMER),
   });
 
   const session = sessionQuery.data;
 
-  async function handleSubmitRating(e: React.FormEvent) {
+  if (!hydrated || sessionQuery.isLoading)
+    return (
+      <PublicShell>
+        <p>Loading consultation…</p>
+      </PublicShell>
+    );
+  if (!accessToken || user?.role !== UserRole.CUSTOMER)
+    return (
+      <PublicShell>
+        <Link href={`/login?next=/consultation/${params.id}/completed`}>
+          Sign in as a customer to review this consultation.
+        </Link>
+      </PublicShell>
+    );
+  if (sessionQuery.isError || !session)
+    return (
+      <PublicShell>
+        <p role="alert">{sessionQuery.error?.message ?? 'Consultation unavailable.'}</p>
+      </PublicShell>
+    );
+  if (
+    session.status !== 'COMPLETED' ||
+    session.booking.status !== 'COMPLETED' ||
+    session.astrologerId !== session.booking.astrologerId ||
+    !session.startedAt ||
+    !session.endedAt ||
+    !(Date.parse(session.endedAt) > Date.parse(session.startedAt))
+  ) {
+    return (
+      <PublicShell>
+        <p>A completed consultation is required to submit a review.</p>
+      </PublicShell>
+    );
+  }
+
+  function handleSubmitRating(e: React.FormEvent) {
     e.preventDefault();
-    setError(null);
-    const fullComment = `${selectedTags.length ? `[${selectedTags.join(', ')}] ` : ''}${
-      comment.trim() || 'Deeply insightful session with Acharya Dev Sharma.'
-    }`;
-
-    if (!accessToken) {
-      setError('Please sign in to record your verified consultation review.');
-      return;
-    }
-
-    setLoading(true);
-    try {
-      await apiRequest('/reviews', {
-        method: 'POST',
-        token: accessToken,
-        body: JSON.stringify({
-          ...(session?.booking.id ? { bookingId: session.booking.id } : {}),
-          rating,
-          topic: session?.booking.topic ?? 'Live Consultation',
-          comment: fullComment,
-        }),
-      });
-      setSubmitted(true);
-      toast.success('Dhanyavaad! Review saved to the Sanctuary audit log.');
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setLoading(false);
-    }
+    if (!session || comment.trim().length < 10) return;
+    const tags = selectedTags.length ? `[${selectedTags.join(', ')}] ` : '';
+    submission.mutate({
+      bookingId: session.booking.id,
+      rating,
+      topic,
+      comment: tags + comment.trim(),
+    });
   }
 
   return (
@@ -147,9 +166,9 @@ export default function SessionCompletedPage() {
             <MaterialIcon name="hotel_class" className="text-[#f7ee7a]" />
             Rate Your Experience
           </h2>
-          {submitted ? (
+          {submission.isSuccess ? (
             <div className="rounded-xl bg-[#34ba5e]/15 border border-[#5edf7e]/40 p-4 text-[#5edf7e]">
-              Dhanyavaad! Your feedback has been recorded in our audited sanctuary reviews.
+              {REVIEW_CONFIRMATION}
             </div>
           ) : (
             <form onSubmit={handleSubmitRating} className="space-y-4">
@@ -194,7 +213,21 @@ export default function SessionCompletedPage() {
                   );
                 })}
               </div>
+              <Input
+                id="public-topic"
+                label="Public review topic"
+                required
+                value={topic}
+                maxLength={60}
+                onChange={(e) => setTopic(e.target.value)}
+              />
+              <p className="text-xs text-[#c5b49d]">
+                Leave out personal details. Your topic, selected tags and feedback will be public
+                after approval.
+              </p>
               <Textarea
+                minLength={10}
+                id="feedback"
                 label="Feedback for Acharya Dev Sharma"
                 placeholder="Share what brought you clarity..."
                 value={comment}
@@ -203,9 +236,17 @@ export default function SessionCompletedPage() {
                 onChange={(e) => setComment(e.target.value)}
                 required
               />
-              {error ? <p className="text-body-sm text-error">{error}</p> : null}
-              <Button type="submit" isLoading={loading}>
-                Submit Review & Save to Vault
+              {submission.error && (
+                <p role="alert" className="text-body-sm text-error">
+                  {submission.error.message}
+                </p>
+              )}
+              <Button
+                type="submit"
+                isLoading={submission.isPending}
+                disabled={submission.isPending || comment.trim().length < 10}
+              >
+                Submit Review
               </Button>
             </form>
           )}
