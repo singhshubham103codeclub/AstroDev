@@ -90,7 +90,18 @@ export class BookingsService {
     slotStart: Date,
     slotEnd: Date,
     bookingId: string,
+    replaceExisting = false,
   ) {
+    // Serialize overlapping GiST inserts before releasing an old reservation. Without
+    // this, concurrent inserts can wait on each other instead of returning 23P01.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('booking_slots:' || ${astrologerId}::text, 0))`;
+    if (replaceExisting) {
+      await tx.bookingSlot.updateMany({
+        where: { bookingId },
+        data: { isReserved: false, bookingId: null },
+      });
+    }
+
     const overlapping = await tx.bookingSlot.findFirst({
       where: {
         astrologerId,
@@ -594,12 +605,7 @@ export class BookingsService {
 
         const newEnd = new Date(newStart.getTime() + booking.service.durationMinutes * 60_000);
 
-        await tx.bookingSlot.updateMany({
-          where: { bookingId: booking.id },
-          data: { isReserved: false, bookingId: null },
-        });
-
-        await this.reserveSlotAtomically(tx, booking.astrologerId, newStart, newEnd, booking.id);
+        await this.reserveSlotAtomically(tx, booking.astrologerId, newStart, newEnd, booking.id, true);
 
         const transitioned = await tx.booking.updateMany({
           where: {

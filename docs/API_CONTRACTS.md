@@ -75,6 +75,8 @@ Only these new commitments return `503 MAINTENANCE_MODE` during maintenance. Aut
 
 All other operations retain existing rules. Health, public information, authentication and logout, account edits, support, reviews, rescheduling, cancellation, preference-only auto-recharge, panel operations, payouts and administrator recovery stay available. Verification, signed webhooks, reconciliation, refunds and consultation start for existing bookings, messaging, media, billing and settlement continue. The switch never terminates a live session.
 
+Scheduled booking creation and rescheduling serialize slot reservations per astrologer using a transaction-scoped PostgreSQL advisory lock. Rescheduling takes the lock before releasing the prior slot. If reservations overlap, the later transaction returns `409 SLOT_ALREADY_BOOKED` and rolls back the release. The database exclusion constraint remains in place.
+
 Unavailable policy reads return `503 PLATFORM_CONFIG_UNAVAILABLE` and prevent new commitments. A gateway order already dispatched when maintenance begins may expire unused. The API withholds checkout details if persistence is blocked. No network call holds the settings lock.
 
 For instant CHAT only, the transaction atomically claims an unused first chat if trials are enabled. Optional `expectsFreeTrial: true` requires the grant or returns `409 FREE_TRIAL_UNAVAILABLE` before any paid hold. The customer can review and resubmit at the displayed price. Existing grants retain their 300 seconds and paid continuation rules. Disabling trials neither consumes unused eligibility nor restores a consumed claim.
