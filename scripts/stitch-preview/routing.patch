@@ -13,9 +13,8 @@
 +  const queryClient = useQueryClient();
    const { accessToken, user } = useAuthStore();
  
-@@ -231,10 +232,12 @@
-       });
- 
+@@ -240,9 +241,11 @@
+       if (isFreeTrialEligible && user) useAuthStore.getState().setUser({ ...user, isFirstChatFreeUsed: true });
 -      toast.success('Consultation confirmed! Entering Sanctuary...');
 +      await queryClient.invalidateQueries({queryKey:['my-bookings']});
 +      toast.success('Demo consultation confirmed.');

@@ -1,5 +1,7 @@
 'use client';
 
+import { usePlatform } from '@/components/PlatformConfig';
+
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
@@ -63,6 +65,11 @@ const QUICK_PROMPTS = [
 ];
 
 export default function ConsultationWorkspacePage() {
+  const { config, paused, notice, explainError } = usePlatform();
+  const quickAmounts = config ? [
+    config.minRechargeInr,
+    ...config.rechargePacks.map(pack => pack.amountInr).filter(amount => amount > config.minRechargeInr),
+  ].slice(0, 3) : [];
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const toast = useToast();
@@ -295,7 +302,7 @@ export default function ConsultationWorkspacePage() {
   }
 
   async function handleQuickRecharge(amountInr: number) {
-    if (!accessToken) return;
+    if (!accessToken || paused || recharging || !quickAmounts.includes(amountInr)) return;
     setRecharging(true);
     try {
       const order = await apiRequest<{
@@ -343,7 +350,7 @@ export default function ConsultationWorkspacePage() {
         toast.info(`Order ${order.gatewayOrderId} initiated — complete Razorpay checkout in Wallet.`);
       }
     } catch (err) {
-      toast.error((err as Error).message);
+      toast.error(explainError(err));
     } finally {
       setRecharging(false);
     }
@@ -484,10 +491,11 @@ export default function ConsultationWorkspacePage() {
             {lowBalance ? (
               <button
                 type="button"
+                disabled={paused}
                 onClick={() => setRechargeOpen(true)}
                 className="text-primary font-bold underline"
               >
-                Low Wallet Balance ({formatInrFromPaise(user?.walletBalancePaise ?? 0)}) • Quick Recharge
+                Low Wallet Balance ({formatInrFromPaise(user?.walletBalancePaise ?? 0)}) • {paused ? 'Recharge paused' : 'Quick Recharge'}
               </button>
             ) : null}
           </div>
@@ -661,10 +669,12 @@ export default function ConsultationWorkspacePage() {
                 size="sm"
                 variant="outline"
                 className="w-full"
+                disabled={paused}
                 onClick={() => setRechargeOpen(true)}
               >
-                + Add Money Instantly
+                {paused ? 'Recharge paused' : '+ Add Money Instantly'}
               </Button>
+              {paused && <p role="status" className="text-xs">{notice}</p>}
             </Card>
           </div>
         </div>
@@ -682,14 +692,15 @@ export default function ConsultationWorkspacePage() {
       <Modal open={rechargeOpen} onClose={() => setRechargeOpen(false)} title="Quick Wallet Recharge" size="sm">
         <div className="space-y-4">
           <p className="text-body-sm text-on-surface-variant">
-            Top up without interrupting your consultation.
+            {paused ? notice : 'Top up without interrupting your consultation.'}
           </p>
           <div className="grid grid-cols-3 gap-2">
-            {[99, 199, 499].map((amt) => (
+            {quickAmounts.map((amt) => (
               <Button
                 key={amt}
                 size="sm"
-                variant={amt === 199 ? 'primary' : 'outline'}
+                disabled={paused}
+                variant={amt === config?.minRechargeInr ? 'primary' : 'outline'}
                 isLoading={recharging}
                 onClick={() => handleQuickRecharge(amt)}
               >

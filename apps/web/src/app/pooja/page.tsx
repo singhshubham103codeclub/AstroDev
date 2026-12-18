@@ -1,5 +1,6 @@
 'use client';
 
+import { usePlatform } from '@/components/PlatformConfig';
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
@@ -24,6 +25,7 @@ const MUHURAT_WINDOWS = [
 ];
 
 export default function PoojaPage() {
+  const { paused, notice, explainError } = usePlatform();
   const toast = useToast();
   const { user, accessToken } = useAuthStore();
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'health' | 'dosha' | 'prosperity'>('all');
@@ -70,7 +72,7 @@ export default function PoojaPage() {
     e.preventDefault();
     setMessage(null);
     setError(null);
-    if (!selectedPooja) return;
+    if (!selectedPooja || paused || loading) return;
 
     if (!attemptIdempotencyKeyRef.current) {
       attemptIdempotencyKeyRef.current = `pooja_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -103,7 +105,7 @@ export default function PoojaPage() {
       setMessage(`Sacred Sankalp confirmed! Order ID: ${order.id}`);
       toast.success('Vedic Pooja Sankalp booked & Dakshina settled.');
     } catch (err) {
-      const msg = (err as Error).message;
+      const msg = explainError(err);
       setError(msg);
       toast.error(msg);
     } finally {
@@ -264,7 +266,8 @@ export default function PoojaPage() {
                   </div>
                 ) : null}
 
-                <Button type="submit" shimmer isLoading={loading} className="w-full">
+                {paused && <p role="status">{notice}</p>}
+                <Button type="submit" disabled={paused} shimmer isLoading={loading} className="w-full">
                   Confirm & Pay {formatInrFromPaise(selectedPooja.pricePaise)} →
                 </Button>
                 {!user ? (

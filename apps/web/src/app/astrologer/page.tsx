@@ -1,5 +1,6 @@
 'use client';
 
+import { usePlatform } from '@/components/PlatformConfig';
 import React from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
@@ -13,6 +14,7 @@ import {
 } from '@/services/astrology.service';
 
 export default function AstrologerProfilePage() {
+  const { offerTrial } = usePlatform();
   const astroQuery = useQuery({
     queryKey: ['primary-astrologer'],
     queryFn: fetchPrimaryAstrologer,
@@ -142,13 +144,13 @@ export default function AstrologerProfilePage() {
 
             <div className="rounded-xl bg-[#f7ee7a]/10 border border-[#f7ee7a]/35 px-4 py-3 text-body-sm text-[#f7ee7a] flex items-center justify-between gap-3">
               <span>
-                <strong>First Chat FREE:</strong> First 5 minutes applied automatically • Avg wait: ~2 mins
+                {offerTrial ? 'First instant chat • 5 minutes FREE' : 'Private one-on-one chat'}
               </span>
             </div>
 
             <div className="flex flex-wrap gap-3">
               <Link href="/book?format=CHAT&instant=true">
-                <Button shimmer>Chat Now (5 Min Free)</Button>
+                <Button shimmer>{offerTrial ? 'Chat Now (5 Min Free)' : 'Chat Now'}</Button>
               </Link>
               <Link href="/book?format=AUDIO">
                 <Button variant="secondary">
@@ -172,7 +174,7 @@ export default function AstrologerProfilePage() {
                 title: 'Encrypted Live Chat',
                 rate: `${formatInrFromPaise(astro.chatRatePaisePerMin)}/min`,
                 desc: 'Ideal for rapid follow-ups, written mantras, and saved remedies.',
-                bullets: ['Real-time Lagna D-1 chart overlay', 'Permanent transcript in Vault', 'First 5 minutes free for new seekers'],
+                bullets: ['Real-time Lagna D-1 chart overlay', 'Permanent transcript in Vault', offerTrial ? 'First 5 minutes free for new seekers' : 'Per-minute billing'],
               },
               {
                 icon: 'call',

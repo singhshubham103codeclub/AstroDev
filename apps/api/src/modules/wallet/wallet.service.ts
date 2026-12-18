@@ -1,3 +1,4 @@
+import { publicPromotions, readSettings, requireOpenPlatform } from '../platform/policy';
 import {
   BadRequestException,
   ConflictException,
@@ -18,7 +19,6 @@ import {
   PromoBonusType,
   WalletTransactionType,
   type AutoRechargeExecutionStatus,
-  type PublicPromoSummary,
   type WalletPolicySummary,
 } from '@astrodev/types';
 import { normalizePagination } from '@astrodev/utils';
@@ -35,7 +35,6 @@ import {
 } from '../../integrations/interfaces/providers.interface';
 import { JobsService } from '../../jobs/jobs.module';
 
-const DEFAULT_MIN_RECHARGE_INR = 199;
 const ACTIVE_PAYMENT_STATUSES_FOR_PROMO = [
   PaymentStatus.INITIATED,
   PaymentStatus.AUTHORIZED,
@@ -84,30 +83,10 @@ export class WalletService {
   ) {}
 
   async getWalletPolicy(): Promise<WalletPolicySummary> {
-    const setting = this.prisma.platformSetting
-      ? await this.prisma.platformSetting.findUnique({ where: { id: 'global' } })
-      : null;
-    const minRechargeInr = setting?.minRechargeInr ?? DEFAULT_MIN_RECHARGE_INR;
-    const now = new Date();
-    const promoRows = this.prisma.promoCode
-      ? await this.prisma.promoCode.findMany({
-          where: {
-            isActive: true,
-            OR: [{ validUntil: null }, { validUntil: { gt: now } }],
-          },
-          orderBy: { minAmountPaise: 'asc' },
-        })
-      : [];
-
-    const activePromos: PublicPromoSummary[] = promoRows.map((p) => ({
-      code: p.code,
-      minAmountPaise: p.minAmountPaise,
-      bonusType: p.bonusType as PromoBonusType,
-      bonusValue: p.bonusValue,
-      maxBonusPaise: p.maxBonusPaise,
-      description: p.description,
-    }));
-
+    const [{ minRechargeInr }, { activePromos }] = await Promise.all([
+      readSettings(this.prisma),
+      publicPromotions(this.prisma),
+    ]);
     return { minRechargeInr, activePromos };
   }
 
@@ -182,9 +161,9 @@ export class WalletService {
   async getAutoRechargeConfig(userId: string) {
     const [config, setting] = await Promise.all([
       this.prisma.autoRechargeConfig.findUnique({ where: { userId } }),
-      this.prisma.platformSetting.findUnique({ where: { id: 'global' } }),
+      readSettings(this.prisma),
     ]);
-    const minRechargeInr = setting?.minRechargeInr ?? DEFAULT_MIN_RECHARGE_INR;
+    const { minRechargeInr } = setting;
     const defaultTopupInr = Math.max(minRechargeInr, 499);
     const thresholdPaise = config?.thresholdPaise ?? 10000;
     const topupPaise = config?.topupPaise ?? defaultTopupInr * 100;
@@ -203,32 +182,33 @@ export class WalletService {
   }
 
   async updateAutoRechargeConfig(userId: string, input: AutoRechargeConfigInput) {
-    const setting = await this.prisma.platformSetting.findUnique({ where: { id: 'global' } });
-    const minRechargeInr = setting?.minRechargeInr ?? DEFAULT_MIN_RECHARGE_INR;
-    if (input.topupInr < minRechargeInr) {
-      throw new BadRequestException({
-        code: 'RECHARGE_BELOW_MINIMUM',
-        message: `Auto-recharge top-up must be at least ₹${minRechargeInr} per platform policy.`,
-      });
-    }
+    const saved = await this.prisma.$transaction(async tx => {
+      const { minRechargeInr } = await readSettings(tx, true);
+      if (input.topupInr < minRechargeInr) {
+        throw new BadRequestException({
+          code: 'RECHARGE_BELOW_MINIMUM',
+          message: `Auto-recharge top-up must be at least ₹${minRechargeInr} per platform policy.`,
+        });
+      }
 
-    const thresholdPaise = input.thresholdInr * 100;
-    const topupPaise = input.topupInr * 100;
-    const saved = await this.prisma.autoRechargeConfig.upsert({
-      where: { userId },
-      update: {
-        enabled: input.enabled,
-        thresholdPaise,
-        topupPaise,
-        paymentMethod: input.paymentMethod,
-      },
-      create: {
-        userId,
-        enabled: input.enabled,
-        thresholdPaise,
-        topupPaise,
-        paymentMethod: input.paymentMethod,
-      },
+      const thresholdPaise = input.thresholdInr * 100;
+      const topupPaise = input.topupInr * 100;
+      return tx.autoRechargeConfig.upsert({
+        where: { userId },
+        update: {
+          enabled: input.enabled,
+          thresholdPaise,
+          topupPaise,
+          paymentMethod: input.paymentMethod,
+        },
+        create: {
+          userId,
+          enabled: input.enabled,
+          thresholdPaise,
+          topupPaise,
+          paymentMethod: input.paymentMethod,
+        },
+      });
     });
 
     return {
@@ -346,14 +326,7 @@ export class WalletService {
       return existing;
     }
 
-    const setting = await this.prisma.platformSetting.findUnique({ where: { id: 'global' } });
-    const minRechargeInr = setting?.minRechargeInr ?? DEFAULT_MIN_RECHARGE_INR;
-    if (input.amountInr < minRechargeInr) {
-      throw new BadRequestException({
-        code: 'RECHARGE_BELOW_MINIMUM',
-        message: `Minimum recharge amount is ₹${minRechargeInr}.`,
-      });
-    }
+    await requireOpenPlatform(this.prisma, false, input.amountInr);
 
     let approvedPromoCode: string | null = null;
     let bonusPaise = 0;
@@ -391,6 +364,7 @@ export class WalletService {
           return insideExisting;
         }
 
+        await requireOpenPlatform(tx, true, input.amountInr);
         if (approvedPromoCode) {
           const revalidated = await this.validateAndComputePromoBonus(
             tx,

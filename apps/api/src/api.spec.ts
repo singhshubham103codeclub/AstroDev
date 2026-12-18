@@ -29,7 +29,18 @@ describe('AstroDev API Integration', () => {
     process.env.SKIP_REDIS_CONNECT = 'true';
     process.env.PAYMENT_WEBHOOK_SECRET = 'integration_webhook_secret_12345';
 
+    const settings = {
+      id: 'global', platformCommissionPercent: 20, gstPercent: 18, maintenanceMode: false,
+      maintenanceBanner: '', freeTrialEnabled: true, minRechargeInr: 275, updatedBy: 'admin_1',
+      createdAt: new Date(), updatedAt: new Date(),
+    };
     const mockPrisma = {
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      platformSetting: {
+        findUnique: async () => ({ ...settings }),
+        update: async ({ data }: { data: Partial<typeof settings> }) => Object.assign(settings, data),
+      },
+      promoCode: { findMany: async () => [] },
       checkHealth: vi.fn().mockResolvedValue({ status: 'up', latencyMs: 1 }),
       kundliReport: {
         create: vi.fn().mockResolvedValue({ id: 'kr_test_1' }),
@@ -109,6 +120,7 @@ describe('AstroDev API Integration', () => {
         aggregate: vi.fn().mockResolvedValue({ _sum: { amountPaise: 0 }, _count: { id: 0 } }),
       },
       adminAuditLog: {
+        create: vi.fn().mockResolvedValue({}),
         findMany: vi.fn().mockResolvedValue([]),
       },
       $transaction: vi.fn().mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma)),
@@ -145,6 +157,39 @@ describe('AstroDev API Integration', () => {
 
   afterAll(async () => {
     if (app) await app.close();
+  });
+
+  it('exposes only public configuration and protects both admin operations', async () => {
+    const http = request(app.getHttpServer());
+    const url = '/api/v1/admin/settings';
+    const config = await http.get('/api/v1/platform/config').expect(200);
+    expect(config.body.data).toEqual({
+      maintenanceMode: false, maintenanceBanner: '', minRechargeInr: 275, freeTrialEnabled: true,
+      rechargePacks: expect.any(Array), activePromos: [],
+    });
+    await http.get(url).expect(401);
+    await http.patch(url).send({ maintenanceMode: true }).expect(401);
+    const token = (id: string, role: UserRole) => 'Bearer ' + app.get(JwtService).sign(
+      { sub: id, role, sessionId: 'sess_' + id }, { secret: getJwtAccessSecret() },
+    );
+    const customer = token('cust_1', UserRole.CUSTOMER);
+    const admin = token('admin_1', UserRole.ADMIN);
+    await http.get(url).set('Authorization', customer).expect(403);
+    await http.patch(url).set('Authorization', customer).send({ maintenanceMode: true }).expect(403);
+    const current = await http.get(url).set('Authorization', admin).expect(200);
+    const expectedUpdatedAt = current.body.data.updatedAt;
+    const patch = (body: object) => http.patch(url).set('Authorization', admin).send(body);
+    await patch({ maintenanceMode: true }).expect(400);
+    for (const invalid of [{}, { updatedBy: 'cust_1' }, { platformCommissionPercent: 61 },
+      { gstPercent: -1 }, { minRechargeInr: 49 }, { minRechargeInr: 50.5 }]) {
+      await patch({ expectedUpdatedAt, ...invalid }).expect(400);
+    }
+    const saved = await patch({ expectedUpdatedAt, maintenanceMode: true }).expect(200);
+    expect(saved.body.data).toMatchObject({ updatedBy: 'admin_1', minRechargeInr: 275, maintenanceMode: true });
+    const blocked = await http.post('/api/v1/payments/recharge/initiate').set('Authorization', customer)
+      .send({ amountInr: 500, idempotencyKey: 'blocked-recharge' }).expect(503);
+    expect(blocked.body.error.code).toBe('MAINTENANCE_MODE');
+    await patch({ expectedUpdatedAt: saved.body.data.updatedAt, maintenanceMode: false }).expect(200);
   });
 
   it('GET /api/v1/health returns wrapped ok response', async () => {

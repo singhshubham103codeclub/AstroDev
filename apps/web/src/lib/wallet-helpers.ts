@@ -1,4 +1,4 @@
-import { PromoBonusType, type PublicPromoSummary, type WalletPolicySummary } from '@astrodev/types';
+import { PromoBonusType, type PublicPromoSummary } from '@astrodev/types';
 
 export interface InitiatedPaymentMetadata {
   checkoutConfig?: {
@@ -10,28 +10,6 @@ export interface InitiatedPaymentMetadata {
     sampleGatewayPaymentId?: string;
   };
 }
-
-export const FALLBACK_WALLET_POLICY: WalletPolicySummary = {
-  minRechargeInr: 199,
-  activePromos: [
-    {
-      code: 'WELCOME100',
-      minAmountPaise: 20000,
-      bonusType: PromoBonusType.PERCENT,
-      bonusValue: 100,
-      maxBonusPaise: 20000,
-      description: '100% Extra Credits up to ₹200',
-    },
-    {
-      code: 'VEDIC150',
-      minAmountPaise: 49900,
-      bonusType: PromoBonusType.FLAT,
-      bonusValue: 15000,
-      maxBonusPaise: 15000,
-      description: 'Flat +₹150 on ₹499+',
-    },
-  ],
-};
 
 export function computePromoBonusPreviewPaise(
   amountInr: number,

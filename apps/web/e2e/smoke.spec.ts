@@ -2,6 +2,10 @@ import { test, expect } from '@playwright/test';
 
 test.describe('AstroDev Customer Sanctuary Smoke Tests', () => {
   test('landing page renders Acharya hero and primary CTAs', async ({ page }) => {
+    await page.route('**/api/v1/platform/config', (route) => route.fulfill({
+      json: { success: true, data: { maintenanceMode: false, maintenanceBanner: '',
+        freeTrialEnabled: true, minRechargeInr: 199, activePromos: [], rechargePacks: [] } },
+    }));
     await page.goto('/');
     await expect(page.getByText('Acharya Dev Sharma is Online Now')).toBeVisible();
     await expect(page.getByRole('link', { name: /Start Free Consultation/i })).toBeVisible();

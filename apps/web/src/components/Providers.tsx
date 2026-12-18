@@ -1,5 +1,6 @@
 'use client';
 
+import { PlatformProvider } from '@/components/PlatformConfig';
 import React, { useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '@astrodev/ui';
@@ -53,7 +54,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
         <SessionHydrator />
-        {children}
+        <PlatformProvider>{children}</PlatformProvider>
       </ToastProvider>
     </QueryClientProvider>
   );

@@ -1,5 +1,6 @@
 'use client';
 
+import { usePlatform } from '@/components/PlatformConfig';
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
@@ -75,7 +76,7 @@ const DEMO_CHAT_MESSAGES = [
 const FAQS = [
   {
     q: 'How does the First Chat FREE work?',
-    a: 'Every newly verified seeker automatically receives up to 5 minutes of complimentary 1-on-1 chat guidance with Acharya Dev Sharma before per-minute Dakshina billing begins.',
+    a: 'Eligible seekers can try up to 5 minutes of instant chat once. Continuing at the paid rate requires authorization.',
   },
   {
     q: 'Will I always speak directly with Acharya Dev Sharma?',
@@ -96,6 +97,7 @@ const FAQS = [
 ];
 
 export default function LandingPage() {
+  const { offerTrial } = usePlatform();
   const [selectedSign, setSelectedSign] = useState(ZODIAC_QUICK[6]!);
   const [chatStep, setChatStep] = useState(2);
 
@@ -174,7 +176,7 @@ export default function LandingPage() {
 
                 <div className="space-y-2.5 pt-1 text-[#c5b49d] text-base">
                   {[
-                    'First 5-minute chat with Acharya Dev Sharma is FREE',
+                    offerTrial ? 'First 5-minute instant chat with Acharya Dev Sharma is FREE' : 'Live one-on-one chat with Acharya Dev Sharma',
                     'True Lahiri Chitrapaksha Ayanamsa & Parashari Dasha calculations',
                     'Transparent per-minute Dakshina wallet with instant refund assurance',
                   ].map((bullet) => (
@@ -194,7 +196,7 @@ export default function LandingPage() {
                   className="h-12 px-7 rounded-full bg-[#f7ee7a] text-[#1c1304] font-bold text-label-md inline-flex items-center gap-2 hover:brightness-105 transition-all shadow-[0_0_24px_rgba(247,238,122,0.35)] btn-shimmer"
                 >
                   <MaterialIcon name="chat" className="text-[20px]" />
-                  Start Free Consultation
+                  {offerTrial ? 'Start Free Consultation' : 'Book a Consultation'}
                 </Link>
                 <Link
                   href="/free-kundli"
@@ -307,7 +309,7 @@ export default function LandingPage() {
               </div>
               <div>
                 <div className="font-headline-md text-title text-white">{qa.title}</div>
-                <div className="text-xs text-[#f08a2c] font-semibold">{qa.sub}</div>
+                <div className="text-xs text-[#f08a2c] font-semibold">{qa.icon === 'chat' && !offerTrial ? 'Private chat' : qa.sub}</div>
               </div>
             </Link>
           ))}
@@ -557,7 +559,7 @@ export default function LandingPage() {
                 href="/book?instant=true"
                 className="w-full py-2 rounded-full bg-[#f7ee7a] text-[#1c1304] text-center text-xs font-bold hover:brightness-105"
               >
-                Try 5-Minute Free Chat Now →
+                {offerTrial ? 'Try 5-Minute Free Chat Now →' : 'Explore Consultations →'}
               </Link>
             </div>
           </div>
@@ -608,7 +610,7 @@ export default function LandingPage() {
           <h2 className="font-headline-lg text-headline-lg text-white text-center mb-4">
             Common Sanctuary Questions
           </h2>
-          {FAQS.map((faq, idx) => (
+          {FAQS.slice(offerTrial ? 0 : 1).map((faq, idx) => (
             <details
               key={faq.q}
               open={idx === 0}

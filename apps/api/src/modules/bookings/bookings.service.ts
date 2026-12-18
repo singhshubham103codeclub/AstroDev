@@ -1,3 +1,4 @@
+import { requireOpenPlatform } from '../platform/policy';
 import {
   BadRequestException,
   ConflictException,
@@ -280,6 +281,7 @@ export class BookingsService {
       }
     }
 
+    await requireOpenPlatform(this.prisma);
     if (!input.isInstant && !input.slotStartIso) {
       throw new BadRequestException({
         code: 'SLOT_REQUIRED',
@@ -357,6 +359,7 @@ export class BookingsService {
           }
         }
 
+        const policy = await requireOpenPlatform(tx, true);
         // A concurrent profile change must either precede this contract or wait for it.
         await tx.$executeRaw`SELECT id FROM astrologers WHERE id = ${astrologer.id} FOR SHARE`;
         const current = await tx.astrologer.findFirst({
@@ -376,20 +379,20 @@ export class BookingsService {
           );
         }
 
-        const platformDelegate = (tx as unknown as PrismaService).platformSetting;
-        const globalSetting =
-          platformDelegate && typeof platformDelegate.findUnique === 'function'
-            ? await platformDelegate.findUnique({ where: { id: 'global' } })
-            : null;
-        const freeTrialAllowed = globalSetting?.freeTrialEnabled ?? true;
-
         let isFreeTrial = false;
-        if (input.format === ConsultationFormat.CHAT && input.isInstant && freeTrialAllowed) {
+        if (input.format === ConsultationFormat.CHAT && input.isInstant && policy.freeTrialEnabled) {
           const claimedTrial = await tx.user.updateMany({
             where: { id: userId, isFirstChatFreeUsed: false },
             data: { isFirstChatFreeUsed: true },
           });
           isFreeTrial = claimedTrial.count === 1;
+        }
+
+        if (input.expectsFreeTrial && !isFreeTrial) {
+          throw new ConflictException({
+            code: 'FREE_TRIAL_UNAVAILABLE',
+            message: 'The free trial is no longer available. Review the paid rate before booking.',
+          });
         }
 
         const minimumHoldPaise = isFreeTrial ? 0 : ratePerMin * 5;

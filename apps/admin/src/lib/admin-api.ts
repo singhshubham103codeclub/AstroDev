@@ -4,6 +4,8 @@ import {
   ServiceCategory,
   UserRole,
   type AdminRefundsFilterQuery,
+  type PlatformSettingSummary,
+  type PatchPlatformSettingsRequest,
   type AstrologerPayoutItem, type AdminUpdatePayoutStatusRequest, type PayoutStatus,
   type AdminReviewItem,
   type AdminReviewsFilterQuery,
@@ -199,13 +201,15 @@ export interface WalletAdjustmentEntry {
   createdAt: string;
 }
 
-export interface PlatformSettings {
-  platformCommissionPercent: number;
-  gstPercent: number;
-  minRechargeInr: number;
-  freeTrialEnabled: boolean;
-  maintenanceBanner: string;
-  maintenanceMode: boolean;
+export function fetchSettings(token: string) {
+  return adminRequest<PlatformSettingSummary>('/admin/settings', token, { cache: 'no-store' });
+}
+
+export function saveSettings(token: string, changes: PatchPlatformSettingsRequest) {
+  return adminRequest<PlatformSettingSummary>('/admin/settings', token, {
+    method: 'PATCH',
+    body: JSON.stringify(changes),
+  });
 }
 
 export async function adminRequest<T>(
@@ -578,15 +582,6 @@ export const SEED_AUDIT_LOGS: AdminAuditLogItem[] = [
     actor: { fullName: 'Sansthan Admin', email: 'admin@astrodev.in' },
   },
 ];
-
-export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
-  platformCommissionPercent: 20,
-  gstPercent: 18,
-  minRechargeInr: 199,
-  freeTrialEnabled: true,
-  maintenanceBanner: '',
-  maintenanceMode: false,
-};
 
 // LocalStorage adapter helpers for endpoints missing in apps/api
 export function readAdapterJson<T>(key: string, fallback: T): T {

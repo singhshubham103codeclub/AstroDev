@@ -300,6 +300,7 @@ export const createBookingSchema = z
     topic: z.string().trim().min(2, 'Consultation topic is required').max(100),
     slotStartIso: isoDatetimeSchema.optional(),
     isInstant: z.boolean().default(false),
+    expectsFreeTrial: z.boolean().optional(),
     birthProfileId: resourceIdSchema.optional(),
     birthDetails: birthDetailsSchema.optional(),
     notes: z.string().trim().max(1000).optional(),
@@ -805,7 +806,7 @@ export const adminAuditLogQuerySchema = paginationSchema.extend({
   actorId: resourceIdSchema.optional(),
 });
 
-export const updatePlatformSettingsSchema = z
+const editableSettings = z
   .object({
     platformCommissionPercent: z.number().finite().int().min(0).max(60).optional(),
     gstPercent: z.number().finite().int().min(0).max(28).optional(),
@@ -814,8 +815,16 @@ export const updatePlatformSettingsSchema = z
     maintenanceBanner: z.string().trim().max(300).optional(),
     maintenanceMode: z.boolean().optional(),
   })
-  .strict()
-  .refine(hasAtLeastOneDefinedField, 'Provide at least one platform setting to update');
+  .strict();
+
+export const updatePlatformSettingsSchema = editableSettings.refine(
+  hasAtLeastOneDefinedField, 'Provide at least one platform setting to update',
+);
+
+export const patchPlatformSettingsSchema = editableSettings
+  .extend({ expectedUpdatedAt: z.string().datetime() })
+  .refine(({ expectedUpdatedAt: _, ...changes }) => updatePlatformSettingsSchema.safeParse(changes).success,
+    'Provide at least one platform setting to update');
 
 export const exportReportQuerySchema = z
   .object({

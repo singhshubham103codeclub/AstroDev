@@ -1,5 +1,6 @@
 'use client';
 
+import { usePlatform } from '@/components/PlatformConfig';
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -21,7 +22,8 @@ import { formatInrFromPaise } from '@astrodev/utils';
 import { createBookingSchema } from '@astrodev/validations';
 import { CityCoordinatePicker } from '@/components/astrology/CityCoordinatePicker';
 import { PublicShell } from '@/components/layout/PublicShell';
-import { apiRequest } from '@/lib/api';
+import { fetchMe } from '@/services/sanctuary.service';
+import { ApiClientError, apiRequest } from '@/lib/api';
 import {
   buildIstDayStrip,
   formatIstDateLabel,
@@ -54,6 +56,9 @@ interface SavedProfile {
 }
 
 function BookConsultationContent() {
+  const { offerTrial, paused, notice, explainError } = usePlatform();
+  const [trialDeclined, setTrialDeclined] = useState(false);
+  const showTrial = offerTrial && !trialDeclined;
   const router = useRouter();
   const searchParams = useSearchParams();
   const toast = useToast();
@@ -148,7 +153,7 @@ function BookConsultationContent() {
       title: 'Live Chat Sanctuary',
       ratePaise: astro.chatRatePaisePerMin,
       mrpPaise: 4000,
-      badge: 'First 5m FREE',
+      badge: showTrial && isInstant ? 'First 5m FREE' : 'Live Chat',
       desc: 'Instant encrypted text with real-time Lagna chart sharing.',
       icon: 'chat',
     },
@@ -176,7 +181,7 @@ function BookConsultationContent() {
 
   const activeFormat = formats.find((f) => f.value === format) ?? formats[0]!;
   const isFreeTrialEligible =
-    format === ConsultationFormat.CHAT && isInstant && (!user || !user.isFirstChatFreeUsed);
+    format === ConsultationFormat.CHAT && isInstant && showTrial;
   const minimumHoldPaise = isFreeTrialEligible ? 0 : activeFormat.ratePaise * 5;
   const walletBalancePaise = user?.walletBalancePaise ?? 0;
   const insufficientBalance = Boolean(user && !isFreeTrialEligible && walletBalancePaise < minimumHoldPaise);
@@ -184,6 +189,7 @@ function BookConsultationContent() {
   async function handleConfirmBooking(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (paused || submitting) return;
 
     if (!accessToken) {
       router.push(`/login?next=${encodeURIComponent('/book')}`);
@@ -197,6 +203,7 @@ function BookConsultationContent() {
 
     const payload = {
       serviceId: activeFormat.slug,
+      expectsFreeTrial: isFreeTrialEligible,
       format,
       topic,
       isInstant,
@@ -231,6 +238,7 @@ function BookConsultationContent() {
         body: JSON.stringify(parsed.data),
       });
 
+      if (isFreeTrialEligible && user) useAuthStore.getState().setUser({ ...user, isFirstChatFreeUsed: true });
       toast.success('Consultation confirmed! Entering Sanctuary...');
       const sessionId = booking.session?.id ?? booking.id;
       router.push(
@@ -239,7 +247,13 @@ function BookConsultationContent() {
           : `/consultation/${sessionId}/call`,
       );
     } catch (err) {
-      const msg = (err as Error).message;
+      if (err instanceof ApiClientError && err.code === 'FREE_TRIAL_UNAVAILABLE') {
+        setTrialDeclined(true);
+        void fetchMe(accessToken).then(fresh => {
+          if (fresh.id === useAuthStore.getState().user?.id) useAuthStore.getState().setUser(fresh);
+        }).catch(() => undefined);
+      }
+      const msg = explainError(err);
       setError(msg);
       toast.error(msg);
       if (!isInstant) {
@@ -636,12 +650,13 @@ function BookConsultationContent() {
               </div>
             ) : null}
 
+            {paused && <p role="status">{notice}</p>}
             <Button
               type="submit"
               shimmer
               className="w-full"
               isLoading={submitting}
-              disabled={insufficientBalance}
+              disabled={paused || insufficientBalance}
             >
               {user ? 'Confirm & Start Consultation →' : 'Sign In to Confirm Booking →'}
             </Button>

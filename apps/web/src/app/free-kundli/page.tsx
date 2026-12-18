@@ -1,5 +1,6 @@
 'use client';
 
+import { TrialText } from '@/components/PlatformConfig';
 import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -131,7 +132,7 @@ function FreeKundliContent({ isResultView = false }: { isResultView?: boolean })
             <Link href="/book?instant=true">
               <Button size="sm" shimmer>
                 <MaterialIcon name="chat" className="text-base" />
-                Discuss on Chat (First 5m Free) →
+                <TrialText fallback="Discuss on Chat →">Discuss on Chat (First 5m Free) →</TrialText>
               </Button>
             </Link>
           </div>

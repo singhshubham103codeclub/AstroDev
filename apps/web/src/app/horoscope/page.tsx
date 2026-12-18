@@ -1,5 +1,6 @@
 'use client';
 
+import { TrialText } from '@/components/PlatformConfig';
 import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -154,7 +155,7 @@ function HoroscopeContent() {
         </div>
         <div className="flex gap-3">
           <Link href="/book?format=CHAT&instant=true">
-            <Button size="sm" shimmer>Chat @ ₹21/m (First 5m FREE)</Button>
+            <Button size="sm" shimmer><TrialText fallback="Chat Now">Chat @ ₹21/m (First 5m FREE)</TrialText></Button>
           </Link>
           <Link href="/free-kundli">
             <Button size="sm" variant="outline">Check Free Kundli</Button>

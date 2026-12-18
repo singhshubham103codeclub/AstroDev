@@ -1,15 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import { PromoBonusType } from '@astrodev/types';
 import { FALLBACK_SERVICES } from '@/services/astrology.service';
-import {
-  computePromoBonusPreviewPaise,
-  FALLBACK_WALLET_POLICY,
-  isSandboxCheckoutOrder,
-} from './wallet-helpers';
+import { computePromoBonusPreviewPaise, isSandboxCheckoutOrder } from './wallet-helpers';
 
 describe('Wallet & Pooja Frontend Helpers (Phase 2B.2)', () => {
   it('computes dynamic promo bonus previews matching DB promo rules', () => {
-    const promos = FALLBACK_WALLET_POLICY.activePromos;
+    const promos = [
+      {
+        code: 'WELCOME100',
+        minAmountPaise: 20000,
+        bonusType: PromoBonusType.PERCENT,
+        bonusValue: 100,
+        maxBonusPaise: 20000,
+        description: '100% Extra Credits up to ₹200',
+      },
+      {
+        code: 'VEDIC150',
+        minAmountPaise: 49900,
+        bonusType: PromoBonusType.FLAT,
+        bonusValue: 15000,
+        maxBonusPaise: 15000,
+        description: 'Flat +₹150 on ₹499+',
+      },
+    ];
 
     expect(computePromoBonusPreviewPaise(499, 'VEDIC150', promos)).toBe(15000);
     expect(computePromoBonusPreviewPaise(300, 'VEDIC150', promos)).toBe(0);
@@ -31,9 +44,9 @@ describe('Wallet & Pooja Frontend Helpers (Phase 2B.2)', () => {
   });
 
   it('distinguishes sandbox orders from real Razorpay checkout orders and matches Pooja catalog pricing', () => {
-    expect(isSandboxCheckoutOrder({ checkoutConfig: { sandboxMode: true, mode: 'development' } })).toBe(
-      true,
-    );
+    expect(
+      isSandboxCheckoutOrder({ checkoutConfig: { sandboxMode: true, mode: 'development' } }),
+    ).toBe(true);
     expect(
       isSandboxCheckoutOrder({
         checkoutConfig: { keyId: 'rzp_live_123', sandboxMode: false, mode: 'real' },

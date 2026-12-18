@@ -1,5 +1,6 @@
 'use client';
 
+import { TrialText } from '@/components/PlatformConfig';
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -124,7 +125,7 @@ function SidebarNavContent({
           className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-tertiary-container text-on-tertiary-container font-bold text-label-md hover:brightness-110 transition-all"
         >
           <MaterialIcon name="support_agent" className="text-[18px]" />
-          First Chat FREE
+          <TrialText fallback="Book a Chat">First Chat FREE</TrialText>
         </Link>
       </div>
     </div>
