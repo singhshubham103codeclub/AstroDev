@@ -3,7 +3,7 @@
  * payment processing, provider delivery, or a production database.
  * Do not use real personal or payment data here.
  */
-import { UserRole, type AuthUserSummary, type ApiPaginationMeta, type PublicReviewSummary } from '@astrodev/types';
+import { UserRole, type AuthUserSummary, type ApiPaginationMeta, type PublicReviewSummary, type PlatformConfigResponse } from '@astrodev/types';
 import { calculateJanamKundli } from '@astrodev/utils';
 import { ApiClientError } from './api';
 import { FALLBACK_ASTROLOGER, FALLBACK_SERVICES } from '@/services/astrology.service';
@@ -54,6 +54,15 @@ export async function previewRequest(path:string,options:RequestInit & {token?:s
   const q=new URLSearchParams(search);
   const method=options.method||'GET';
   const b:Row=typeof options.body==='string'?JSON.parse(options.body):{};
+  if (method === 'GET' && pathname === '/platform/config') {
+    return { data: {
+      maintenanceMode: false, maintenanceBanner: '', minRechargeInr: 199, freeTrialEnabled: true,
+      rechargePacks: [199, 499, 999, 1999, 4999].map(amountInr => ({
+        amountInr, bonusPaise: 0, featured: amountInr === 499, tag: 'Preview credits',
+      })),
+      activePromos: [],
+    } satisfies PlatformConfigResponse };
+  }
   const s=read();
   const out=(data:unknown)=>{write(s);return {data};};
   const auth=()=>account(s,options.token);

@@ -1,5 +1,6 @@
 'use client';
 
+import { usePlatform } from '@/components/PlatformConfig';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -24,7 +25,6 @@ import { apiRequest } from '@/lib/api';
 import { openRazorpayCheckout } from '@/lib/razorpay';
 import {
   computePromoBonusPreviewPaise,
-  FALLBACK_WALLET_POLICY,
   isSandboxCheckoutOrder,
   type InitiatedPaymentMetadata,
 } from '@/lib/wallet-helpers';
@@ -35,14 +35,6 @@ import {
   updateAutoRechargeConfig,
 } from '@/services/sanctuary.service';
 import { useAuthStore } from '@/store/auth.store';
-
-const PACKS = [
-  { amount: 199, tag: '10 mins chat' },
-  { amount: 499, tag: 'Most Popular', featured: true },
-  { amount: 999, tag: 'Extended reading' },
-  { amount: 1999, tag: 'Anushthan Ready' },
-  { amount: 4999, tag: 'Annual Sankalp' },
-];
 
 interface InitiatedOrder {
   id: string;
@@ -60,7 +52,7 @@ export default function WalletPage() {
 
   const [selectedAmount, setSelectedAmount] = useState(499);
   const [customAmount, setCustomAmount] = useState('499');
-  const [promoCode, setPromoCode] = useState('VEDIC150');
+  const [promoCode, setPromoCode] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'CARD' | 'NETBANKING' | 'WALLET'>('UPI');
   const [upiId, setUpiId] = useState('rahul@okaxis');
   const [showQr, setShowQr] = useState(false);
@@ -120,11 +112,9 @@ export default function WalletPage() {
     }
   }, [autoRechargeQuery.data]);
 
-  const policy = walletQuery.data?.policy ?? FALLBACK_WALLET_POLICY;
-  const previewBonusPaise = useMemo(
-    () => computePromoBonusPreviewPaise(selectedAmount, promoCode, policy.activePromos),
-    [selectedAmount, promoCode, policy.activePromos],
-  );
+  const { config: policy, paused, notice, explainError } = usePlatform();
+  const previewBonusPaise = policy
+    ? computePromoBonusPreviewPaise(selectedAmount, promoCode, policy.activePromos) : 0;
 
   const saveAutoRechargeMutation = useMutation({
     mutationFn: (payload: AutoRechargeConfigUpdateRequest) =>
@@ -183,6 +173,7 @@ export default function WalletPage() {
       return;
     }
 
+    if (!policy || paused || loading) return;
     if (selectedAmount < policy.minRechargeInr) {
       setErrorMessage(`Minimum recharge is ₹${policy.minRechargeInr} per platform policy.`);
       return;
@@ -247,7 +238,7 @@ export default function WalletPage() {
         gatewaySignature: rzpPayload.razorpay_signature,
       });
     } catch (err) {
-      const msg = (err as Error).message;
+      const msg = explainError(err);
       setErrorMessage(msg);
       toast.error(msg);
     } finally {
@@ -312,7 +303,7 @@ export default function WalletPage() {
 
         {/* Dynamic DB-Backed Promo Banners */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {policy.activePromos.map((promo, idx) => (
+          {policy?.activePromos.map((promo, idx) => (
             <div
               key={promo.code}
               className={`rounded-2xl bg-gradient-to-r from-[#281b0a] to-[#1f1506] border ${
@@ -350,25 +341,25 @@ export default function WalletPage() {
           <Card className="lg:col-span-7 space-y-5">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-headline-md text-headline-md text-white">Select Recharge Pack</h2>
-              <span className="text-xs text-[#c5b49d]">Min recharge: ₹{policy.minRechargeInr}</span>
+              <span className="text-xs text-[#c5b49d]">{policy && `Min recharge: ₹${policy.minRechargeInr}`}</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-              {PACKS.map((p) => {
-                const active = selectedAmount === p.amount;
-                const belowMin = p.amount < policy.minRechargeInr;
+              {policy?.rechargePacks.map((p) => {
+                const active = selectedAmount === p.amountInr;
+                const belowMin = p.amountInr < policy.minRechargeInr;
                 const packBonus = computePromoBonusPreviewPaise(
-                  p.amount,
+                  p.amountInr,
                   promoCode,
                   policy.activePromos,
                 );
                 return (
                   <button
-                    key={p.amount}
+                    key={p.amountInr}
                     type="button"
                     disabled={belowMin}
                     onClick={() => {
-                      setSelectedAmount(p.amount);
-                      setCustomAmount(String(p.amount));
+                      setSelectedAmount(p.amountInr);
+                      setCustomAmount(String(p.amountInr));
                     }}
                     className={`rounded-2xl p-4 text-left border transition-all ${
                       belowMin
@@ -379,7 +370,7 @@ export default function WalletPage() {
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="font-display text-headline-md text-white">₹{p.amount}</span>
+                      <span className="font-display text-headline-md text-white">₹{p.amountInr}</span>
                       {p.featured ? <Badge tone="saffron">Popular</Badge> : null}
                     </div>
                     <div className="text-label-sm text-[#5edf7e] mt-2">
@@ -398,13 +389,13 @@ export default function WalletPage() {
                 <span className="text-xs text-[#c5b49d] font-semibold">Custom Amount (₹)</span>
                 <input
                   type="number"
-                  min={50}
+                  min={policy?.minRechargeInr}
                   max={100000}
                   value={customAmount}
                   onChange={(e) => {
                     setCustomAmount(e.target.value);
                     const val = Number(e.target.value);
-                    if (Number.isFinite(val) && val >= 50) setSelectedAmount(Math.floor(val));
+                    setSelectedAmount(Number.isInteger(val) && val > 0 ? val : 0);
                   }}
                   className="w-full h-9 rounded-lg bg-[#0e0801] border border-[#3f301d] px-2.5 text-sm text-white"
                 />
@@ -504,7 +495,8 @@ export default function WalletPage() {
               </div>
             ) : null}
 
-            <Button onClick={handleInitiateRecharge} isLoading={loading} shimmer className="w-full">
+            {paused && <p role="status">{notice}</p>}
+            <Button disabled={paused || !policy || selectedAmount < policy.minRechargeInr} onClick={handleInitiateRecharge} isLoading={loading} shimmer className="w-full">
               Proceed to Pay ₹{selectedAmount} via {paymentMethod} →
             </Button>
             {!user ? (
@@ -686,9 +678,9 @@ export default function WalletPage() {
               onChange={(e) => setAutoConfig((c) => ({ ...c, thresholdInr: Number(e.target.value) }))}
             />
             <Input
-              label={`Auto Top-up Pack (₹, min ₹${policy.minRechargeInr})`}
+              label={policy ? `Auto Top-up Pack (₹, min ₹${policy.minRechargeInr})` : "Auto Top-up Pack"}
               type="number"
-              min={policy.minRechargeInr}
+              min={policy?.minRechargeInr}
               max={100000}
               value={autoConfig.topupInr}
               onChange={(e) => setAutoConfig((c) => ({ ...c, topupInr: Number(e.target.value) }))}
@@ -723,12 +715,13 @@ export default function WalletPage() {
               </Button>
               <Button
                 size="sm"
-                isLoading={saveAutoRechargeMutation.isPending}
+                disabled={!policy} isLoading={saveAutoRechargeMutation.isPending}
                 onClick={() => {
                   if (!accessToken) {
                     setAutoError('Sign in first to save auto-recharge preferences.');
                     return;
                   }
+                  if (!policy) return;
                   const parsed = autoRechargeConfigSchema.safeParse(autoConfig);
                   if (!parsed.success) {
                     setAutoError(parsed.error.issues[0]?.message ?? 'Invalid auto-recharge values.');

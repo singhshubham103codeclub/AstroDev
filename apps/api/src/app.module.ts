@@ -12,6 +12,7 @@ import { DatabaseModule } from './database/database.module';
 import { RedisService } from './database/redis.service';
 import { IntegrationsModule } from './integrations/integrations.module';
 import { JobsModule } from './jobs/jobs.module';
+import { PlatformModule } from './modules/platform/platform.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { AstrologerPanelModule } from './modules/astrologer-panel/astrologer-panel.module';
 import { AstrologyModule } from './modules/astrology/astrology.module';
@@ -56,6 +57,7 @@ void getAllowedCorsOrigins;
     ReviewsModule,
     AstrologerPanelModule,
     SupportModule,
+    PlatformModule,
     AdminModule,
   ],
   providers: [

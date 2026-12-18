@@ -6,10 +6,10 @@
 
 ## 1. Project Status
 
-- **Last verified** 2026-12-17
-- **Baseline** [`8f323dd`](https://github.com/singhshubham103codeclub/AstroDev/commit/8f323ddb4af7b8ec2e57c6e1f38f33d12c708078)
-- **Branch** `feat/phase-2c3-astrologer-operations`
-- **Phase 2C.3** — Astrologer operations implemented on the feature branch. Merge requires approval.
+- **Last verified** 2026-12-18
+- **Baseline** [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009)
+- **Branch** `feat/phase-2c4a-platform-settings`
+- **Phase 2C.4A** — Platform settings and maintenance mode. Merge requires approval.
 - **Completed Milestones**:
   - `Phase 0` — Project requirements and design (`COMPLETED`)
   - `Phase 1` — Architecture, monorepo and frontend (`COMPLETED`)
@@ -22,8 +22,9 @@
   - `Phase 2B.3` — Consultation lifecycle, billing, and WebSocket reliability (`COMPLETED` — merged into `main` PR [`#7`](https://github.com/singhshubham103codeclub/AstroDev/pull/7) at `ce09d4c` with CI green; live A/V WebRTC SDK pending external RTC credentials)
   - Phase 2C.1 merged in [PR #8](https://github.com/singhshubham103codeclub/AstroDev/pull/8) at `f686e80`. [Main CI 49618099175](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49618099175) passed.
   - Phase 2C.2 — [PR #9](https://github.com/singhshubham103codeclub/AstroDev/pull/9) passed [CI run 49991271485](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49991271485) on `7d7e524`, including PostgreSQL 16, Redis 7, production builds and Playwright. Phase 2C.2 merged in [PR #9](https://github.com/singhshubham103codeclub/AstroDev/pull/9) at [`8f323dd`](https://github.com/singhshubham103codeclub/AstroDev/commit/8f323ddb4af7b8ec2e57c6e1f38f33d12c708078). [Main CI 49992582330](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49992582330) passed.
+  - Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed.
 - **In-progress milestones**
-  - Phase 2C.3 adds seven REST routes. Later phases have 24 remaining REST additions.
+  - Phase 2C.4A adds three routes. 21 planned additions remain.
 - **Not Started Milestones**:
   - `Final Phase` — Production readiness and deployment (`NOT_STARTED`)
 
@@ -47,7 +48,8 @@ Status definitions: `COMPLETED` | `IN_PROGRESS` | `PARTIALLY_IMPLEMENTED` | `NOT
 | **Phase 2B.3** | Consultation lifecycle and WebSockets | `COMPLETED` | Implemented canonical `ConsultationSession.id` room resolution, atomic `POST /consultations/:id/pause` & `/resume`, additive `20261215180000_consultation_billing_idempotency` migration, pause-excluding settlement using persisted `Booking.holdPaise` & single-increment `Astrologer.totalConsultations`, `300s` free-trial enforcement (`paidContinuationAuthorizedAt`), Redis-locked `ConsultationBillingTickerService` (`session:tick`, low-balance/trial-limit auto-end, single `session:end`), unified REST/WS chat + `clientMessageId` dedup + `REMEDY` RBAC, `resolveAstrologer(userId, role)` & remedies ownership (`61` REST total / `37` missing remaining, `6/6` core WS events). Merged into `main` PR [`#7`](https://github.com/singhshubham103codeclub/AstroDev/pull/7) (`ce09d4c`) with CI green; live A/V WebRTC client SDK pending external credentials. |
 | **Phase 2C.1** | Production customer support tickets | `COMPLETED` | Phase 2C.1 merged in [PR #8](https://github.com/singhshubham103codeclub/AstroDev/pull/8) at `f686e80`. [Main CI 49618099175](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49618099175) passed. External email and SMS delivery still require configured providers. |
 | **Phase 2C.2** | Production reviews and moderation | `COMPLETED` | [PR #9](https://github.com/singhshubham103codeclub/AstroDev/pull/9) passed [CI run 49991271485](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49991271485) on `7d7e524`, including PostgreSQL 16, Redis 7, production builds and Playwright. Phase 2C.2 merged in [PR #9](https://github.com/singhshubham103codeclub/AstroDev/pull/9) at [`8f323dd`](https://github.com/singhshubham103codeclub/AstroDev/commit/8f323ddb4af7b8ec2e57c6e1f38f33d12c708078). [Main CI 49992582330](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49992582330) passed. |
-| **Phase 2C.3** | Astrologer operations | `COMPLETED` | Profile and rates, queue, guarded status actions, eligible revenue, reconciliation, withdrawals and manual admin decisions implemented on the feature branch. |
+| **Phase 2C.3** | Astrologer operations | `COMPLETED` | Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed. |
+| **Phase 2C.4A** | Platform settings and maintenance | `IMPLEMENTED` | Public config, ADMIN access, database enforcement and synchronized UI on the feature branch. |
 | **Phase 2D** | Frontend-backend integration | `PARTIALLY_IMPLEMENTED` | Reviews and support tickets now use the live API. Unrelated admin and external-provider workflows remain. |
 | **Final Phase** | Production readiness and deployment | `NOT_STARTED` | `infrastructure/docker/Dockerfile.*` and `.github/workflows/ci.yml` exist; production deployment guide, reverse-proxy/TLS manifests, live external provider verification, Redis horizontal adapters (`@socket.io/redis-adapter`, Redis throttler), and full-stack live E2E remain unstarted. |
 
@@ -200,13 +202,22 @@ Phase 2C.1 merged in [PR #8](https://github.com/singhshubham103codeclub/AstroDev
 
 ### Phase 2C.3 — Production astrologer operations
 
-- Implementation `2121042` adds five panel and two administrator routes. The inventory now contains 74 REST routes with 24 planned additions remaining.
+- Implementation `2121042` adds five panel and two administrator routes. At that milestone the inventory contained 74 REST routes with 24 planned additions remaining.
 - Local verification covered 175 unit and HTTP tests, 34 PostgreSQL 16 and Redis 7 tests, 10 Playwright cases using intercepted APIs and 30 Stitch tests.
 - The panel uses authenticated profile, shift, booking, earnings and payout data. An unlinked administrator can inspect the primary overview and queue. Mutations and personal history require ownership. Changes preserve historical charges and contracted rates.
 - A no-show requires an expired slot and an unstarted session. The transaction frees the wallet hold and slot, cancels the session, records history and notifies the customer. The existing consultation service handles starts and settlement.
 - Migration `20261217130000_astrologer_earnings` adds commission snapshots, linked deductions and normalized transfer uniqueness. The [operations guide](BACKEND_IMPLEMENTATION_PLAN.md#5-phase-2c3-deployment-and-reconciliation) covers preflight checks, dry runs, pending adjustments and manual transfer verification.
 - Payouts reserve net earnings once. Administrators record bank-verified transfers or reject requests with reasons. The system never initiates transfers. External notification delivery, live media and banking integration remain separate work.
 
+### Phase 2C.4A — Platform settings and maintenance
+
+- The three [platform and admin routes](API_CONTRACTS.md#maintenance-policy) bring the inventory to 77 REST routes. No new schema migration is required.
+- Admin edits require the last observed version and commit with the audit entry. The public web app reads a shared policy. Redis caches for up to 60 seconds with PostgreSQL validation and post-commit deletion.
+- Maintenance blocks new bookings, recharge initiation and paid pooja orders. Payment completion, existing consultations, payouts and administrator recovery remain available.
+- Local verification covered 177 unit and HTTP tests, 36 live PostgreSQL 16 and Redis 7 tests, 12 Playwright cases using intercepted APIs, 30 Stitch tests and four production builds.
+- Additional checks against the compiled Nest API exercised administrator and customer authentication, policy changes, stale edits, maintenance and recovery using isolated PostgreSQL and Redis. Concurrent first reads initialized one row in an empty test schema. No real payment was initiated.
+- Phase 2C.4B will address customer suspension and astrologer governance on separate branches.
+
 ## 4. Remaining implementation
 
-See [API inventory](API_INVENTORY.md) for the 24 remaining endpoints, including administrator governance, fulfillment and reporting.
+See [API inventory](API_INVENTORY.md) for the 21 remaining endpoints, including administrator governance, fulfillment and reporting.

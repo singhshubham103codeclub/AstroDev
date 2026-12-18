@@ -103,7 +103,10 @@ function createLifecycleSimInfra() {
     },
     platformSetting: {
       findUnique: async () => ({
-        id: 'default',
+        id: 'global',
+        freeTrialEnabled: true,
+        maintenanceMode: false,
+        platformCommissionPercent: 20,
         minRechargeInr: 100,
         freeTrialSeconds: FREE_TRIAL_MAX_SECONDS,
         instantBookingBufferMin: 5,

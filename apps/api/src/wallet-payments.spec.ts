@@ -583,6 +583,25 @@ afterEach(() => {
 });
 
 describe('Phase 2B.2 Wallet, Payments, Promos, Refunds & Pooja Safety Suite', () => {
+  it('fails closed on policy outages and on maintenance enabled during gateway dispatch', async () => {
+    const { prisma, state } = createStatefulWalletPrismaHarness();
+    const gateway = new HmacPaymentGatewayAdapter();
+    const create = vi.spyOn(gateway, 'createOrder').mockImplementation(async input => {
+      state.platformSetting.maintenanceMode = true;
+      return { ...input, provider: 'test', mode: 'development', gatewayOrderId: 'pending', checkoutConfig: {} };
+    });
+    const service = new WalletService(prisma, mockJobs, gateway);
+    const initiate = () => service.initiateRecharge('cust_1', {
+      amountInr: 500, paymentMethod: 'UPI', idempotencyKey: 'config-transition',
+    });
+    vi.spyOn(prisma.platformSetting, 'findUnique').mockRejectedValueOnce(new Error('offline'));
+    await expect(initiate()).rejects.toMatchObject({ status: 503, response: { code: 'PLATFORM_CONFIG_UNAVAILABLE' } });
+    expect(create).not.toHaveBeenCalled();
+    await expect(initiate()).rejects.toMatchObject({ status: 503, response: { code: 'MAINTENANCE_MODE' } });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(state.payments.size).toBe(0);
+  });
+
   it('enforces PlatformSetting.minRechargeInr, DB PromoCode rules, redemption limits, and idempotency conflicts', async () => {
     const { prisma, state } = createStatefulWalletPrismaHarness();
     process.env.NODE_ENV = 'test';
@@ -630,6 +649,13 @@ describe('Phase 2B.2 Wallet, Payments, Promos, Refunds & Pooja Safety Suite', ()
     expect(p1.bonusPaise).toBe(20000);
     expect(p1.promoCode).toBe('WELCOME100');
 
+    state.platformSetting.maintenanceMode = true;
+    const orders = vi.spyOn(gateway, 'createOrder');
+    await expect(walletService.initiateRecharge('cust_1', {
+      amountInr: 299, paymentMethod: 'UPI', idempotencyKey: 'during_maintenance',
+    })).rejects.toMatchObject({ status: 503, response: { code: 'MAINTENANCE_MODE' } });
+    expect(orders).not.toHaveBeenCalled();
+
     // Exact idempotent replay returns same payment
     const p1Replay = await walletService.initiateRecharge('cust_1', {
       amountInr: 250,
@@ -638,6 +664,8 @@ describe('Phase 2B.2 Wallet, Payments, Promos, Refunds & Pooja Safety Suite', ()
       idempotencyKey: 'rcg_valid_welcome_1',
     });
     expect(p1Replay.id).toBe(p1.id);
+    expect(orders).not.toHaveBeenCalled();
+    state.platformSetting.maintenanceMode = false;
 
     // Retry with changed amount or promo code rejects with 409 conflict
     await expect(
@@ -712,6 +740,7 @@ describe('Phase 2B.2 Wallet, Payments, Promos, Refunds & Pooja Safety Suite', ()
       paymentMethod: 'UPI',
       idempotencyKey: 'rcg_real_1',
     });
+    state.platformSetting.maintenanceMode = true;
     expect(order.gatewayOrderId).toBe('order_rzp_live_1');
     // Real mode NEVER emits devSignatureHint or sampleGatewayPaymentId
     const cfg = (order.metadata as any).checkoutConfig;
@@ -869,6 +898,7 @@ describe('Phase 2B.2 Wallet, Payments, Promos, Refunds & Pooja Safety Suite', ()
     const walletService = new WalletService(prisma, mockJobs, gateway);
     const adminController = new AdminController(prisma, gateway);
 
+    state.platformSetting.maintenanceMode = true;
     state.payments.set('pay_native_1', {
       id: 'pay_native_1',
       userId: 'cust_1',
@@ -1071,6 +1101,13 @@ describe('Phase 2B.2 Wallet, Payments, Promos, Refunds & Pooja Safety Suite', ()
     expect(o1.idempotencyKey).toBe('pooja_idem_unique_1');
     expect(state.wallets.get('cust_1').balancePaise).toBe(90000); // 400000 - 310000
 
+    state.platformSetting.maintenanceMode = true;
+    await expect(astrologyService.createPoojaOrder('cust_1', {
+      serviceId: 'navagraha-shanti-pooja', sankalpName: 'Seeker One', gotra: 'Kashyap',
+      preferredDate: '2026-12-20', idempotencyKey: 'pooja_maintenance',
+    })).rejects.toMatchObject({ status: 503, response: { code: 'MAINTENANCE_MODE' } });
+    expect(state.poojaOrders.size).toBe(1);
+
     // Replay returns exact order with zero extra debits
     const o1Replay = await astrologyService.createPoojaOrder('cust_1', {
       serviceId: 'navagraha-shanti-pooja',
@@ -1080,6 +1117,7 @@ describe('Phase 2B.2 Wallet, Payments, Promos, Refunds & Pooja Safety Suite', ()
       idempotencyKey: 'pooja_idem_unique_1',
     });
     expect(o1Replay.id).toBe(o1.id);
+    state.platformSetting.maintenanceMode = false;
     expect(state.wallets.get('cust_1').balancePaise).toBe(90000);
 
     // Mismatched parameter with same idempotency key rejects 409

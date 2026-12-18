@@ -1,3 +1,4 @@
+import { TrialText } from '@/components/PlatformConfig';
 import React from 'react';
 import Link from 'next/link';
 import { Badge, Button, Card, MaterialIcon } from '@astrodev/ui';
@@ -33,7 +34,7 @@ export default function LoveGuidancePage() {
             </div>
             <div className="flex flex-wrap gap-3 pt-2">
               <Link href="/book?format=CHAT&topic=Love%20%26%20Relationship&instant=true">
-                <Button shimmer>Start Free Chat on This Topic →</Button>
+                <Button shimmer><TrialText fallback="Chat on This Topic →">Start Free Chat on This Topic →</TrialText></Button>
               </Link>
               <Link href="/book?format=AUDIO&topic=Love%20%26%20Relationship">
                 <Button variant="secondary">Book Voice Call @ ₹31/m</Button>
@@ -108,7 +109,7 @@ export default function LoveGuidancePage() {
         {/* Mobile Sticky CTA */}
         <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#150d01]/95 border-t border-[#3f301d] p-3 flex items-center gap-3">
           <Link href="/book?format=CHAT&topic=Love%20%26%20Relationship&instant=true" className="flex-1">
-            <Button size="sm" shimmer className="w-full">First Chat FREE</Button>
+            <Button size="sm" shimmer className="w-full"><TrialText fallback="Start Chat">First Chat FREE</TrialText></Button>
           </Link>
           <Link href="/kundli-matching" className="flex-1">
             <Button size="sm" variant="outline" className="w-full">Match Kundli</Button>

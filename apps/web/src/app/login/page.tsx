@@ -1,5 +1,6 @@
 'use client';
 
+import { TrialText } from '@/components/PlatformConfig';
 import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -194,11 +195,11 @@ function LoginContent() {
             <div className="space-y-4">
               <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/15 border border-primary/30 text-label-sm text-primary">
                 <MaterialIcon name="stars" className="text-[16px]" />
-                First Chat is FREE
+                <TrialText fallback="Private consultations">First Chat is FREE</TrialText>
               </span>
               <h1 className="font-display text-display-mobile text-white">Namaste, Sign In</h1>
               <p className="text-body-md text-on-surface-variant">
-                Your first 5-minute consultation with Acharya Dev Sharma is complimentary. Access
+                Speak with Acharya Dev Sharma. Access
                 your encrypted Kundli reports, wallet passbook, and session archives.
               </p>
             </div>

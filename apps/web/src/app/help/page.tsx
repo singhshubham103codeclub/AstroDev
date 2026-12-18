@@ -30,7 +30,7 @@ import {
 import { useAuthStore } from '@/store/auth.store';
 
 const FAQS = [
-  { id: '01', cat: 'Bookings', q: 'How does the First Chat FREE work?', a: 'Every newly verified seeker receives up to 5 minutes of complimentary 1-on-1 chat guidance with Acharya Dev Sharma before per-minute Dakshina billing begins.' },
+  { id: '01', cat: 'Bookings', q: 'How does the First Chat FREE work?', a: 'When available, the booking page shows eligible seekers a one-time trial of up to five minutes on instant chat. Continuing at the paid rate requires authorization.' },
   { id: '02', cat: 'Wallet', q: 'What happens if my call or chat disconnects?', a: 'Our workspace monitors live heartbeats and stops billing immediately on network loss. Unused balance remains safely in your Dakshina ledger.' },
   { id: '03', cat: 'Kundli', q: 'How are Kundli calculations performed?', a: 'All charts use Lahiri (Chitrapaksha) Ayanamsa with VSOP87/ELP2000 planetary ephemeris coordinates.' },
   { id: '04', cat: 'Bookings', q: 'Can I reschedule or cancel an upcoming slot?', a: 'Yes, open your Consultation Sanctuary Dashboard to reschedule to another open IST slot or cancel with automatic wallet hold release.' },

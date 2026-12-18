@@ -1126,6 +1126,10 @@ export interface PlatformSettingSummary {
 }
 
 /** Request payload to update global platform settings. */
+export interface PatchPlatformSettingsRequest extends UpdatePlatformSettingsRequest {
+  expectedUpdatedAt: string;
+}
+
 export interface UpdatePlatformSettingsRequest {
   platformCommissionPercent?: number;
   gstPercent?: number;

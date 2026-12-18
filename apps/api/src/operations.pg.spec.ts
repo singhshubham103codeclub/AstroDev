@@ -17,6 +17,7 @@ import { AvailabilityService } from './modules/services/availability.service';
 import { ConsultationsService } from './modules/consultations/consultations.service';
 import { WalletService } from './modules/wallet/wallet.service';
 import { earnings, reconcile } from './modules/payouts/earnings';
+import { PlatformService, CONFIG_KEY } from './modules/platform/platform.service';
 import { PayoutsService } from './modules/payouts/payouts.service';
 
 describe('Astrologer operations in PostgreSQL', () => {
@@ -167,6 +168,145 @@ describe('Astrologer operations in PostgreSQL', () => {
   afterAll(async () => {
     await redis.onModuleDestroy();
     await db.$disconnect();
+  });
+
+  it('serializes concurrent settings, rolls back failed audits and ignores stale Redis fills', async () => {
+    const otherDb = new PrismaService();
+    const otherRedis = new RedisService();
+    const localRedis = new RedisService();
+    const a = new PlatformService(db, localRedis);
+    const b = new PlatformService(otherDb, otherRedis);
+    const before = await a.getSettings();
+    const expectedUpdatedAt = before.updatedAt.toISOString();
+    try {
+      await redis.del(CONFIG_KEY);
+      await b.publicConfig();
+      const stale = await otherRedis.getString(CONFIG_KEY);
+      expect(stale).toBeTruthy();
+      const ttl = await otherRedis.getClient()!.ttl(CONFIG_KEY);
+      expect(ttl).toBeGreaterThan(0);
+      expect(ttl).toBeLessThanOrEqual(60);
+      const writes = await Promise.allSettled(
+        [a, b].map((api, i) =>
+          api.update(admin, { expectedUpdatedAt, minRechargeInr: 701 + i, maintenanceMode: true }),
+        ),
+      );
+      expect(writes.filter((w) => w.status === 'fulfilled')).toHaveLength(1);
+      expect(writes.find((w) => w.status === 'rejected')).toMatchObject({
+        reason: { status: 409, response: { code: 'SETTINGS_CONFLICT' } },
+      });
+      expect(await redis.getString(CONFIG_KEY)).toBeNull();
+      const saved = await a.getSettings();
+      expect(saved.gstPercent).toBe(before.gstPercent);
+      expect(saved.updatedBy).toBe(admin);
+      const retry = await b.update(admin, {
+        expectedUpdatedAt,
+        minRechargeInr: saved.minRechargeInr,
+        maintenanceMode: true,
+      });
+      expect(retry.updatedAt).toEqual(saved.updatedAt);
+      expect(await db.adminAuditLog.findMany({ where: { actorId: admin } })).toMatchObject([
+        {
+          action: 'PLATFORM_SETTINGS_UPDATED',
+          beforeJson: { minRechargeInr: before.minRechargeInr },
+          afterJson: { minRechargeInr: saved.minRechargeInr, maintenanceMode: true },
+        },
+      ]);
+      await otherRedis.setString(CONFIG_KEY, stale!, 60);
+      expect(await b.publicConfig()).toMatchObject({
+        maintenanceMode: true,
+        minRechargeInr: saved.minRechargeInr,
+      });
+      const recovery = { expectedUpdatedAt: saved.updatedAt.toISOString(), maintenanceMode: false };
+      // A nonexistent actor forces a real FK failure on the audit insert.
+      await expect(a.update(randomUUID(), recovery)).rejects.toMatchObject({ code: 'P2003' });
+      expect(await b.getSettings()).toEqual(saved);
+      await localRedis.onModuleDestroy();
+      expect((await a.publicConfig()).maintenanceMode).toBe(true);
+      await a.update(admin, recovery);
+      expect((await b.publicConfig()).maintenanceMode).toBe(false);
+    } finally {
+      await db.platformSetting.update({ where: { id: 'global' }, data: before });
+      await otherRedis.del(CONFIG_KEY);
+      await localRedis.onModuleDestroy();
+      await otherRedis.onModuleDestroy();
+      await otherDb.$disconnect();
+    }
+  });
+
+  it('preserves grants, settles during maintenance and snapshots the new commission once', async () => {
+    const cache = new RedisService();
+    const platform = new PlatformService(db, cache);
+    const before = await platform.getSettings();
+    const chat = (expectsFreeTrial = true) =>
+      bookings.createBooking(userId, {
+        serviceId,
+        astrologerId,
+        format: ConsultationFormat.CHAT,
+        topic: 'Trial',
+        isInstant: true,
+        expectsFreeTrial,
+      });
+    try {
+      const disabled = await platform.update(admin, {
+        expectedUpdatedAt: before.updatedAt.toISOString(),
+        freeTrialEnabled: false,
+      });
+      await expect(chat()).rejects.toMatchObject({ response: { code: 'FREE_TRIAL_UNAVAILABLE' } });
+      expect((await chat(false)).holdPaise).toBe(500);
+      expect((await db.user.findUniqueOrThrow({ where: { id: userId } })).isFirstChatFreeUsed).toBe(
+        false,
+      );
+      const enabled = await platform.update(admin, {
+        expectedUpdatedAt: disabled.updatedAt.toISOString(),
+        freeTrialEnabled: true,
+      });
+      const claims = await Promise.allSettled([chat(), chat()]);
+      expect(claims.filter((c) => c.status === 'fulfilled')).toHaveLength(1);
+      const trial = await db.booking.findFirstOrThrow({ where: { userId, isFreeTrial: true } });
+      const paid = await book();
+      const suspended = await platform.update(admin, {
+        expectedUpdatedAt: enabled.updatedAt.toISOString(),
+        maintenanceMode: true,
+        freeTrialEnabled: false,
+        platformCommissionPercent: 31,
+      });
+      const count = await db.booking.count({ where: { userId } });
+      await expect(book()).rejects.toMatchObject({
+        status: 503,
+        response: { code: 'MAINTENANCE_MODE' },
+      });
+      expect(await db.booking.count({ where: { userId } })).toBe(count);
+      await panel.transition(owner, trial.id, start);
+      await panel.transition(owner, trial.id, complete);
+      expect(await db.booking.findUnique({ where: { id: trial.id } })).toMatchObject({
+        isFreeTrial: true,
+        holdPaise: 0,
+      });
+      await panel.transition(owner, paid.id, start);
+      await db.consultationSession.update({
+        where: { bookingId: paid.id },
+        data: { startedAt: new Date(Date.now() - 30000) },
+      });
+      await panel.transition(owner, paid.id, complete);
+      await platform.update(admin, {
+        expectedUpdatedAt: suspended.updatedAt.toISOString(),
+        maintenanceMode: false,
+        platformCommissionPercent: 10,
+      });
+      expect(
+        await db.consultationSession.findUnique({ where: { bookingId: paid.id } }),
+      ).toMatchObject({
+        status: 'COMPLETED',
+        commissionPercent: 31,
+        totalChargedPaise: 5100,
+      });
+      expect((await summary()).platformCommissionPaise).toBe(1581);
+    } finally {
+      await db.platformSetting.update({ where: { id: 'global' }, data: before });
+      await cache.del(CONFIG_KEY);
+      await cache.onModuleDestroy();
+    }
   });
 
   it('scopes queue beyond 30 with stable ties, name, reference, status and format filters', async () => {

@@ -1,3 +1,4 @@
+import { requireOpenPlatform } from '../platform/policy';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import PDFDocument from 'pdfkit';
@@ -297,6 +298,7 @@ export class AstrologyService {
           return existingInTx;
         }
 
+        await requireOpenPlatform(tx, true);
         const order = await tx.poojaOrder.create({
           data: {
             userId,

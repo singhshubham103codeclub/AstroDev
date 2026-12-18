@@ -1,5 +1,6 @@
 'use client';
 
+import { usePlatform } from '@/components/PlatformConfig';
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -20,6 +21,7 @@ const NAV_ITEMS = [
 ];
 
 export function SiteHeader() {
+  const { config, offerTrial, retry, notice } = usePlatform();
   const pathname = usePathname();
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -33,14 +35,15 @@ export function SiteHeader() {
   }
 
   return (
-    <div className="fixed top-0 left-0 right-0 z-50 flex flex-col">
+    <div className="sticky top-0 z-50 flex flex-col">
       {/* Top Announcement Bar matching Stitch web_standard */}
       <div className="w-full bg-[#f7ee7a] py-1.5 px-4 text-center text-[#1c1304] text-xs font-bold flex items-center justify-center gap-1.5 tracking-wide shadow-md">
         <MaterialIcon name="star" className="text-sm font-bold leading-none text-[#1c1304]" />
-        <span>
-          {language === 'hi'
-            ? 'पहली चैट मुफ़्त है — वैदिक मार्गदर्शन का अनुभव करें'
-            : 'First Chat is FREE — no payment needed to try Vedic Guidance'}
+        <span className="min-w-0 break-words" role="status">
+          {config?.maintenanceBanner || (config?.maintenanceMode ? notice : offerTrial
+            ? language === 'hi' ? 'पहली चैट के 5 मिनट मुफ़्त' : 'First instant chat • 5 minutes FREE'
+            : 'AstroDev • Vedic Guidance')}
+          {retry && <button className="ml-2 underline" onClick={() => retry()}>Retry availability</button>}
         </span>
         <MaterialIcon name="star" className="text-sm font-bold leading-none text-[#1c1304]" />
       </div>
@@ -131,7 +134,7 @@ export function SiteHeader() {
               href="/book?instant=true"
               className="h-10 md:h-11 px-4 md:px-5 rounded-full bg-[#f7ee7a] text-[#1c1304] font-label-md text-label-md font-bold inline-flex items-center justify-center hover:brightness-105 active:scale-95 transition-all shadow-[0_0_18px_rgba(247,238,122,0.35)] btn-shimmer whitespace-nowrap"
             >
-              {language === 'hi' ? 'पहली चैट मुफ़्त' : 'First Chat FREE'}
+              {offerTrial ? (language === 'hi' ? 'पहली चैट मुफ़्त' : 'First Chat FREE') : (language === 'hi' ? 'परामर्श' : 'Consultations')}
             </Link>
 
             <button

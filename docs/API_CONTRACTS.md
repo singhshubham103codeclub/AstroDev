@@ -1,8 +1,8 @@
 # AstroDev — Proposed & Remediation API Contracts
 
-> **Last Verified**: `2026-12-17` | **Base URL**: `/api/v1` | **WebSocket Namespace**: `/consultations`
+> **Last Verified**: `2026-12-18` | **Base URL**: `/api/v1` | **WebSocket Namespace**: `/consultations`
 > All endpoints must conform to `ResponseEnvelopeInterceptor` (`{ success: true, data, meta?, timestamp }`) and `GlobalExceptionFilter` (`{ success: false, error: { code, message, details? }, timestamp }`), validated via `ZodValidationPipe` with shared schemas in `packages/validations` and shared interfaces/enums in `packages/types`.
-> Phase 2C.2 merged in [PR #9](https://github.com/singhshubham103codeclub/AstroDev/pull/9) at [`8f323dd`](https://github.com/singhshubham103codeclub/AstroDev/commit/8f323ddb4af7b8ec2e57c6e1f38f33d12c708078). [Main CI 49992582330](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49992582330) passed. Phase 2C.3 brings the controller inventory to 74 REST routes. Of 42 planned additions, 18 are implemented and 24 remain. The six WebSocket events are unchanged.
+> Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed. Phase 2C.4A brings the controller inventory to 77 REST routes. Of 42 planned additions, 21 are implemented and 21 remain. The six WebSocket events are unchanged.
 
 ---
 
@@ -45,42 +45,41 @@ For full request/response contracts of the `56` already-implemented REST routes 
 
 ---
 
-## 2. Planned REST API Contracts (18 implemented, 24 remaining)
+## 2. Planned REST API Contracts (21 implemented, 21 remaining)
 
 ### 2.1 Platform Configuration (`PlatformController`)
 
 #### 1. `GET /api/v1/platform/config`
-- **Implementation Status**: `NOT_IMPLEMENTED` (Backbone models `PlatformSetting` (`id = 'global'`) and `PromoCode` + seed data verified in Phase 2A.1, and `PlatformConfigResponse` added in `@astrodev/types`; controller/service route not implemented yet).
-- **Business Purpose**: Expose public runtime configuration (maintenance banner, free-trial eligibility flag, minimum recharge threshold, active recharge packs & promo rules) so `apps/web` stays synchronized with Admin Settings without reading `localStorage`.
-- **Auth & RBAC**: `@Public()` (public read).
-- **Resource Ownership & Idempotency**: Public singleton read (`id = 'global'`); safe/idempotent `GET`.
-- **Shared TypeScript Types & Zod Validation**: `PlatformConfigResponse` exported in `@astrodev/types`; no input Zod schema needed.
-- **Request**: None.
-- **Response (`data`)**:
-  ```json
-  {
-    "maintenanceMode": false,
-    "maintenanceBanner": "",
-    "freeTrialEnabled": true,
-    "minRechargeInr": 199,
-    "rechargePacks": [
-      { "amountInr": 99, "bonusPaise": 1000, "tag": "Quick Intro", "featured": false },
-      { "amountInr": 199, "bonusPaise": 3000, "tag": "10 mins chat", "featured": false },
-      { "amountInr": 499, "bonusPaise": 15000, "tag": "Most Popular", "featured": true }
-    ],
-    "activePromos": [
-      { "code": "WELCOME100", "minAmountPaise": 20000, "description": "100% Extra Credits up to ₹200" },
-      { "code": "VEDIC150", "minAmountPaise": 49900, "description": "Flat +₹150 on ₹499+" }
-    ]
-  }
-  ```
-- **Validation**: None.
-- **Database Operations**: Read `PlatformSetting` (`id = 'global'`) + active `PromoCode[]`; cached in Redis (`platform:config`, TTL 60s).
-- **Transactions / Pagination / Filtering**: Read-only; no pagination.
-- **Rate Limit**: `120 req / 60s`.
-- **Error Codes**: `500 INTERNAL_ERROR` (safe defaults returned if table not seeded yet).
-- **Acceptance Criteria**: Reflects `PATCH /admin/settings` updates within 1s via Redis key invalidation.
-- **Required Tests**: Unit + integration test verifying public access and Redis cache invalidation on settings update.
+
+Implemented in Phase 2C.4A. Public, 120 requests per minute, HTTP `no-store`. The success envelope contains only `PlatformConfigResponse` fields.
+
+| Field | Meaning |
+|---|---|
+| `maintenanceMode`, `maintenanceBanner` | Suspension switch and optional plain-text notice. A notice can be displayed before suspension. |
+| `freeTrialEnabled` | Availability for new claims. The authenticated user's eligibility is checked when booking. |
+| `minRechargeInr` | Whole rupees, enforced again by the server. |
+| `rechargePacks` | Existing ₹199, ₹499, ₹999, ₹1,999 and ₹4,999 choices with amount, tag, featured flag and zero unconditional bonus. Smaller packs are disabled below the current minimum. |
+| `activePromos` | Active unexpired promo codes, descriptions, minimum in paise, bonus type, value and cap. Actual eligibility and bonuses are checked on initiation. |
+
+PostgreSQL supplies policy fields on every request. Redis caches the public projection under `platform:config` for at most 60 seconds, bounded by promo expiry. Only version-matching, validated promotions are reused. Cache outages, failed deletes and late fills cannot override current settings. Requests beginning after PATCH commits see the committed policy. Open tabs refresh on focus, reconnect, policy rejection and every 30 seconds while active.
+
+##### Maintenance policy
+
+Only these new commitments return `503 MAINTENANCE_MODE` during maintenance. Authentication, validation and existing resource ownership checks still apply. Previously persisted idempotent replays remain available under their existing matching rules.
+
+| Method and path under `/api/v1` | Enforcement |
+|---|---|
+| `POST /bookings` | Check before work and again under a shared settings lock before trial claim, hold or booking. |
+| `POST /payments/recharge/initiate` | Check before gateway dispatch and under lock before persisting the payment. Recheck minimum at both points. |
+| `POST /astrology/pooja` | Check under lock before creating a paid order or debiting the wallet. |
+
+All other operations retain existing rules. Health, public information, authentication and logout, account edits, support, reviews, rescheduling, cancellation, preference-only auto-recharge, panel operations, payouts and administrator recovery stay available. Verification, signed webhooks, reconciliation, refunds and consultation start for existing bookings, messaging, media, billing and settlement continue. The switch never terminates a live session.
+
+Scheduled booking creation and rescheduling serialize slot reservations per astrologer using a transaction-scoped PostgreSQL advisory lock. Rescheduling takes the lock before releasing the prior slot. If reservations overlap, the later transaction returns `409 SLOT_ALREADY_BOOKED` and rolls back the release. The database exclusion constraint remains in place.
+
+Unavailable policy reads return `503 PLATFORM_CONFIG_UNAVAILABLE` and prevent new commitments. A gateway order already dispatched when maintenance begins may expire unused. The API withholds checkout details if persistence is blocked. No network call holds the settings lock.
+
+For instant CHAT only, the transaction atomically claims an unused first chat if trials are enabled. Optional `expectsFreeTrial: true` requires the grant or returns `409 FREE_TRIAL_UNAVAILABLE` before any paid hold. The customer can review and resubmit at the displayed price. Existing grants retain their 300 seconds and paid continuation rules. Disabling trials neither consumes unused eligibility nor restores a consumed claim.
 
 ---
 
@@ -590,46 +589,22 @@ Implemented for `ADMIN` with 60 requests per minute. The strict `moderateReviewS
 - **Required Tests**: Search & entityType filtering test.
 
 #### 36. `GET /api/v1/admin/settings`
-- **Implementation Status**: `NOT_IMPLEMENTED` (`PlatformSetting` model with `id = 'global'` seeded locally in Phase 2A.1 `schema.prisma`/`seed.ts`; endpoint missing).
-- **Business Purpose**: Fetch persisted global platform governance settings for `/settings`.
-- **Auth & RBAC**: `ADMIN`.
-- **Resource Ownership & Idempotency**: Global platform config singleton (`id = 'global'`); safe/idempotent `GET` with `upsert` fallback.
-- **Shared TypeScript Types & Zod Validation**: `PlatformSettingSummary` in `@astrodev/types`.
-- **Request**: None.
-- **Response (`data`)**: `PlatformSetting` (`platformCommissionPercent`, `gstPercent`, `minRechargeInr`, `freeTrialEnabled`, `maintenanceBanner`, `maintenanceMode`, `updatedAt`).
-- **Validation Rules**: None.
-- **Database Operations**: `prisma.platformSetting.upsert({ where: { id: 'global' }, ... })`.
-- **Transactions / Pagination / Filtering**: Read/upsert default row.
-- **Rate Limit**: `60 req / 60s`.
-- **Error Codes**: `401`, `403 FORBIDDEN_ROLE`.
-- **Acceptance Criteria**: Always returns valid settings object even on empty DB.
-- **Required Tests**: Default initialization test.
+
+Implemented. ADMIN only, 60 requests per minute, HTTP `no-store`. Returns the `PlatformSettingSummary` for `global`, including six editable fields, updater ID and timestamps. An idempotent insert initializes an empty database without changing existing values.
 
 #### 37. `PATCH /api/v1/admin/settings`
-- **Implementation Status**: `NOT_IMPLEMENTED` (`PlatformSetting` model added locally in Phase 2A.1; endpoint & Redis cache invalidation not implemented).
-- **Business Purpose**: Persist platform settings changes, invalidate Redis public config cache, and emit `AdminAuditLog` (replaces `astrodev_admin_platform_settings`).
-- **Auth & RBAC**: `ADMIN`.
-- **Resource Ownership & Idempotency**: Admin RBAC on global singleton (`id = 'global'`); idempotent `PATCH` inside `$transaction` with audit log diff.
-- **Shared TypeScript Types & Zod Validation**: `updatePlatformSettingsSchema` in `@astrodev/validations`; `UpdatePlatformSettingsRequest` and `PlatformSettingSummary` in `@astrodev/types`.
-- **Request Body (`updatePlatformSettingsSchema`)**:
-  ```json
-  {
-    "platformCommissionPercent": 20,
-    "gstPercent": 18,
-    "minRechargeInr": 199,
-    "freeTrialEnabled": true,
-    "maintenanceBanner": "",
-    "maintenanceMode": false
-  }
-  ```
-- **Validation Rules**: `platformCommissionPercent` 0..60; `gstPercent` 0..28; `minRechargeInr` int `50..5000`; `maintenanceBanner` max 300.
-- **Response (`data`)**: Updated `PlatformSetting`.
-- **Database Operations**: `$transaction`: fetch `before` -> update `PlatformSetting` -> create `AdminAuditLog` (`PLATFORM_SETTINGS_UPDATED`) -> delete Redis key `platform:config`.
-- **Transactions / Pagination / Filtering**: `$transaction`.
-- **Rate Limit**: `20 req / 60s`.
-- **Error Codes**: `400 VALIDATION_ERROR`, `403 FORBIDDEN_ROLE`.
-- **Acceptance Criteria**: Immediately governs `POST /payments/recharge/initiate` (`minRechargeInr`), `POST /bookings` (`freeTrialEnabled`), and `GET /platform/config`.
-- **Required Tests**: Validation + audit diff + cache invalidation test.
+
+Implemented. ADMIN only, 20 requests per minute. Send the last observed ISO `updatedAt` as `expectedUpdatedAt` with at least one editable field in `PatchPlatformSettingsRequest`.
+
+```json
+{ "expectedUpdatedAt": "2026-12-17T12:00:00.000Z", "maintenanceMode": true, "maintenanceBanner": "Scheduled maintenance" }
+```
+
+`patchPlatformSettingsSchema` requires the version and validates changes through `updatePlatformSettingsSchema`. Commission is 0–60%, GST 0–28%, and recharge ₹50–₹5,000, all integers. Both switches require booleans. The trimmed banner allows 300 characters. Unknown fields, including actor IDs, fail with `400 VALIDATION_ERROR`. Both routes enforce session and role checks (401/403).
+
+An exclusive singleton lock serializes writers. Equivalent desired state returns the current record without a second audit or timestamp change. Conflicting stale edits return `409 SETTINGS_CONFLICT`. Successful changes preserve omitted fields, advance the timestamp, set `updatedBy` from the session and insert `PLATFORM_SETTINGS_UPDATED` with before and after snapshots atomically. Redis deletion follows commit. The response contains the saved summary.
+
+Commission applies at new consultation settlement. Historical payouts, settled commissions, contracted rates and earned balances are preserved. GST is stored only. This phase introduces no tax calculation.
 
 #### 38. `GET /api/v1/admin/reports/export`
 - **Implementation Status**: `NOT_IMPLEMENTED`.
@@ -705,7 +680,7 @@ The following existing endpoints remain `PARTIALLY_IMPLEMENTED` or `EXTERNAL_PRO
 | `GET /api/v1/users/me/notifications` | The panel reads persisted `readAt`. | Notification history remains limited to 30 rows. | Existing auth |
 | `GET /api/v1/users/me/kundli-reports` | Hardcodes `take: 20` and returns full `calculationJson` + `birthSnapshot` blobs per list item. | Add `page`, `limit` pagination; omit heavy `calculationJson` from list response (fetch via `GET /astrology/kundli/:id`). | Existing auth |
 | `GET /api/v1/astrologers/:id/slots` | **Phase 2B.1 implemented**: `AvailabilityService` validates query via `astrologerSlotQuerySchema` (`slotMinutes` 15..120), resolves `Asia/Kolkata` calendar date, returns `slots: []` when any `isActive: false` rule disables the day (with 0 active rules), iterates sorted multi-shifts, marks past and full-interval-overlapping `BookingSlot` intervals (`existing.start < requested.end && existing.end > requested.start`) as `available: false`, and returns UTC `slotStartIso` + `labelIst`. | Existing behavior enforced (`PATCH /astrologer-panel/availability` also rejects overlapping shifts via `OVERLAPPING_AVAILABILITY_RULES`). | `120 req / 60s` (`@Public()`) |
-| `POST /api/v1/bookings` & `PATCH /bookings/:id/reschedule` & `/cancel` | **Phase 2B.1 implemented**: (1) `resolveOwnedBirthProfileId` verifies `birthProfileId` ownership (`403`/`404`) + preserves inline `birthDetails`; (2) `AvailabilityService` enforces active shifts & `400 ASTROLOGER_UNAVAILABLE`; (3) `assertAstrologerBookable` enforces active/verified astrologer & `400 ASTROLOGER_OFFLINE` for instant calls; (4) persists `Booking.holdPaise` and releases exact persisted hold via `WalletTransactionType.BOOKING_RELEASE` (free trial hold `0`); (5) translates Prisma `P2002` + PostgreSQL SQLSTATE `23P01` (`booking_slots_no_overlap_excl`) to `409 SLOT_ALREADY_BOOKED` on create & reschedule; (6) collision-resistant `bookingCode`. **Remaining**: check `PlatformSetting.freeTrialEnabled` / single-trial eligibility (Phase 2B.2). | Wire `PlatformSetting.freeTrialEnabled` / single-free-trial eligibility in Phase 2B.2. | `20 req / 60s`; `createBookingSchema`, `rescheduleBookingSchema`, `cancelBookingSchema` |
+| `POST /api/v1/bookings` & `PATCH /bookings/:id/reschedule` & `/cancel` | **Phase 2B.1 implemented**: (1) `resolveOwnedBirthProfileId` verifies `birthProfileId` ownership (`403`/`404`) + preserves inline `birthDetails`; (2) `AvailabilityService` enforces active shifts & `400 ASTROLOGER_UNAVAILABLE`; (3) `assertAstrologerBookable` enforces active/verified astrologer & `400 ASTROLOGER_OFFLINE` for instant calls; (4) persists `Booking.holdPaise` and releases exact persisted hold via `WalletTransactionType.BOOKING_RELEASE` (free trial hold `0`); (5) translates Prisma `P2002` + PostgreSQL SQLSTATE `23P01` (`booking_slots_no_overlap_excl`) to `409 SLOT_ALREADY_BOOKED` on create & reschedule; (6) collision-resistant `bookingCode`. Phase 2C.4A checks maintenance and atomically claims an available trial for instant chat. | Set `expectsFreeTrial` for no-charge offers. | `20 req / 60s`; `createBookingSchema`, `rescheduleBookingSchema`, `cancelBookingSchema` |
 | `GET /api/v1/bookings` & `GET /api/v1/wallet/transactions` | **Phase 2B.2 partial**: `GET /wallet/transactions` now validates `walletTransactionsQuerySchema` (`filter`: `ALL \| CREDIT \| DEBIT \| REFUND`, `type`); `GET /bookings` still omits `status` & `search`. | Add `status?` & `search?` filters on `GET /bookings` (`Phase 2C`). | Existing auth |
 | `POST /api/v1/payments/recharge/initiate` & `/verify` | **Phase 2B.2 implemented (mocked/sandbox verified; awaiting live Razorpay keys)**: `initiate` enforces `PlatformSetting.minRechargeInr`, validates DB `PromoCode` (`isActive`, `validUntil`, `minAmountPaise`, `maxRedemptions`, per-user duplicate check), persists `Payment.promoCode` + integer `bonusPaise`, and rejects idempotency param drift (`409`); `/verify` verifies HMAC + calls Razorpay `GET /v1/payments/:id` (`captured`, `order_id`, `amount`, `currency`), blocks `gatewayPaymentId` reuse, and emits dev hints ONLY in `sandbox` non-prod mode (`wallet/page.tsx` loads Razorpay Checkout JS SDK in `real` mode). | Verify end-to-end against live Razorpay test/prod keys. | `initiateRechargeSchema`, `verifyPaymentSchema` |
 | `POST /api/v1/payments/webhooks/:provider` | **Phase 2B.2 implemented (`razorpay` native)**: verifies raw-body HMAC, rejects unsupported providers (`'stripe'`), parses native Razorpay events (`x-razorpay-event-id`, `event`, `payload.payment.entity`, `payload.refund.entity`), handles `payment.captured`, `payment.failed` (never downgrading `CAPTURED`), `refund.created`, `refund.processed`, and `refund.failed` idempotently. | Verify live Razorpay webhook delivery in staging/prod. | `@Public()` + raw-body HMAC |
