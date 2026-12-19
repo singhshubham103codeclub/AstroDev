@@ -1,8 +1,8 @@
 # AstroDev — REST & WebSocket API Reference
 
-> **Last Verified**: `2026-12-15`
+> **Last Verified**: `2026-12-19`
 > **Base Path**: `/api/v1` (configured via NestJS `app.setGlobalPrefix('api')` + URI versioning `defaultVersion: '1'` in `apps/api/src/main.ts`)
-> **Swagger UI**: `http://localhost:4000/api/docs` (Swagger routes are framework-generated docs and are excluded from the 56 REST endpoint count)
+> **Swagger UI**: `http://localhost:4000/api/docs` (Swagger routes are framework-generated docs and are excluded from the 78 REST endpoint count)
 > **WebSocket Namespace**: `/consultations` (Socket.IO on port `4000`)
 > **Related Documents**: [API_INVENTORY.md](./API_INVENTORY.md) · [API_CONTRACTS.md](./API_CONTRACTS.md) · [API_GAP_ANALYSIS.md](./API_GAP_ANALYSIS.md)
 
@@ -14,8 +14,9 @@ From source inspection of `apps/api/src/modules/` and `apps/api/src/websocket/co
 
 | Surface | Implemented | Missing / Proposed | Notes |
 |---|---:|---:|---|
-| **REST Endpoints (`/api/v1`)** | **56** | **42** | Across 11 active NestJS modules; Support & Platform Config modules are not yet implemented |
-| **WebSocket Gateway (`/consultations`)** | **4** client handlers | **2** events | Missing `session:tick` and `session:end` server/room events |
+| **REST Endpoints (`/api/v1`)** | **78** | **20** | 22 of 42 planned additions implemented |
+| **WebSocket Gateway (`/consultations`)** | **6** core events | **0** | Four core client events plus server tick and end |
+
 
 ---
 
@@ -541,6 +542,12 @@ All routes under `@Controller('admin')` require `@Roles(UserRole.ADMIN)`.
 - **Response (`data` + `meta`)**: Paginated safe `User[]` + `meta`.
 - **Limitations**: Missing server-side `search`, `role`, and `status` (`isActive`) filters (`admin/customers` filters only current page client-side).
 
+#### `PATCH /api/v1/admin/customers/:id/status`
+
+ADMIN only, 30 requests per minute. Send `{"isActive":false,"reason":"Policy review"}` to suspend or `{"isActive":true}` to reactivate. A reason is optional and must contain 3–300 characters after trimming. Returns a safe `AdminCustomerSummary`. Only non-deleted CUSTOMER accounts are eligible. Identical retries have no additional audit effects.
+
+Suspension revokes all sessions and blocks login, OTP verification, refresh, authenticated requests and socket activity with `ACCOUNT_DISABLED`. Reactivation requires new authentication. See [contract 21](API_CONTRACTS.md#21-patch-apiv1admincustomersidstatus) for error codes and transaction details.
+
 #### `GET /api/v1/admin/bookings`
 - **Description**: Returns up to `50` most recent non-deleted bookings with customer, service, astrologer, and session relations.
 - **Auth / Role**: Authenticated / `ADMIN`.
@@ -581,56 +588,16 @@ All routes under `@Controller('admin')` require `@Roles(UserRole.ADMIN)`.
 
 ---
 
-### 3.12 Modules Not Yet Implemented (Support & Platform Configuration)
-- **Support Module (`/api/v1/support/*`, `/api/v1/admin/tickets*`)**: **No controller/service exists yet.** While Phase 2A.1 locally added `SupportTicket` to `schema.prisma`, customer `/help` and admin `/tickets` rely on frontend `localStorage` mocks.
-- **Platform Configuration Module (`/api/v1/platform/config`, `/api/v1/admin/settings`)**: **No controller/service exists yet.** While Phase 2A.1 locally added `PlatformSetting` (`id = 'global'`) and `PromoCode` to `schema.prisma`, admin `/settings` stores toggles in `localStorage`.
+### 3.12 Additional controllers
 
----
+See the [complete route inventory](API_INVENTORY.md) for support, platform configuration and the other controller groups.
 
-## 4. WebSocket Gateway (`/consultations`)
+## 4. WebSocket gateway (`/consultations`)
 
-Implemented in `apps/api/src/websocket/consultations.gateway.ts` using Socket.IO.
+The gateway validates tokens from handshake auth, bearer headers or cookies. It checks live sessions at connection, on each incoming event and before protected deliveries to canonical consultation rooms. A disabled account receives `session:error` with `ACCOUNT_DISABLED` and disconnects.
 
-### 4.1 Connection & Authentication
-- **Namespace**: `/consultations`
-- **CORS**: `CORS_ORIGINS ?? 'http://localhost:3000,http://localhost:3001'` (`credentials: true`)
-- **Handshake Auth**: `handleConnection` extracts JWT from `client.handshake.auth.token` or `client.handshake.headers.authorization` (`Bearer ...`), verifies with `getJwtAccessSecret()`, assigns `client.data.user = { sub, role }`, or disconnects immediately on missing/invalid token.
-- **Room Identifier**: Socket.IO room key equals `payload.sessionId`. **Known bug**: Because `astrologer-panel/page.tsx` links using `booking.id` while `ConsultationsService.getSession` accepts both `session.id` and `booking.id`, one participant can join room `<bookingId>` while the other joins `<sessionId>`, splitting the conversation room.
+The six core events are `session:join`, `session:message`, `session:typing`, `session:reconnect`, `session:tick` and `session:end`. Paid continuation, presence, state, remedies and error events retain their existing contracts. See the [gateway inventory](API_INVENTORY.md#3-websocket-gateway-inventory-appsapisrcwebsocketconsultationsgatewayts) for handlers and payloads.
 
-### 4.2 Implemented Client -> Server Events (`4` Handlers)
+## 5. Pending REST endpoints
 
-| Event | Payload | Backend Check & Action | Server Emissions | Limitations |
-|---|---|---|---|---|
-| `session:join` | `{ sessionId: string }` | Calls `consultationsService.getSession(sessionId, user.sub, user.role)` (IDOR checked), joins room `sessionId`, updates `lastHeartbeatAt` | Emits `session:presence` (`{ userId, role, status: 'CONNECTED', timestamp }`) to room; `session:error` (`SESSION_ACCESS_DENIED`) to caller on failure | Room split bug if `bookingId` vs `sessionId`; swallows heartbeat errors silently |
-| `session:message` | `{ sessionId: string, content: string, messageType?: string }` | Trims `content`; calls `saveMessage` (`sessionId` must be `ConsultationSession.id`), persists `ConsultationMessage` | Broadcasts `session:message` (saved `ConsultationMessage`) to room; `session:error` (`MESSAGE_REJECTED`) to caller on failure | Fails `404` if `bookingId` passed; lacks Zod length/type validation (`CUSTOMER` can pass `REMEDY`/`SYSTEM`); no explicit room membership check before save |
-| `session:typing` | `{ sessionId: string, isTyping: boolean }` | Verifies `client.rooms.has(sessionId)` | Broadcasts `session:typing` (`{ userId, isTyping }`) via `client.to(sessionId)` | Complete |
-| `session:reconnect` | `{ sessionId: string }` | Calls `getSession(...)`, re-joins room `sessionId` | Emits `session:state` (full session snapshot) to caller; `session:error` (`SESSION_RECONNECT_DENIED`) on failure | Implemented, but frontend does not emit `session:reconnect` (reuses `session:join` on `connect`) |
-
-### 4.3 Observed Server -> Client Events (`5` Emitters)
-- `session:presence` -> room `{ userId, role, status: 'CONNECTED', timestamp }`
-- `session:message` -> room (persisted `ConsultationMessage` row)
-- `session:typing` -> peers `{ userId, isTyping }`
-- `session:state` -> socket (`getSession` snapshot on `session:reconnect`)
-- `session:error` -> socket `{ code: 'SESSION_ACCESS_DENIED' | 'MESSAGE_REJECTED' | 'SESSION_RECONNECT_DENIED', message }`
-
-### 4.4 Missing WebSocket Events (`2` Proposed)
-1. `session:tick` (`Server -> Room`): Periodic billing heartbeat emitting elapsed seconds, wallet charge accrued, remaining balance warning, and low-balance auto-end trigger. Currently **not implemented**; frontend ticks timers locally with zero backend wallet guard.
-2. `session:end` (`Server -> Room`): Real-time termination & final settlement summary broadcast when either participant ends (`POST /consultations/:id/end`) or admin force-ends a session. Currently **not implemented**; the remote peer does not receive an immediate WebSocket closure event.
-
----
-
-## 5. Proposed / Pending REST Endpoints (42 Not Yet Implemented)
-
-The following **42 REST endpoints** are planned and specified in [API_CONTRACTS.md](./API_CONTRACTS.md) and tracked in [API_INVENTORY.md](./API_INVENTORY.md), but **none of them exist in NestJS controllers today**:
-
-| Domain | Count | Proposed Routes |
-|---|---:|---|
-| **Platform Config** | 1 | `GET /api/v1/platform/config` |
-| **Users / Notifications** | 1 | `PATCH /api/v1/users/me/notifications/read-all` |
-| **Wallet Auto-Recharge** | 2 | `GET /api/v1/wallet/auto-recharge`, `PUT /api/v1/wallet/auto-recharge` |
-| **Support Tickets** | 4 | `POST /api/v1/support/tickets`, `GET /api/v1/support/tickets`, `GET /api/v1/admin/tickets`, `PATCH /api/v1/admin/tickets/:id` |
-| **Astrology & Orders** | 5 | `GET /api/v1/astrology/kundli/:id`, `GET /api/v1/astrology/tarot`, `GET /api/v1/astrology/pooja`, `POST /api/v1/astrology/dossiers`, `GET /api/v1/astrology/dossiers` |
-| **Consultation Pause/Resume** | 2 | `POST /api/v1/consultations/:id/pause`, `POST /api/v1/consultations/:id/resume` |
-| **Astrologer Panel Ops & Payouts** | 5 | `GET /api/v1/astrologer-panel/bookings`, `PATCH /api/v1/astrologer-panel/profile`, `PATCH /api/v1/astrologer-panel/bookings/:id/status`, `GET /api/v1/astrologer-panel/payouts`, `POST /api/v1/astrologer-panel/payouts` |
-| **Admin Governance, Finance & Ops** | 22 | `PATCH /api/v1/admin/customers/:id/status`, `PATCH /api/v1/admin/astrologers/:id`, `GET /api/v1/admin/services`, `PATCH /api/v1/admin/bookings/:id/status`, `GET /api/v1/admin/consultations`, `POST /api/v1/admin/consultations/:id/force-end`, `PATCH /api/v1/admin/consultations/:id/moderation`, `POST /api/v1/admin/wallets/:userId/adjust`, `GET /api/v1/admin/wallets/adjustments`, `GET /api/v1/admin/refunds`, `GET /api/v1/admin/reviews`, `PATCH /api/v1/admin/reviews/:id/moderation`, `GET /api/v1/admin/notifications/broadcasts`, `POST /api/v1/admin/notifications/broadcast`, `GET /api/v1/admin/audit-logs`, `GET /api/v1/admin/settings`, `PATCH /api/v1/admin/settings`, `GET /api/v1/admin/reports/export`, `GET /api/v1/admin/payouts`, `PATCH /api/v1/admin/payouts/:id`, `GET /api/v1/admin/pooja-orders`, `PATCH /api/v1/admin/pooja-orders/:id` |
-| **Total Proposed Missing REST** | **42** | See [API_CONTRACTS.md](./API_CONTRACTS.md) for request/response schemas & RBAC contracts |
+The [planned additions checklist](API_INVENTORY.md#4-remaining-missing-rest-endpoints-20-endpoints) tracks the 20 outstanding routes and links to the implemented controllers. See [API contracts](API_CONTRACTS.md) for validation and access rules.

@@ -2,10 +2,8 @@
 
 Production-targeted full-stack Vedic astrology platform centered on **Acharya Dev Sharma**, implementing the 24 Stitch Vedic Sanctuary design references (`docs/design-reference/`) with deterministic sidereal Lahiri Ayanamsa calculations (`astronomy-engine`), double-entry PostgreSQL wallet accounting, real-time consultation rooms, and dedicated Astrologer and Admin operational consoles.
 
-> **Current Implementation Status (`2026-12-11` | Baseline Commit `bad373d` + Uncommitted Local Phase 2A.1 Work)**:
-> - **Committed `HEAD` (`bad373dbb7d161c8eebf09e6ac65fe0ef7e57bb4`)**: Complete frontend (`apps/web` 25 page routes, `apps/admin` 15 page routes, `packages/ui`), NestJS API with **56 existing REST endpoints** (14 fully implemented, 36 partially implemented, 2 implemented but unconnected, 4 primary external-provider-dependent) and **4 WebSocket handlers** (`2` missing WS events, `42` missing REST endpoints), 26 Prisma models, and `Phase 2` audit documentation.
-> - **Uncommitted Local Changes (Phase 2A.1)**: Extended [`apps/api/prisma/schema.prisma`](apps/api/prisma/schema.prisma) to **33 Prisma models** (17 enums), added baseline PostgreSQL 16 migration [`apps/api/prisma/migrations/20261207180000_init/migration.sql`](apps/api/prisma/migrations/20261207180000_init/migration.sql) with `btree_gist` slot-overlap exclusion and `wallets` `CHECK` constraints, updated [`apps/api/prisma/seed.ts`](apps/api/prisma/seed.ts), updated [`.github/workflows/ci.yml`](.github/workflows/ci.yml), and added `schema-migration.spec.ts` / `database.pg.spec.ts`.
-> - **Important Verification Note**: Offline tests pass (`26/26` unit/integration tests + `3/3` Playwright smoke tests), and `web`, `admin`, and `worker` build cleanly, **but** root `bun run typecheck`, `bun run lint`, and `bun run build` currently fail in `@astrodev/api` on 3 strict TypeScript `noUncheckedIndexedAccess` errors inside the uncommitted `apps/api/src/database.pg.spec.ts` and `apps/api/src/schema-migration.spec.ts` test files, and live PostgreSQL 16 migration/constraint tests (`test:db`) have not yet been executed against a running PostgreSQL instance.
+> **Phase 2C.4B** adds customer suspension and reactivation. The [API inventory](docs/API_INVENTORY.md) lists 78 REST endpoints, 20 remaining planned additions and six core WebSocket events.
+> - Administrators can change customer account access from the customer directory. Suspension revokes existing sessions across devices. Reactivation requires a new sign-in.
 > - **Tracker**: See [docs/IMPLEMENTATION_PROGRESS.md](docs/IMPLEMENTATION_PROGRESS.md) for verified phase tracking, blockers, and next steps.
 
 ---
@@ -31,7 +29,7 @@ Production-targeted full-stack Vedic astrology platform centered on **Acharya De
 
 ### Admin Operations Portal (`apps/admin`)
 - **15 Operational Routes**: Overview (`/`), Astrologer governance (`/astrologers`), Services catalog (`/services`), Customers (`/customers`), Bookings (`/bookings`), Live Consultations (`/consultations`), Reviews (`/reviews`), Support Tickets (`/tickets`), Payments (`/payments`), Wallets & Adjustments (`/wallets`), Refunds (`/refunds`), Notification Broadcasts (`/notifications`), Reports & CSV Export (`/reports`), Immutable Audit Logs (`/audit-logs`), and Platform Settings & Health Probe (`/settings`).
-- Connects to live NestJS `/api/v1/admin/*` routes for analytics, customer listing, booking/payment lists (capped at 50), refunds (wallet-only), and service upsert/toggle; remaining governance mutations (`customers/:id/status`, `astrologers/:id`, `wallets/:userId/adjust`, `reviews/:id/moderation`, `tickets`, `notifications`, `settings`, `consultations` moderation/force-end) currently use browser `localStorage` adapters and sandbox preview mode until Phase 2C endpoints are implemented.
+- The customer directory calls `GET /api/v1/admin/customers` and `PATCH /api/v1/admin/customers/:id/status`. Only explicit preview mode stores simulated customer status and audit entries locally. See [admin integration gaps](docs/API_GAP_ANALYSIS.md) for remaining adapters.
 
 ---
 
@@ -199,11 +197,11 @@ bun run test:e2e                   # Playwright smoke tests against apps/web (po
 
 ## Current Production-Readiness Limitations
 
-AstroDev is **not yet production-ready**; the following P0/P1 gaps remain open:
-1. **Uncommitted & Unverified Phase 2A.1 Database Work**: The 33-model Prisma schema and `20261207180000_init` SQL migration exist only as uncommitted local changes, have not been executed against a live PostgreSQL 16 instance in this workspace, and currently introduce 3 `tsc` (`noUncheckedIndexedAccess`) errors in `apps/api/src/database.pg.spec.ts` and `apps/api/src/schema-migration.spec.ts` that block `bun run typecheck`, `bun run lint`, and `bun run build`.
-2. **Backend P0 Security & Correctness Gaps**: `JwtAuthGuard` does not verify Redis session/user revocation, `POST /auth/logout` rejects expired access tokens, `ServicesController` has a paused-day slot fallback bug, `BookingsService` lacks `birthProfileId` IDOR validation and shift checks, `ConsultationsService` caps overrun charges silently and lacks `pause`/`resume`/WS `session:tick`/`session:end` and room ID alignment, and `AstrologyService.createPoojaOrder` lacks client `idempotencyKey`.
-3. **42 Missing REST Endpoints & Frontend `localStorage` Adapters**: Support tickets (`/help` & `/admin/tickets`), wallet auto-recharge, dossier ordering, tarot/pooja history lists, astrologer profile/status/payouts, and most admin governance mutations currently persist only to browser `localStorage`.
-4. **External Providers & Worker**: Razorpay checkout/verification/refund/native webhook parsing, MSG91 DLT template dispatch, SMTP email transport, LiveKit/Agora RTC media client + server SDK, S3/R2 object storage, and real BullMQ worker processors (`apps/worker/src/main.ts` only logs to stdout) are incomplete or unverified against live services.
+Review the [implementation plan](docs/BACKEND_IMPLEMENTATION_PLAN.md) before deployment.
+
+1. **Session enforcement** requires all API instances to run the customer governance update. PostgreSQL enforces status and session revocations. Redis accelerates cross-instance socket disconnection.
+2. **20 planned REST endpoints** remain, including astrologer governance, fulfillment and reporting. See the [inventory](docs/API_INVENTORY.md) for the complete list.
+3. **External Providers & Worker**: Razorpay checkout/verification/refund/native webhook parsing, MSG91 DLT template dispatch, SMTP email transport, LiveKit/Agora RTC media client + server SDK, S3/R2 object storage, and real BullMQ worker processors (`apps/worker/src/main.ts` only logs to stdout) are incomplete or unverified against live services.
 
 ---
 
@@ -215,10 +213,10 @@ AstroDev is **not yet production-ready**; the following P0/P1 gaps remain open:
 | [Project Plan](docs/PROJECT_PLAN.md) | High-level phase checklist (historical baseline; see `IMPLEMENTATION_PROGRESS.md` for live status) |
 | [Architecture](docs/ARCHITECTURE.md) | Monorepo structure, implemented vs target flows, financial & WebSocket architecture |
 | [Database Schema](docs/DATABASE.md) | PostgreSQL 16 / Prisma 33-table schema, baseline migration, constraints & seeding guide |
-| [API Specification](docs/API.md) | Complete specification of all 56 implemented REST endpoints, `/consultations` WS gateway & proposed APIs |
-| [API Inventory](docs/API_INVENTORY.md) | Endpoint-by-endpoint audit classification (56 existing, 42 missing, WS events) |
+| [API Specification](docs/API.md) | REST API conventions, customer status changes and the `/consultations` gateway |
+| [API Inventory](docs/API_INVENTORY.md) | Endpoint-by-endpoint audit classification (78 existing, 20 remaining, six core WS events) |
 | [API Gap Analysis](docs/API_GAP_ANALYSIS.md) | Page-by-page `apps/web` and `apps/admin` integration audit & `localStorage` mock inventory |
-| [API Contracts](docs/API_CONTRACTS.md) | Target contracts for all 42 missing endpoints, 2 WS events & existing endpoint remediations |
+| [API Contracts](docs/API_CONTRACTS.md) | Contracts for 42 planned additions, including 22 implemented endpoints, and WebSocket events |
 | [Backend Implementation Plan](docs/BACKEND_IMPLEMENTATION_PLAN.md) | Prioritized P0/P1/P2 roadmap, security findings, integration audit & dependency sequence |
 | [External Integrations](docs/INTEGRATIONS.md) | Provider boundaries, adapter implementations, env vars, fallback behavior & production readiness |
 | [Design System](docs/DESIGN_SYSTEM.md) | Stitch Vedic Sanctuary color tokens, typography & 24-screen inventory |

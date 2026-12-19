@@ -38,6 +38,9 @@ import {
   PAYMENT_GATEWAY_PROVIDER,
   PaymentGatewayProvider,
 } from '../../integrations/interfaces/providers.interface';
+import { AuthModule } from '../auth/auth.module';
+import { AdminCustomersController } from './admin-customers.controller';
+import { CustomerGovernanceService, customerSelect, customerSummary } from './customer-governance.service';
 import { ReviewsModule } from '../reviews/reviews.module';
 import { AdminReviewsController } from './admin-reviews.controller';
 import { SupportModule } from '../support/support.module';
@@ -110,7 +113,7 @@ export class AdminController {
     const [items, total] = await Promise.all([
       this.prisma.user.findMany({
         where: { deletedAt: null },
-        include: { role: true, wallet: true },
+        select: customerSelect,
         orderBy: { createdAt: 'desc' },
         skip: pg.skip,
         take: pg.limit,
@@ -119,7 +122,7 @@ export class AdminController {
     ]);
 
     return {
-      items: items.map(({ passwordHash: _pw, ...safe }) => safe),
+      items: items.map(customerSummary),
       meta: {
         page: pg.page,
         limit: pg.limit,
@@ -635,7 +638,8 @@ export class AdminController {
 }
 
 @Module({
-  imports: [SupportModule, ReviewsModule],
-  controllers: [AdminController, AdminReviewsController],
+  imports: [SupportModule, ReviewsModule, AuthModule],
+  controllers: [AdminController, AdminReviewsController, AdminCustomersController],
+  providers: [CustomerGovernanceService],
 })
 export class AdminModule {}

@@ -297,7 +297,7 @@ export class AstrologerPanelController {
       return saved;
     });
 
-    this.consultationsService.emitToRoom(session.id, 'session:remedies', {
+    await this.consultationsService.emitToRoom(session.id, 'session:remedies', {
       sessionId: session.id,
       bookingId: session.bookingId,
       remediesJson: updated.remediesJson,

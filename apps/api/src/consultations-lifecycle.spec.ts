@@ -667,22 +667,9 @@ function createLifecycleSimInfra() {
 }
 
 function createMockSocketServer() {
-  const rooms = new Map<string, Set<any>>();
-  const emitted: Array<{ room: string; event: string; payload: any }> = [];
-
-  const server: any = {
-    to: (room: string) => ({
-      emit: (event: string, payload: any) => {
-        emitted.push({ room, event, payload });
-        const members = rooms.get(room);
-        if (members) {
-          for (const sock of members) {
-            sock.__delivered.push({ event, payload });
-          }
-        }
-      },
-    }),
-  };
+  const rooms = new Map<string, Set<string>>();
+  const sockets = new Map<string, any>();
+  const server: any = { adapter: { rooms }, sockets };
 
   function createSocket(id: string, token: string) {
     const joinedRooms = new Set<string>();
@@ -695,29 +682,18 @@ function createMockSocketServer() {
       join: async (room: string) => {
         joinedRooms.add(room);
         if (!rooms.has(room)) rooms.set(room, new Set());
-        rooms.get(room)!.add(sock);
+        rooms.get(room)!.add(id);
       },
       emit: (event: string, payload: any) => {
         sock.__delivered.push({ event, payload });
       },
-      to: (room: string) => ({
-        emit: (event: string, payload: any) => {
-          const members = rooms.get(room);
-          if (members) {
-            for (const other of members) {
-              if (other !== sock) {
-                other.__delivered.push({ event, payload });
-              }
-            }
-          }
-        },
-      }),
       disconnect: vi.fn(),
     };
+    sockets.set(id, sock);
     return sock;
   }
 
-  return { server, emitted, createSocket };
+  return { server, createSocket };
 }
 
 describe('Phase 2B.3 Consultation Lifecycle, Billing & WebSocket Reliability Suite', () => {
@@ -1276,13 +1252,14 @@ describe('Phase 2B.3 Consultation Lifecycle, Billing & WebSocket Reliability Sui
     ).toBe(true);
 
     // Concurrent session endings emit session:end ONCE to canonical room
-    mockWs.emitted.length = 0;
+
     await Promise.all([
       consultationsService.endSession(session.id, 'cust_1', UserRole.CUSTOMER),
       consultationsService.endSession(session.id, 'astro_user_1', UserRole.ASTROLOGER),
     ]);
-    const endEmissions = mockWs.emitted.filter((e) => e.event === 'session:end');
-    expect(endEmissions).toHaveLength(1);
+    for (const socket of [custSock, astroSock]) {
+      expect(socket.__delivered.filter((e: any) => e.event === 'session:end')).toHaveLength(1);
+    }
 
     // Closed session rejects further chat messages
     await request(app.getHttpServer())
@@ -1304,6 +1281,11 @@ describe('Phase 2B.3 Consultation Lifecycle, Billing & WebSocket Reliability Sui
     await gateway.handleConnection(revokedSock);
     expect(revokedSock.disconnect).toHaveBeenCalledWith(true);
 
+    await gateway.handleTyping(custSock, { sessionId: session.id, isTyping: true });
+    expect(astroSock.__delivered.some((e: any) => e.event === 'session:typing')).toBe(false);
+    await gateway.emitToSession(session.id, 'session:message', { content: 'private' });
+    expect(custSock.__delivered.some((e: any) => e.payload.content === 'private')).toBe(false);
+    expect(astroSock.__delivered.some((e: any) => e.payload.content === 'private')).toBe(true);
     await gateway.handleJoin(custSock, { sessionId: session.id });
     expect(custSock.disconnect).toHaveBeenCalledWith(true);
   });

@@ -1,7 +1,13 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  UserRole,
+  type AdminCustomerListResponse,
+  type AdminCustomerStatusUpdateRequest,
+} from '@astrodev/types';
+import { updateCustomerStatusSchema } from '@astrodev/validations';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Badge,
   Button,
@@ -9,6 +15,7 @@ import {
   ConfirmDialog,
   Drawer,
   EmptyState,
+  ErrorState,
   Input,
   MaterialIcon,
   Pagination,
@@ -26,64 +33,93 @@ import { formatInrFromPaise, formatIstDateTime } from '@astrodev/utils';
 import { AdminShell } from '@/components/AdminShell';
 import { useAdminAuth } from '@/components/AdminProviders';
 import {
-  adminRequest,
+  fetchCustomers,
+  updateCustomerStatus,
   appendLocalAuditLog,
   readAdapterJson,
   SEED_CUSTOMERS,
   writeAdapterJson,
-  type AdminCustomerItem,
 } from '@/lib/admin-api';
 
 const CUST_STATUS_KEY = 'astrodev_admin_customer_status_overrides';
 
 export default function AdminCustomersPage() {
-  const { token, user, isLiveBackend } = useAdminAuth();
-  const toast = useToast();
+  const { user, previewMode, isLiveBackend } = useAdminAuth();
+  if (!previewMode && !isLiveBackend)
+    return <AdminShell title="Customer Management">{null}</AdminShell>;
+  return <CustomerDirectory key={previewMode ? 'preview' : user?.id} />;
+}
 
+type CustomerRow = AdminCustomerListResponse['items'][number] | (typeof SEED_CUSTOMERS)[number];
+
+function CustomerDirectory() {
+  const { token, user, previewMode, isLiveBackend } = useAdminAuth();
+  const toast = useToast();
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [statusTab, setStatusTab] = useState('ALL');
-  const [selectedCustomer, setSelectedCustomer] = useState<AdminCustomerItem | null>(null);
-  const [confirmToggle, setConfirmToggle] = useState<AdminCustomerItem | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [confirmToggle, setConfirmToggle] = useState<CustomerRow | null>(null);
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const submitting = useRef(false);
   const [statusOverrides, setStatusOverrides] = useState<Record<string, boolean>>(() =>
-    readAdapterJson(CUST_STATUS_KEY, {}),
+    previewMode ? readAdapterJson(CUST_STATUS_KEY, {}) : {},
   );
 
+  const queryKey = ['admin-customers', user?.id, page];
   const customersQuery = useQuery({
-    queryKey: ['admin-customers', page, token, isLiveBackend],
-    queryFn: async () => {
-      if (!isLiveBackend || !token) {
-        return {
-          items: SEED_CUSTOMERS,
-          meta: { page: 1, limit: 20, total: SEED_CUSTOMERS.length, totalPages: 1 },
-        };
-      }
-      try {
-        return await adminRequest<{
-          items: AdminCustomerItem[];
-          meta: { page: number; limit: number; total: number; totalPages: number };
-        }>(`/admin/customers?page=${page}&limit=20`, token);
-      } catch {
-        return {
-          items: SEED_CUSTOMERS,
-          meta: { page: 1, limit: 20, total: SEED_CUSTOMERS.length, totalPages: 1 },
-        };
-      }
+    queryKey,
+    enabled: isLiveBackend,
+    queryFn: () => fetchCustomers(token!, page),
+  });
+  const rows = useMemo(() => {
+    if (!previewMode) return customersQuery.data?.items ?? [];
+    return SEED_CUSTOMERS.map((c) => ({ ...c, isActive: statusOverrides[c.id] ?? c.isActive }));
+  }, [customersQuery.data, previewMode, statusOverrides]);
+  const selectedCustomer = rows.find((row) => row.id === selectedId);
+
+  function closeDialog() {
+    setConfirmToggle(null);
+    setReason('');
+    setError('');
+  }
+
+  const mutation = useMutation({
+    mutationFn: ({ id, changes }: { id: string; changes: AdminCustomerStatusUpdateRequest }) =>
+      updateCustomerStatus(token!, id, changes),
+    retry: false,
+    onSuccess: async (customer) => {
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData<AdminCustomerListResponse>(
+        queryKey,
+        (previous) =>
+          previous && {
+            ...previous,
+            items: previous.items.map((row) => (row.id === customer.id ? customer : row)),
+          },
+      );
+      toast.success(
+        customer.isActive ? 'Customer account reactivated.' : 'Customer account suspended.',
+      );
+      closeDialog();
+      await queryClient.invalidateQueries({ queryKey: ['admin-customers', user?.id] });
+    },
+    onError: (err) => {
+      const message = err.message || 'Unable to update account status.';
+      setError(message);
+      toast.error(message);
+    },
+    onSettled: () => {
+      submitting.current = false;
     },
   });
 
-  const rows = useMemo(() => {
-    const raw = customersQuery.data?.items ?? SEED_CUSTOMERS;
-    return raw.map((c) => ({
-      ...c,
-      effectiveActive: statusOverrides[c.id] ?? c.isActive,
-    }));
-  }, [customersQuery.data, statusOverrides]);
-
   const filtered = useMemo(() => {
     return rows.filter((c) => {
-      if (statusTab === 'ACTIVE' && !c.effectiveActive) return false;
-      if (statusTab === 'SUSPENDED' && c.effectiveActive) return false;
+      if (statusTab === 'ACTIVE' && !c.isActive) return false;
+      if (statusTab === 'SUSPENDED' && c.isActive) return false;
       if (search.trim()) {
         const q = search.trim().toLowerCase();
         const hay = `${c.fullName} ${c.email} ${c.phone} ${c.role.code}`.toLowerCase();
@@ -94,24 +130,41 @@ export default function AdminCustomersPage() {
   }, [rows, statusTab, search]);
 
   function handleConfirmStatusToggle() {
-    if (!confirmToggle) return;
-    const current = statusOverrides[confirmToggle.id] ?? confirmToggle.isActive;
-    const nextState = !current;
-    const updated = { ...statusOverrides, [confirmToggle.id]: nextState };
+    if (!confirmToggle || submitting.current || mutation.isPending) return;
+    const { id, isActive, role } = confirmToggle;
+    if (
+      id === user?.id ||
+      (role.code !== UserRole.CUSTOMER && !(previewMode && role.code === 'USER'))
+    )
+      return;
+    const parsed = updateCustomerStatusSchema.safeParse({
+      isActive: !isActive,
+      reason: reason.trim() || undefined,
+    });
+    if (!parsed.success) {
+      setError('Enter a reason of 3–300 characters or leave it blank.');
+      return;
+    }
+    setError('');
+    if (isLiveBackend && token) {
+      submitting.current = true;
+      mutation.mutate({ id, changes: parsed.data });
+      return;
+    }
+    if (!previewMode) return;
+    const updated = { ...statusOverrides, [id]: !isActive };
     setStatusOverrides(updated);
     writeAdapterJson(CUST_STATUS_KEY, updated);
     appendLocalAuditLog({
-      action: nextState ? 'CUSTOMER_ACTIVATED' : 'CUSTOMER_SUSPENDED',
+      action: isActive ? 'CUSTOMER_SUSPENDED' : 'CUSTOMER_ACTIVATED',
       entityType: 'USER',
-      entityId: confirmToggle.id,
-      beforeJson: { isActive: current },
-      afterJson: { isActive: nextState },
+      entityId: id,
+      beforeJson: { isActive },
+      afterJson: parsed.data,
       actor: { fullName: user?.fullName ?? 'Admin', email: user?.email },
     });
-    toast.success(
-      `${confirmToggle.fullName} marked ${nextState ? 'Active' : 'Suspended'} (status adapter).`,
-    );
-    setConfirmToggle(null);
+    toast.success(isActive ? 'Customer suspended in preview.' : 'Customer activated in preview.');
+    closeDialog();
   }
 
   return (
@@ -128,12 +181,12 @@ export default function AdminCustomersPage() {
             {
               key: 'ACTIVE',
               label: 'Active',
-              count: rows.filter((r) => r.effectiveActive).length,
+              count: rows.filter((r) => r.isActive).length,
             },
             {
               key: 'SUSPENDED',
               label: 'Suspended',
-              count: rows.filter((r) => !r.effectiveActive).length,
+              count: rows.filter((r) => !r.isActive).length,
             },
           ]}
         />
@@ -151,7 +204,9 @@ export default function AdminCustomersPage() {
         </div>
       </div>
 
-      {customersQuery.isLoading ? (
+      {isLiveBackend && customersQuery.isError ? (
+        <ErrorState title="Unable to load customers" onRetry={() => customersQuery.refetch()} />
+      ) : customersQuery.isLoading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <SkeletonCard />
           <SkeletonCard />
@@ -197,8 +252,8 @@ export default function AdminCustomersPage() {
                     {formatInrFromPaise(cust.wallet?.lockedPaise ?? 0)}
                   </TableCell>
                   <TableCell>
-                    <Badge tone={cust.effectiveActive ? 'emerald' : 'error'}>
-                      {cust.effectiveActive ? 'ACTIVE' : 'SUSPENDED'}
+                    <Badge tone={cust.isActive ? 'emerald' : 'error'}>
+                      {cust.isActive ? 'ACTIVE' : 'SUSPENDED'}
                     </Badge>
                   </TableCell>
                   <TableCell className="text-xs text-on-surface-variant">
@@ -209,17 +264,23 @@ export default function AdminCustomersPage() {
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => setSelectedCustomer(cust)}
+                      onClick={() => setSelectedId(cust.id)}
                     >
                       Inspect
                     </Button>
                     <Button
                       type="button"
                       size="sm"
-                      variant={cust.effectiveActive ? 'ghost' : 'secondary'}
+                      variant={cust.isActive ? 'ghost' : 'secondary'}
+                      disabled={
+                        mutation.isPending ||
+                        cust.id === user?.id ||
+                        (cust.role.code !== UserRole.CUSTOMER &&
+                          !(previewMode && cust.role.code === 'USER'))
+                      }
                       onClick={() => setConfirmToggle(cust)}
                     >
-                      {cust.effectiveActive ? 'Suspend' : 'Activate'}
+                      {cust.isActive ? 'Suspend' : 'Activate'}
                     </Button>
                   </TableCell>
                 </TableRow>
@@ -230,7 +291,7 @@ export default function AdminCustomersPage() {
           <Pagination
             page={customersQuery.data?.meta.page ?? page}
             totalPages={customersQuery.data?.meta.totalPages ?? 1}
-            total={customersQuery.data?.meta.total}
+            total={previewMode ? rows.length : customersQuery.data?.meta.total}
             onPageChange={setPage}
           />
         </div>
@@ -238,12 +299,15 @@ export default function AdminCustomersPage() {
 
       <Drawer
         open={Boolean(selectedCustomer)}
-        onClose={() => setSelectedCustomer(null)}
+        onClose={() => setSelectedId(null)}
         title={selectedCustomer ? selectedCustomer.fullName : 'Customer Details'}
       >
         {selectedCustomer ? (
           <div className="space-y-4">
             <Card className="space-y-2">
+              <Badge tone={selectedCustomer.isActive ? 'emerald' : 'error'}>
+                {selectedCustomer.isActive ? 'ACTIVE' : 'SUSPENDED'}
+              </Badge>
               <div className="text-xs text-on-surface-variant">Customer ID</div>
               <div className="font-mono text-xs text-primary">{selectedCustomer.id}</div>
               <div className="text-xs text-on-surface-variant pt-1">Contact</div>
@@ -270,22 +334,38 @@ export default function AdminCustomersPage() {
 
       <ConfirmDialog
         open={Boolean(confirmToggle)}
-        onClose={() => setConfirmToggle(null)}
+        onClose={() => {
+          if (!submitting.current) closeDialog();
+        }}
         onConfirm={handleConfirmStatusToggle}
-        title={
-          confirmToggle && (statusOverrides[confirmToggle.id] ?? confirmToggle.isActive)
-            ? 'Suspend Customer Account?'
-            : 'Activate Customer Account?'
-        }
+        isLoading={mutation.isPending}
+        title={confirmToggle?.isActive ? 'Suspend Customer Account?' : 'Activate Customer Account?'}
         description={
-          confirmToggle
-            ? `Update account access status for ${confirmToggle.fullName}. Note: backend PATCH /admin/customers/:id/status adapter stores this override locally.`
-            : ''
+          previewMode
+            ? `Change access for ${confirmToggle?.fullName} in this preview only.`
+            : confirmToggle?.isActive
+              ? `Suspend ${confirmToggle.fullName} and sign them out on all devices?`
+              : `Restore access for ${confirmToggle?.fullName}? They will need to sign in again.`
         }
-        danger={Boolean(
-          confirmToggle && (statusOverrides[confirmToggle.id] ?? confirmToggle.isActive),
+        danger={Boolean(confirmToggle?.isActive)}
+      >
+        <Input
+          name="status-reason"
+          label="Reason (optional)"
+          maxLength={300}
+          value={reason}
+          disabled={mutation.isPending}
+          onChange={(e) => {
+            setReason(e.target.value);
+            setError('');
+          }}
+        />
+        {error && (
+          <p role="alert" className="text-body-sm text-error">
+            {error}
+          </p>
         )}
-      />
+      </ConfirmDialog>
     </AdminShell>
   );
 }

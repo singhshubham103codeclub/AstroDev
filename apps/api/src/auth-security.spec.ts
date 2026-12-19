@@ -95,6 +95,7 @@ function createSharedSimulatedInfra() {
 
   const buildPrismaClient = () => {
     const client: any = {
+      $executeRaw: vi.fn().mockResolvedValue(1),
       checkHealth: vi.fn().mockResolvedValue({ status: 'up', latencyMs: 1 }),
       role: {
         upsert: async ({ where }: any) => roles.get(where.code) ?? roles.get('CUSTOMER'),

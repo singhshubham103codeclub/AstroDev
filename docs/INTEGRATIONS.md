@@ -108,7 +108,7 @@ Allowed status values: `Production verified` | `Implemented but not live verifie
 - **Provider Name**: `RedisService` (`ioredis`) on `REDIS_URL` (default `redis://localhost:6379`).
 - **Implementation Files**:
   - `apps/api/src/database/redis.service.ts` (`getString`, `setString`, `del`, `tryAcquireLock`, `releaseLock`, `evalScript`, `getJson`, `setJson`, `checkHealth`)
-  - `apps/api/src/modules/auth/session-security.service.ts` (`auth:revoked:session:<id>` fast cross-instance revocation cache with authoritative PostgreSQL fallback)
+  - `apps/api/src/modules/auth/session-security.service.ts` (`auth:revoked:session:<id>`, 15-minute `auth:revoked:user:<id>` marker and `auth:customer:suspended` pub/sub for socket revalidation under PostgreSQL authority)
   - `apps/api/src/modules/auth/auth.service.ts` (`auth:pwfail:<digest>` cross-instance login failure lockout tracking)
   - `apps/api/src/common/throttling/redis-throttler.storage.ts` (atomic Lua fixed-window + blockDuration throttling for `@nestjs/throttler`)
 - **Environment Variables**: `REDIS_URL`, `SKIP_REDIS_CONNECT`, `RATE_LIMIT_FAIL_CLOSED`.

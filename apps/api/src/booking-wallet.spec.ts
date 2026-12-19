@@ -129,6 +129,7 @@ function createTransactionalMockPrisma() {
 
     const client: any = {
       user: {
+        findUnique: async ({ where }: any) => state.users.get(where.id) ?? null,
         updateMany: async ({ where, data }: any) => {
           let count = 0;
           for (const u of state.users.values()) {

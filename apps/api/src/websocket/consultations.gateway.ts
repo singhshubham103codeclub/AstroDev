@@ -2,15 +2,14 @@ import {
   ConnectedSocket,
   MessageBody,
   OnGatewayConnection,
-  OnGatewayInit,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
-import { Logger } from '@nestjs/common';
+import { UnauthorizedException } from '@nestjs/common';
 import { ConsultationStatus } from '@astrodev/types';
 import { postMessageSchema } from '@astrodev/validations';
-import type { Server, Socket } from 'socket.io';
+import type { Namespace, Socket } from 'socket.io';
 import type { JwtUserPayload } from '../common/decorators/auth.decorators';
 import { getAllowedCorsOrigins } from '../config/env';
 import { AuthSessionValidatorService } from '../modules/auth/session-security.service';
@@ -49,35 +48,43 @@ function extractAccessTokenFromCookieHeader(cookieHeader?: string): string | und
     credentials: true,
   },
 })
-export class ConsultationsGateway implements OnGatewayInit, OnGatewayConnection {
-  private readonly logger = new Logger(ConsultationsGateway.name);
-
+export class ConsultationsGateway implements OnGatewayConnection {
   @WebSocketServer()
-  server!: Server;
+  server!: Namespace;
 
   constructor(
     private readonly sessionValidator: AuthSessionValidatorService,
     private readonly consultationsService: ConsultationsService,
   ) {
-    this.consultationsService.registerRoomEmitter((sessionId, event, payload) => {
-      this.emitToSession(sessionId, event, payload);
+    this.consultationsService.registerRoomEmitter((room, event, payload) =>
+      this.emitToSession(room, event, payload),
+    );
+    this.sessionValidator.registerSuspensionHandler(async (id) => {
+      // Recheck each token so delayed notifications cannot evict a new login.
+      const sockets = [...this.server.sockets.values()].filter((s) => s.data.user?.sub === id);
+      await Promise.all(sockets.map((s) => this.ensureLiveSocketUser(s)));
     });
   }
 
-  afterInit(): void {
-    this.consultationsService.registerRoomEmitter((sessionId, event, payload) => {
-      this.emitToSession(sessionId, event, payload);
-    });
-  }
-
-  emitToSession(sessionId: string, event: string, payload: unknown): void {
-    this.server?.to(sessionId).emit(event, payload);
+  // Broadcasts can reach idle sockets on an instance that missed Redis pub/sub.
+  // Authorize each recipient, including for server-generated ticks and REST chat.
+  async emitToSession(sessionId: string, event: string, payload: unknown, except?: Socket) {
+    const members = this.server?.adapter.rooms.get(sessionId);
+    if (!members) return;
+    await Promise.all(
+      [...members].map(async (id) => {
+        const socket = this.server.sockets.get(id);
+        if (!socket || socket === except) return;
+        if ((await this.ensureLiveSocketUser(socket)) && socket.rooms.has(sessionId)) {
+          socket.emit(event, payload);
+        }
+      }),
+    );
   }
 
   private extractSocketToken(client: Socket): string {
-    const authToken = typeof client.handshake.auth?.token === 'string'
-      ? client.handshake.auth.token.trim()
-      : '';
+    const authToken =
+      typeof client.handshake.auth?.token === 'string' ? client.handshake.auth.token.trim() : '';
     if (authToken) return authToken;
 
     const rawAuthHeader = client.handshake.headers.authorization;
@@ -85,9 +92,10 @@ export class ConsultationsGateway implements OnGatewayInit, OnGatewayConnection 
       return rawAuthHeader.slice(7).trim();
     }
 
-    const cookieHeader = typeof client.handshake.headers.cookie === 'string'
-      ? client.handshake.headers.cookie
-      : undefined;
+    const cookieHeader =
+      typeof client.handshake.headers.cookie === 'string'
+        ? client.handshake.headers.cookie
+        : undefined;
     return extractAccessTokenFromCookieHeader(cookieHeader) ?? '';
   }
 
@@ -103,26 +111,27 @@ export class ConsultationsGateway implements OnGatewayInit, OnGatewayConnection 
       const user = await this.sessionValidator.validateAccessToken(token);
       client.data.user = user;
       return user;
-    } catch {
+    } catch (error) {
+      const response = error instanceof UnauthorizedException ? error.getResponse() : null;
+      if (
+        response &&
+        typeof response === 'object' &&
+        'code' in response &&
+        response.code === 'ACCOUNT_DISABLED'
+      ) {
+        client.emit('session:error', {
+          code: 'ACCOUNT_DISABLED',
+          message: 'Account is inactive or has been disabled',
+        });
+      }
       client.disconnect(true);
       return null;
     }
   }
 
   async handleConnection(client: Socket) {
-    try {
-      const token = this.extractSocketToken(client);
-      if (!token) {
-        client.disconnect(true);
-        return;
-      }
-      const payload = await this.sessionValidator.validateAccessToken(token);
-      client.data.accessToken = token;
-      client.data.user = payload;
-    } catch {
-      this.logger.warn(`Rejected unauthenticated WS connection ${client.id}`);
-      client.disconnect(true);
-    }
+    client.data.accessToken = this.extractSocketToken(client);
+    await this.ensureLiveSocketUser(client);
   }
 
   @SubscribeMessage('session:join')
@@ -141,13 +150,14 @@ export class ConsultationsGateway implements OnGatewayInit, OnGatewayConnection 
       const canonicalRoomId = session.id;
       await client.join(canonicalRoomId);
       await this.consultationsService.heartbeat(canonicalRoomId).catch(() => undefined);
-      this.server.to(canonicalRoomId).emit('session:presence', {
+      await this.emitToSession(canonicalRoomId, 'session:presence', {
         sessionId: canonicalRoomId,
         userId: user.sub,
         role: user.role,
         status: 'CONNECTED',
         timestamp: new Date().toISOString(),
       });
+      if (!(await this.ensureLiveSocketUser(client))) return;
       client.emit('session:state', session);
       if (session.status === ConsultationStatus.COMPLETED) {
         client.emit('session:end', this.consultationsService.toEndEvent(session, user.role));
@@ -220,7 +230,7 @@ export class ConsultationsGateway implements OnGatewayInit, OnGatewayConnection 
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: { sessionId: string; isTyping: boolean },
   ) {
-    const user = client.data.user as JwtUserPayload | undefined;
+    const user = await this.ensureLiveSocketUser(client);
     if (!user || !payload?.sessionId) return;
     let roomId = payload.sessionId;
     if (!client.rooms.has(roomId)) {
@@ -236,11 +246,16 @@ export class ConsultationsGateway implements OnGatewayInit, OnGatewayConnection 
       }
       if (!client.rooms.has(roomId)) return;
     }
-    client.to(roomId).emit('session:typing', {
-      sessionId: roomId,
-      userId: user.sub,
-      isTyping: Boolean(payload.isTyping),
-    });
+    await this.emitToSession(
+      roomId,
+      'session:typing',
+      {
+        sessionId: roomId,
+        userId: user.sub,
+        isTyping: Boolean(payload.isTyping),
+      },
+      client,
+    );
   }
 
   @SubscribeMessage('session:authorize_paid')
@@ -279,6 +294,7 @@ export class ConsultationsGateway implements OnGatewayInit, OnGatewayConnection 
       );
       await client.join(snapshot.id);
       await this.consultationsService.heartbeat(snapshot.id).catch(() => undefined);
+      if (!(await this.ensureLiveSocketUser(client))) return;
       client.emit('session:state', snapshot);
       if (snapshot.status === ConsultationStatus.COMPLETED) {
         client.emit('session:end', this.consultationsService.toEndEvent(snapshot, user.role));
