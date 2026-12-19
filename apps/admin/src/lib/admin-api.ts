@@ -3,6 +3,9 @@ import {
   RefundTarget,
   ServiceCategory,
   UserRole,
+  type AdminCustomerListResponse,
+  type AdminCustomerStatusUpdateRequest,
+  type AdminCustomerSummary,
   type AdminRefundsFilterQuery,
   type PlatformSettingSummary,
   type PatchPlatformSettingsRequest,
@@ -199,6 +202,21 @@ export interface WalletAdjustmentEntry {
   amountPaise: number;
   reason: string;
   createdAt: string;
+}
+
+export async function fetchCustomers(token: string, page: number): Promise<AdminCustomerListResponse> {
+  const { data, meta } = await adminRequestWithMeta<AdminCustomerSummary[], ApiPaginationMeta>(
+    `/admin/customers?page=${page}&limit=20`, token, { cache: 'no-store' },
+  );
+  if (!meta || !Array.isArray(data)) throw new Error('Customer directory unavailable.');
+  return { items: data, meta };
+}
+
+export function updateCustomerStatus(token: string, id: string, changes: AdminCustomerStatusUpdateRequest) {
+  return adminRequest<AdminCustomerSummary>(`/admin/customers/${encodeURIComponent(id)}/status`, token, {
+    method: 'PATCH',
+    body: JSON.stringify(changes),
+  });
 }
 
 export function fetchSettings(token: string) {

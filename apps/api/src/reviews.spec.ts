@@ -41,6 +41,7 @@ describe('Review contracts, auth and publication', () => {
       .useValue(service)
       .overrideProvider(AuthSessionValidatorService)
       .useValue({
+        registerSuspensionHandler: vi.fn(),
         validateAccessToken: async (role: UserRole) => ({ sub: 'actor', role }),
       })
       .compile();

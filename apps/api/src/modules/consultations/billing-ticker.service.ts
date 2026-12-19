@@ -122,7 +122,7 @@ export class ConsultationBillingTickerService implements OnModuleInit, OnModuleD
             }
           }
 
-          this.consultationsService.emitToRoom(
+          await this.consultationsService.emitToRoom(
             session.id,
             'session:tick',
             this.consultationsService.toTickEvent(

@@ -463,6 +463,11 @@ export class AuthService {
         };
 
     const outcome = await this.prisma.$transaction<RefreshTxOutcome>(async (tx) => {
+      // Lock the owner before reading session state. Concurrent rotations still
+      // share the lock and use the existing CAS and reuse detection below.
+      await tx.$executeRaw`SELECT u.id FROM users u
+        JOIN user_sessions s ON s.user_id = u.id
+        WHERE s.refresh_token_hash = ${hash} FOR SHARE OF u`;
       const found = await tx.userSession.findUnique({
         where: { refreshTokenHash: hash },
         include: { user: { include: { role: true, wallet: true } } },
@@ -556,19 +561,6 @@ export class AuthService {
         };
       };
 
-      if (found.revokedAt !== null) {
-        return handleRevokedOrContended(found, false);
-      }
-
-      if (found.expiresAt <= now) {
-        return {
-          ok: false,
-          code: 'SESSION_EXPIRED',
-          message: 'Refresh session is invalid or expired',
-          revokeSessions: [{ id: found.id, expiresAt: found.expiresAt }],
-        };
-      }
-
       if (!found.user || found.user.deletedAt !== null || !found.user.isActive) {
         const activeFamily = await tx.userSession.findMany({
           where: { familyId: found.familyId, revokedAt: null },
@@ -583,6 +575,19 @@ export class AuthService {
           code: 'ACCOUNT_DISABLED',
           message: 'Account is inactive or has been disabled',
           revokeSessions: [{ id: found.id, expiresAt: found.expiresAt }, ...activeFamily],
+        };
+      }
+
+      if (found.revokedAt !== null) {
+        return handleRevokedOrContended(found, false);
+      }
+
+      if (found.expiresAt <= now) {
+        return {
+          ok: false,
+          code: 'SESSION_EXPIRED',
+          message: 'Refresh session is invalid or expired',
+          revokeSessions: [{ id: found.id, expiresAt: found.expiresAt }],
         };
       }
 
@@ -791,16 +796,29 @@ export class AuthService {
     const refreshHash = this.hashRefreshToken(rawRefresh);
     const expiresAt = new Date(Date.now() + REFRESH_SESSION_TTL_MS);
 
-    const session = await this.prisma.userSession.create({
-      data: {
-        userId: user.id,
-        familyId: meta?.familyId ?? crypto.randomUUID(),
-        parentSessionId: meta?.parentSessionId ?? null,
-        refreshTokenHash: refreshHash,
-        userAgent: meta?.userAgent,
-        ipAddress: meta?.ip,
-        expiresAt,
-      },
+    const session = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM users WHERE id = ${user.id} FOR SHARE`;
+      const current = await tx.user.findUnique({
+        where: { id: user.id },
+        select: { isActive: true, deletedAt: true },
+      });
+      if (!current?.isActive || current.deletedAt) {
+        throw new UnauthorizedException({
+          code: 'ACCOUNT_DISABLED',
+          message: 'Account is inactive or has been disabled',
+        });
+      }
+      return tx.userSession.create({
+        data: {
+          userId: user.id,
+          familyId: meta?.familyId ?? crypto.randomUUID(),
+          parentSessionId: meta?.parentSessionId ?? null,
+          refreshTokenHash: refreshHash,
+          userAgent: meta?.userAgent,
+          ipAddress: meta?.ip,
+          expiresAt,
+        },
+      });
     });
 
     return this.buildAuthPayload(user, session.id, rawRefresh);

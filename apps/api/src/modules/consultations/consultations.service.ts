@@ -26,7 +26,7 @@ const CLOSED_SESSION_STATUSES = new Set<string>([
   ConsultationStatus.CANCELLED,
 ]);
 
-export type RoomEventEmitter = (sessionId: string, event: string, payload: unknown) => void;
+export type RoomEventEmitter = (sessionId: string, event: string, payload: unknown) => void | Promise<void>;
 
 export interface BillingSnapshot {
   serverTime: string;
@@ -61,8 +61,8 @@ export class ConsultationsService {
     this.roomEmitter = emitter;
   }
 
-  emitToRoom(sessionId: string, event: string, payload: unknown): void {
-    this.roomEmitter?.(sessionId, event, payload);
+  async emitToRoom(sessionId: string, event: string, payload: unknown): Promise<void> {
+    await this.roomEmitter?.(sessionId, event, payload);
   }
 
   private assertSessionAccess(
@@ -383,7 +383,7 @@ export class ConsultationsService {
       where: { userId: updated.booking.userId },
     });
     const billing = this.computeBillingSnapshot(updated, wallet);
-    if (changed) this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
+    if (changed) await this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
     return { ...updated, billing };
   }
 
@@ -456,7 +456,7 @@ export class ConsultationsService {
       return booking.session.id;
     });
     if (sessionId)
-      this.emitToRoom(sessionId, 'session:state', {
+      await this.emitToRoom(sessionId, 'session:state', {
         id: sessionId,
         bookingId,
         status: 'CANCELLED',
@@ -581,8 +581,8 @@ export class ConsultationsService {
       where: { userId: updated.booking.userId },
     });
     const billing = this.computeBillingSnapshot(updated, wallet);
-    this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
-    this.emitToRoom(
+    await this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
+    await this.emitToRoom(
       updated.id,
       'session:tick',
       this.toTickEvent(updated.id, ConsultationStatus.PAUSED, billing),
@@ -673,8 +673,8 @@ export class ConsultationsService {
       where: { userId: updated.booking.userId },
     });
     const billing = this.computeBillingSnapshot(updated, wallet);
-    this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
-    this.emitToRoom(
+    await this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
+    await this.emitToRoom(
       updated.id,
       'session:tick',
       this.toTickEvent(updated.id, ConsultationStatus.ACTIVE, billing),
@@ -741,8 +741,8 @@ export class ConsultationsService {
     });
 
     const billing = this.computeBillingSnapshot(updated, wallet);
-    this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
-    this.emitToRoom(
+    await this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
+    await this.emitToRoom(
       updated.id,
       'session:tick',
       this.toTickEvent(updated.id, updated.status as ConsultationStatus, billing),
@@ -844,7 +844,7 @@ export class ConsultationsService {
     }
 
     // Unified room delivery: always broadcast persisted messages to canonical session room
-    this.emitToRoom(session.id, 'session:message', saved);
+    await this.emitToRoom(session.id, 'session:message', saved);
     return saved;
   }
 
@@ -1013,7 +1013,7 @@ export class ConsultationsService {
     });
 
     if (result.wasWinner) {
-      this.emitToRoom(
+      await this.emitToRoom(
         result.completed.id,
         'session:end',
         this.toEndEvent(result.completed, actorRole),

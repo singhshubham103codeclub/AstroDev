@@ -1,8 +1,8 @@
 # AstroDev — Proposed & Remediation API Contracts
 
-> **Last Verified**: `2026-12-18` | **Base URL**: `/api/v1` | **WebSocket Namespace**: `/consultations`
+> **Last Verified**: `2026-12-19` | **Base URL**: `/api/v1` | **WebSocket Namespace**: `/consultations`
 > All endpoints must conform to `ResponseEnvelopeInterceptor` (`{ success: true, data, meta?, timestamp }`) and `GlobalExceptionFilter` (`{ success: false, error: { code, message, details? }, timestamp }`), validated via `ZodValidationPipe` with shared schemas in `packages/validations` and shared interfaces/enums in `packages/types`.
-> Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed. Phase 2C.4A brings the controller inventory to 77 REST routes. Of 42 planned additions, 21 are implemented and 21 remain. The six WebSocket events are unchanged.
+> Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed. Phase 2C.4B adds customer status management, bringing the inventory to 78 REST routes. Of 42 planned additions, 22 are implemented and 20 remain. All six core WebSocket events are preserved.
 
 ---
 
@@ -45,7 +45,7 @@ For full request/response contracts of the `56` already-implemented REST routes 
 
 ---
 
-## 2. Planned REST API Contracts (21 implemented, 21 remaining)
+## 2. Planned REST API Contracts (22 implemented, 20 remaining)
 
 ### 2.1 Platform Configuration (`PlatformController`)
 
@@ -349,20 +349,24 @@ Implemented with `createPayoutRequestSchema` and a limit of 10 requests per minu
 ### 2.8 Admin Operations Portal (`AdminController`)
 
 #### 21. `PATCH /api/v1/admin/customers/:id/status`
-- **Implementation Status**: `NOT_IMPLEMENTED`.
-- **Business Purpose**: Suspend or reactivate a customer account (replaces `astrodev_admin_customer_status_overrides`).
-- **Auth & RBAC**: `ADMIN`.
-- **Resource Ownership & Idempotency**: Admin governance across customer `User` rows (blocks self-suspension); state-setting `PATCH`.
-- **Shared TypeScript Types & Zod Validation**: `updateCustomerStatusSchema` in `@astrodev/validations`; `AdminCustomerStatusUpdateRequest` and `AdminCustomerSummary` in `@astrodev/types`.
-- **Request Params & Body (`updateCustomerStatusSchema`)**: Param `id`; Body `{ isActive: boolean, reason?: string }`.
-- **Validation Rules**: Prevent admin from suspending their own `admin.sub` account (`400 CANNOT_SUSPEND_SELF`).
-- **Response (`data`)**: Safe `User` summary (`passwordHash` omitted).
-- **Database Operations**: `$transaction`: verify user exists -> update `User.isActive` -> if `isActive === false`, revoke all active `UserSession` rows (`revokedAt = now`) and add `userId` to Redis revocation key (15m TTL so `JwtAuthGuard` immediately rejects existing tokens) -> write `AdminAuditLog` (`CUSTOMER_ACTIVATED` / `CUSTOMER_SUSPENDED`, `beforeJson`, `afterJson`, `ipAddress`).
-- **Transactions / Pagination / Filtering**: `$transaction`.
-- **Rate Limit**: `30 req / 60s`.
-- **Error Codes**: `400 CANNOT_SUSPEND_SELF`, `403 FORBIDDEN_ROLE`, `404 USER_NOT_FOUND`.
-- **Acceptance Criteria**: Suspended user's subsequent API/WS requests immediately fail `401 ACCOUNT_DISABLED`.
-- **Required Tests**: Session revocation + Redis immediate-block integration test.
+Implemented in Phase 2C.4B. ADMIN only, 30 requests per 60 seconds. The authenticated actor comes from the live session. `resourceIdSchema` validates the target. The strict `updateCustomerStatusSchema` accepts `AdminCustomerStatusUpdateRequest` with a required boolean `isActive` and optional trimmed `reason` of 3–300 characters.
+
+A successful PATCH returns HTTP 200 with `AdminCustomerSummary` in `data`. The directory and mutation share an explicit field selection. Password hashes, role permissions, session identifiers, tokens and audit reasons are excluded. Repeating the same status returns the current summary without another transition or audit entry.
+
+| HTTP | Error | Condition |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Invalid ID, unexpected fields or invalid body |
+| 400 | `CANNOT_SUSPEND_SELF` | Administrator tries to suspend their own account |
+| 401 | `AUTH_REQUIRED` | No authentication |
+| 403 | `FORBIDDEN_ROLE` | Caller lacks ADMIN or target is not a CUSTOMER |
+| 404 | `USER_NOT_FOUND` | Missing or deleted target |
+| 429 | `TOO_MANY_REQUESTS` | Request limit exceeded |
+
+PostgreSQL locks the user for update, changes `User.isActive`, revokes outstanding sessions and writes `CUSTOMER_SUSPENDED` or `CUSTOMER_ACTIVATED` in one Prisma transaction. The audit stores `actorId`, `entityType=USER`, `entityId`, `beforeJson.isActive`, `afterJson.isActive`, `afterJson.reason` (nullable), trusted request IP and timestamp. Login, OTP session issuance and refresh rotation use a shared lock on the same user before creating sessions.
+
+After suspension commits, Redis stores `auth:revoked:user:<id>` for 900 seconds and `auth:revoked:session:<id>` for each revoked session. The API checks local sockets and publishes the user ID on `auth:customer:suspended`. Every instance validates inbound events and protected room recipients against persisted state, including during Redis outages. Valid credentials for disabled accounts return `401 ACCOUNT_DISABLED` on protected HTTP requests, login, OTP verification and refresh. Socket.IO sends `session:error` with `ACCOUNT_DISABLED` and disconnects.
+
+Reactivation closes any unrevoked sessions left by legacy deactivations and clears the user marker. Old sessions remain revoked and a fresh login is required. A stale Redis user marker is checked against PostgreSQL. Audit failure rolls back the entire transition before Redis or socket effects.
 
 #### 22. `PATCH /api/v1/admin/astrologers/:id`
 - **Implementation Status**: `NOT_IMPLEMENTED` (`Astrologer.verifiedStatus` & `AstrologerVerificationStatus` enum added locally in Phase 2A.1 `schema.prisma`; endpoint & shared enum export missing).

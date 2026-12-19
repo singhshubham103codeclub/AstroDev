@@ -7,7 +7,10 @@ import * as bcrypt from 'bcryptjs';
 import cookieParser from 'cookie-parser';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { io } from 'socket.io-client';
+import { ConsultationsGateway } from './websocket/consultations.gateway';
+import { CustomerGovernanceService } from './modules/admin/customer-governance.service';
 import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from './common/filters/http-exception.filter';
 import { ResponseEnvelopeInterceptor } from './common/interceptors/response.interceptor';
@@ -89,6 +92,7 @@ describe('Phase 2A.3 Live PostgreSQL + Redis Auth Security Integration Suite', (
         .catch(() => undefined);
     }
     if (createdUserIds.length > 0) {
+      await prisma.adminAuditLog.deleteMany({where:{ actorId:{in:createdUserIds} }});
       await prisma.userSession
         .deleteMany({ where: { userId: { in: createdUserIds } } })
         .catch(() => undefined);
@@ -132,6 +136,219 @@ describe('Phase 2A.3 Live PostgreSQL + Redis Auth Security Integration Suite', (
     createdUserIds.push(user.id);
     return { user, email, password };
   }
+
+  const login = (account: { email: string; password: string }) =>
+    request(appA.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ identifier: account.email, password: account.password });
+  const me = (accessToken: string) =>
+    request(appB.getHttpServer()).get('/api/v1/auth/me').auth(accessToken, { type: 'bearer' });
+  const refresh = (refreshToken: string) =>
+    request(appB.getHttpServer()).post('/api/v1/auth/refresh').send({ refreshToken });
+  const change = (id: string, token: string, isActive: boolean, reason?: string) =>
+    request(appA.getHttpServer())
+      .patch(`/api/v1/admin/customers/${id}/status`)
+      .auth(token, { type: 'bearer' })
+      .send({ isActive, reason });
+
+  it('suspends all devices, evicts remote sockets, audits once and requires a new login', async () => {
+    const admin = await createTestUser(UserRole.ADMIN);
+    const account = await createTestUser(UserRole.CUSTOMER);
+    const { id } = account.user;
+    const token = (await login(admin).expect(200)).body.data.accessToken;
+    const devices = [
+      (await login(account).expect(200)).body.data,
+      (await login(account).expect(200)).body.data,
+    ];
+    const key = `auth:revoked:user:${id}`;
+    const client = appB.get(RedisService).getClient()!;
+    await appB.listen(0, '127.0.0.1');
+    const url = (await appB.getUrl()) + '/consultations';
+    const connect = () =>
+      io(url, {
+        transports: ['websocket'],
+        auth: { token: devices[0].accessToken },
+        reconnection: false,
+        forceNew: true,
+      });
+    const socket = connect();
+    const errors: string[] = [];
+    socket.on('session:error', ({ code }) => errors.push(code));
+    try {
+      await vi.waitFor(
+        () => {
+          const peers = appB.get(ConsultationsGateway).server.sockets.values();
+          expect([...peers].some((peer) => peer.data.user?.sub === id)).toBe(true);
+        },
+        { timeout: 3000 },
+      );
+      const results = await Promise.all([
+        change(id, token, false, '  Policy review  '),
+        change(id, token, false, 'Policy review'),
+      ]);
+      for (const { status, body } of results) {
+        expect(status).toBe(200);
+        expect(body.data).toMatchObject({ id, isActive: false, role: { code: 'CUSTOMER' } });
+        for (const field of [
+          'passwordHash',
+          'sessions',
+          'roleId',
+          'role.permissions',
+          'wallet.userId',
+        ])
+          expect(body.data).not.toHaveProperty(field);
+      }
+      await vi.waitFor(() => expect(socket.connected).toBe(false), { timeout: 3000 });
+      expect(errors).toContain('ACCOUNT_DISABLED');
+      const attempt = connect();
+      try {
+        const rejected = vi.fn();
+        attempt.on('session:error', rejected);
+        await vi.waitFor(() =>
+          expect(rejected).toHaveBeenCalledWith(
+            expect.objectContaining({ code: 'ACCOUNT_DISABLED' }),
+          ),
+        );
+        expect(attempt.connected).toBe(false);
+      } finally {
+        attempt.disconnect();
+      }
+
+      expect(await client.get(key)).toBe('1');
+      const ttl = await client.ttl(key);
+      expect(ttl).toBeGreaterThan(870);
+      expect(ttl).toBeLessThanOrEqual(900);
+      const sessions = await prisma.userSession.findMany({ where: { userId: id } });
+      expect(sessions).toHaveLength(2);
+      for (const session of sessions) {
+        expect(session.revokedAt).toBeInstanceOf(Date);
+        expect(session.revokedReason).toBe('ACCOUNT_DISABLED');
+        expect(await client.get(`auth:revoked:session:${session.id}`)).toBe('1');
+      }
+      for (const device of devices) {
+        expect((await me(device.accessToken).expect(401)).body.error.code).toBe('ACCOUNT_DISABLED');
+        expect((await refresh(device.refreshToken).expect(401)).body.error.code).toBe(
+          'ACCOUNT_DISABLED',
+        );
+      }
+      expect((await login(account).expect(401)).body.error.code).toBe('ACCOUNT_DISABLED');
+      createdIdentifiers.push(account.email);
+      const otp = await request(appB.getHttpServer())
+        .post('/api/v1/auth/otp/request')
+        .send({ identifier: account.email, channel: 'EMAIL' })
+        .expect(201);
+      const verification = await request(appB.getHttpServer())
+        .post('/api/v1/auth/otp/verify')
+        .send({ identifier: account.email, code: otp.body.data.devOtpPreview })
+        .expect(401);
+      expect(verification.body.error.code).toBe('ACCOUNT_DISABLED');
+      await change(id, token, true).expect(200);
+      await change(id, token, true).expect(200);
+      expect(await client.get(key)).toBeNull();
+      for (const device of devices) {
+        expect((await me(device.accessToken).expect(401)).body.error.code).toBe('SESSION_REVOKED');
+        expect((await refresh(device.refreshToken).expect(401)).body.error.code).toBe(
+          'SESSION_REVOKED',
+        );
+      }
+      // A delayed suspension cache write cannot disable a newly authenticated session.
+      await client.set(key, '1', 'EX', 900);
+      const fresh = (await login(account).expect(200)).body.data;
+      await me(fresh.accessToken).expect(200);
+      await refresh(fresh.refreshToken).expect(200);
+      const logs = await prisma.adminAuditLog.findMany({
+        where: { entityId: id },
+        orderBy: { createdAt: 'asc' },
+      });
+      expect(logs).toHaveLength(2);
+      expect(logs[0]).toMatchObject({
+        actorId: admin.user.id,
+        entityId: id,
+        entityType: 'USER',
+        action: 'CUSTOMER_SUSPENDED',
+        beforeJson: { isActive: true },
+        afterJson: { isActive: false, reason: 'Policy review' },
+        ipAddress: expect.any(String),
+        createdAt: sessions[0]!.revokedAt,
+      });
+      expect(logs[1]).toMatchObject({
+        actorId: admin.user.id,
+        action: 'CUSTOMER_ACTIVATED',
+        beforeJson: { isActive: false },
+        afterJson: { isActive: true, reason: null },
+        createdAt: expect.any(Date),
+      });
+    } finally {
+      socket.disconnect();
+      await client.del(key);
+    }
+  }, 15000);
+
+  it('does not revive sessions left behind by a legacy account deactivation', async () => {
+    const admin = await createTestUser(UserRole.ADMIN);
+    const account = await createTestUser(UserRole.CUSTOMER);
+    const { id } = account.user;
+    const token = (await login(admin).expect(200)).body.data.accessToken;
+    const device = (await login(account).expect(200)).body.data;
+    await prisma.user.update({ where: { id }, data: { isActive: false } });
+    await change(id, token, true).expect(200);
+    await me(device.accessToken).expect(401);
+    await refresh(device.refreshToken).expect(401);
+    const fresh = (await login(account).expect(200)).body.data;
+    await change(id, token, true).expect(200);
+    await me(fresh.accessToken).expect(200);
+  });
+
+  it('rolls back the status and sessions when the audit insert fails', async () => {
+    const account = await createTestUser(UserRole.CUSTOMER);
+    const { id } = account.user;
+    const device = (await login(account).expect(200)).body.data;
+    // Missing actor violates the audit foreign key at the end of the real transaction.
+    await expect(
+      appA.get(CustomerGovernanceService).updateStatus(randomUUID(), id, { isActive: false }, null),
+    ).rejects.toMatchObject({ code: 'P2003' });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id } })).isActive).toBe(true);
+    expect(await prisma.adminAuditLog.count({ where: { entityId: id } })).toBe(0);
+    expect(await appA.get(RedisService).getString(`auth:revoked:user:${id}`)).toBeNull();
+    await me(device.accessToken).expect(200);
+    await refresh(device.refreshToken).expect(200);
+  });
+
+  it('fails closed on cache outage and serializes suspension with refresh on another instance', async () => {
+    const admin = await createTestUser(UserRole.ADMIN);
+    const account = await createTestUser(UserRole.CUSTOMER);
+    const { id } = account.user;
+    const token = (await login(admin).expect(200)).body.data.accessToken;
+    const device = (await login(account).expect(200)).body.data;
+    const redis = appA.get(RedisService);
+    const writes = vi.spyOn(redis, 'setString').mockRejectedValue(new Error('cache offline'));
+    const reads = vi
+      .spyOn(appB.get(RedisService), 'getString')
+      .mockRejectedValue(new Error('cache offline'));
+    try {
+      const [rotation] = await Promise.all([
+        refresh(device.refreshToken),
+        change(id, token, false).expect(200),
+      ]);
+      expect([200, 401]).toContain(rotation.status);
+      if (rotation.status === 401) expect(rotation.body.error.code).toBe('ACCOUNT_DISABLED');
+      expect(await prisma.userSession.count({ where: { userId: id, revokedAt: null } })).toBe(0);
+      const credentials = rotation.status === 200 ? rotation.body.data : device;
+      expect((await me(credentials.accessToken).expect(401)).body.error.code).toBe(
+        'ACCOUNT_DISABLED',
+      );
+      expect((await refresh(credentials.refreshToken).expect(401)).body.error.code).toBe(
+        'ACCOUNT_DISABLED',
+      );
+      await change(id, token, true).expect(200);
+      await me(credentials.accessToken).expect(401);
+      await refresh(credentials.refreshToken).expect(401);
+      await me(device.accessToken).expect(401);
+    } finally {
+      writes.mockRestore();
+      reads.mockRestore();
+    }
+  });
 
   it('has applied additive user_sessions lineage columns and family index in PostgreSQL', async () => {
     const cols = await prisma.$queryRaw<Array<{ column_name: string }>>`
