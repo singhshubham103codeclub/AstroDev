@@ -6,10 +6,10 @@
 
 ## 1. Project Status
 
-- **Last verified** 2026-12-19
-- **Baseline** [`b6ebc97`](https://github.com/singhshubham103codeclub/AstroDev/commit/b6ebc97524edb56a72a21b459958b48e1bd1c99e)
-- **Branch** `feat/phase-2c4b-customer-governance`
-- **Phase 2C.4B** — Customer suspension, reactivation and session revocation.
+- **Last verified** 2026-12-24
+- **Baseline** [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d)
+- **Branch** `feat/phase-2c4c-astrologer-governance`
+- **Phase 2C.4C** — Astrologer verification, presence, profile management and pricing governance.
 - **Completed Milestones**:
   - `Phase 0` — Project requirements and design (`COMPLETED`)
   - `Phase 1` — Architecture, monorepo and frontend (`COMPLETED`)
@@ -23,8 +23,9 @@
   - Phase 2C.1 merged in [PR #8](https://github.com/singhshubham103codeclub/AstroDev/pull/8) at `f686e80`. [Main CI 49618099175](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49618099175) passed.
   - Phase 2C.2 — [PR #9](https://github.com/singhshubham103codeclub/AstroDev/pull/9) passed [CI run 49991271485](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49991271485) on `7d7e524`, including PostgreSQL 16, Redis 7, production builds and Playwright. Phase 2C.2 merged in [PR #9](https://github.com/singhshubham103codeclub/AstroDev/pull/9) at [`8f323dd`](https://github.com/singhshubham103codeclub/AstroDev/commit/8f323ddb4af7b8ec2e57c6e1f38f33d12c708078). [Main CI 49992582330](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49992582330) passed.
   - Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed.
+  - Phase 2C.4B merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d).
 - **In-progress milestones**
-  - Phase 2C.4B adds one route. 20 planned additions remain.
+  - Phase 2C.4C adds one route (`PATCH /api/v1/admin/astrologers/:id`). 19 planned additions remain.
 - **Not Started Milestones**:
   - `Final Phase` — Production readiness and deployment (`NOT_STARTED`)
 
@@ -50,7 +51,8 @@ Status definitions: `COMPLETED` | `IN_PROGRESS` | `PARTIALLY_IMPLEMENTED` | `NOT
 | **Phase 2C.2** | Production reviews and moderation | `COMPLETED` | [PR #9](https://github.com/singhshubham103codeclub/AstroDev/pull/9) passed [CI run 49991271485](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49991271485) on `7d7e524`, including PostgreSQL 16, Redis 7, production builds and Playwright. Phase 2C.2 merged in [PR #9](https://github.com/singhshubham103codeclub/AstroDev/pull/9) at [`8f323dd`](https://github.com/singhshubham103codeclub/AstroDev/commit/8f323ddb4af7b8ec2e57c6e1f38f33d12c708078). [Main CI 49992582330](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49992582330) passed. |
 | **Phase 2C.3** | Astrologer operations | `COMPLETED` | Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed. |
 | **Phase 2C.4A** | Platform settings and maintenance | `COMPLETED` | Merged in [PR #11](https://github.com/singhshubham103codeclub/AstroDev/pull/11). |
-| **Phase 2C.4B** | Customer account governance | `IMPLEMENTED` | Customer-only status PATCH, atomic audit and revocation, protected socket delivery and live admin controls. |
+| **Phase 2C.4B** | Customer account governance | `COMPLETED` | Merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d). Customer-only status PATCH, atomic audit and revocation, protected socket delivery and live admin controls. |
+| **Phase 2C.4C** | Astrologer governance | `IMPLEMENTED` | Admin-only `PATCH /api/v1/admin/astrologers/:id` with row locking, atomic diff audit log (`ASTROLOGER_UPDATED`), post-commit Redis invalidation and live `/astrologers` console. |
 | **Phase 2D** | Frontend-backend integration | `PARTIALLY_IMPLEMENTED` | Reviews and support tickets now use the live API. Unrelated admin and external-provider workflows remain. |
 | **Final Phase** | Production readiness and deployment | `NOT_STARTED` | `infrastructure/docker/Dockerfile.*` and `.github/workflows/ci.yml` exist; production deployment guide, reverse-proxy/TLS manifests, live external provider verification, Redis horizontal adapters (`@socket.io/redis-adapter`, Redis throttler), and full-stack live E2E remain unstarted. |
 
@@ -227,6 +229,16 @@ Phase 2C.1 merged in [PR #8](https://github.com/singhshubham103codeclub/AstroDev
 - 78 REST routes, 20 remaining planned additions and six core WebSocket events.
 - Local checks passed for 179 unit and mocked HTTP tests, 40 PostgreSQL 16 and Redis 7 tests, 15 Playwright cases using intercepted APIs and 30 Stitch unit tests. The integration suite connects a real Socket.IO client to a second Nest instance.
 
+- Merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d).
+
+### Phase 2C.4C — Astrologer verification, presence, profile management and pricing governance
+
+- Added `PATCH /api/v1/admin/astrologers/:id` via `AdminAstrologersController` and `AstrologerGovernanceService`, reusing existing `AstrologerVerificationStatus`, `AdminAstrologerUpdateRequest`, `resourceIdSchema`, and `adminUpdateAstrologerSchema`.
+- Supports CUID, `'primary'`, and slug lookups with `FOR UPDATE` row locking (coordinating with `BookingsService`'s `FOR SHARE` lock), atomic `AdminAuditLog` (`ASTROLOGER_UPDATED`) recording actor ID, canonical astrologer ID, changed before/after values, `changedFields`, IP address, and timestamp, idempotent no-op handling, and post-commit Redis cache invalidation for primary catalog keys.
+- Integrated `apps/admin/src/app/astrologers/page.tsx` and `apps/admin/src/lib/admin-api.ts` with TanStack Query live queries/mutations, exact non-rounding INR/paise conversion, form sync & dirty-state protection, `ConfirmDialog` for presence/verification/tariff changes, and isolated preview mode.
+- Preserves existing `BookingsService` restrictions for `REVIEW` and offline instant bookings, existing confirmed bookings, paid consultations, payments, payouts, earnings, and self-verification protection on `PATCH /api/v1/astrologer-panel/profile`. No database migration required.
+- **79** implemented REST endpoints, **19** remaining planned additions, and **6** core WebSocket events.
+
 ## 4. Remaining implementation
 
-See [API inventory](API_INVENTORY.md) for the 20 remaining endpoints, including administrator governance, fulfillment and reporting.
+See [API inventory](API_INVENTORY.md) for the 19 remaining endpoints, including administrator governance, fulfillment and reporting.
