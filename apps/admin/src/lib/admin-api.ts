@@ -7,6 +7,7 @@ import {
   type AdminCustomerStatusUpdateRequest,
   type AdminCustomerSummary,
   type AdminAstrologerUpdateRequest,
+  type AdminServicesFilterQuery,
   type AstrologerProfileSummary,
   type AdminRefundsFilterQuery,
   type PlatformSettingSummary,
@@ -238,6 +239,57 @@ export function updateAdminAstrologer(
       body: JSON.stringify(changes),
     },
   );
+}
+
+export async function fetchAdminServices(
+  token: string,
+  query: AdminServicesFilterQuery = {},
+): Promise<{ items: AdminServiceItem[]; meta: ApiPaginationMeta }> {
+  const params = new URLSearchParams();
+  if (query.page) params.set('page', String(query.page));
+  if (query.limit) params.set('limit', String(query.limit));
+  if (query.category) params.set('category', query.category);
+  if (query.isActive !== undefined) params.set('isActive', String(query.isActive));
+  if (query.search) params.set('search', query.search);
+  const qs = params.toString();
+  const res = await adminRequestWithMeta<AdminServiceItem[], ApiPaginationMeta>(
+    `/admin/services${qs ? `?${qs}` : ''}`,
+    token,
+    { cache: 'no-store' },
+  );
+  return {
+    items: res.data,
+    meta: res.meta ?? {
+      page: query.page ?? 1,
+      limit: query.limit ?? 20,
+      total: res.data.length,
+      totalPages: 1,
+    },
+  };
+}
+
+export function upsertAdminService(
+  token: string,
+  payload: {
+    slug: string;
+    name: string;
+    category: ServiceCategory | string;
+    description: string;
+    durationMinutes: number;
+    pricePaise: number;
+    ratePerMinPaise?: number | null;
+  },
+) {
+  return adminRequest<AdminServiceItem>('/admin/services', token, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function toggleAdminService(token: string, id: string) {
+  return adminRequest<AdminServiceItem>(`/admin/services/${encodeURIComponent(id)}/toggle`, token, {
+    method: 'PATCH',
+  });
 }
 
 export function fetchSettings(token: string) {

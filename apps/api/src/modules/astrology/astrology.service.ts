@@ -239,34 +239,25 @@ export class AstrologyService {
   }
 
   async createPoojaOrder(userId: string, input: PoojaOrderInput) {
-    const service = await this.prisma.service.findFirst({
-      where: {
-        OR: [{ id: input.serviceId }, { slug: input.serviceId }],
-        category: 'POOJA',
-        isActive: true,
-        deletedAt: null,
+    const assertMatchesOrder = (
+      existing: {
+        userId: string;
+        serviceId: string;
+        sankalpName: string;
+        preferredDate: string;
+        amountPaise: number;
+        gotra?: string | null;
+        specialIntention?: string | null;
+        deliveryAddress?: string | null;
       },
-    });
-    if (!service) {
-      throw new NotFoundException({ code: 'POOJA_NOT_FOUND', message: 'Selected Vedic Pooja not found' });
-    }
-
-    const assertMatchesOrder = (existing: {
-      userId: string;
-      serviceId: string;
-      sankalpName: string;
-      preferredDate: string;
-      amountPaise: number;
-      gotra?: string | null;
-      specialIntention?: string | null;
-      deliveryAddress?: string | null;
-    }) => {
+      expectedService?: { id: string; pricePaise: number },
+    ) => {
       if (
         existing.userId !== userId ||
-        existing.serviceId !== service.id ||
         existing.sankalpName !== input.sankalpName ||
         existing.preferredDate !== input.preferredDate ||
-        existing.amountPaise !== service.pricePaise ||
+        (expectedService && existing.serviceId !== expectedService.id) ||
+        (expectedService && existing.amountPaise !== expectedService.pricePaise) ||
         (existing.gotra ?? null) !== (input.gotra ?? null) ||
         (existing.specialIntention ?? null) !== (input.specialIntention ?? null) ||
         (existing.deliveryAddress ?? null) !== (input.deliveryAddress ?? null)
@@ -283,6 +274,15 @@ export class AstrologyService {
       include: { service: true },
     });
     if (existingPre) {
+      const matchRequestedService =
+        existingPre.serviceId === input.serviceId ||
+        existingPre.service?.slug === input.serviceId;
+      if (!matchRequestedService) {
+        throw new ConflictException({
+          code: 'IDEMPOTENCY_KEY_CONFLICT',
+          message: 'Idempotency key already used for a different Pooja order.',
+        });
+      }
       assertMatchesOrder(existingPre);
       return existingPre;
     }
@@ -294,8 +294,36 @@ export class AstrologyService {
           include: { service: true },
         });
         if (existingInTx) {
+          const matchRequestedService =
+            existingInTx.serviceId === input.serviceId ||
+            existingInTx.service?.slug === input.serviceId;
+          if (!matchRequestedService) {
+            throw new ConflictException({
+              code: 'IDEMPOTENCY_KEY_CONFLICT',
+              message: 'Idempotency key already used for a different Pooja order.',
+            });
+          }
           assertMatchesOrder(existingInTx);
           return existingInTx;
+        }
+
+        // Lock the service row under FOR SHARE so concurrent admin disable/reprice cannot race the order.
+        if (typeof tx.$executeRaw === 'function') {
+          await tx.$executeRaw`SELECT id FROM services WHERE id = ${input.serviceId} OR slug = ${input.serviceId} FOR SHARE`;
+        }
+        const service = await tx.service.findFirst({
+          where: {
+            OR: [{ id: input.serviceId }, { slug: input.serviceId }],
+            category: 'POOJA',
+            isActive: true,
+            deletedAt: null,
+          },
+        });
+        if (!service) {
+          throw new NotFoundException({
+            code: 'POOJA_NOT_FOUND',
+            message: 'Selected Vedic Pooja not found',
+          });
         }
 
         await requireOpenPlatform(tx, true);
@@ -339,6 +367,15 @@ export class AstrologyService {
           include: { service: true },
         });
         if (concurrent) {
+          const matchRequestedService =
+            concurrent.serviceId === input.serviceId ||
+            concurrent.service?.slug === input.serviceId;
+          if (!matchRequestedService) {
+            throw new ConflictException({
+              code: 'IDEMPOTENCY_KEY_CONFLICT',
+              message: 'Idempotency key already used for a different Pooja order.',
+            });
+          }
           assertMatchesOrder(concurrent);
           return concurrent;
         }

@@ -108,6 +108,13 @@ export default function ServicesPage() {
             <h2 className="font-headline-lg text-headline-lg text-white">
               Personal 1-on-1 Consultations
             </h2>
+            {consultations.length === 0 ? (
+              <Card>
+                <p className="text-body-sm text-[#c5b49d]">
+                  No active consultation services are currently available. Please check back soon.
+                </p>
+              </Card>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               {consultations.map((s) => {
                 const format = s.slug.includes('video')
@@ -145,6 +152,7 @@ export default function ServicesPage() {
                 );
               })}
             </div>
+            )}
           </section>
         ) : null}
 
@@ -154,6 +162,13 @@ export default function ServicesPage() {
             <h2 className="font-headline-lg text-headline-lg text-white">
               Written Dossiers & Vedic Reports
             </h2>
+            {dossiers.length === 0 ? (
+              <Card>
+                <p className="text-body-sm text-[#c5b49d]">
+                  No written dossiers are currently available. Please check back soon.
+                </p>
+              </Card>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               {dossiers.map((d) => (
                 <Card key={d.id} className="flex flex-col justify-between gap-4">
@@ -185,6 +200,7 @@ export default function ServicesPage() {
                 </Card>
               ))}
             </div>
+            )}
           </section>
         ) : null}
 

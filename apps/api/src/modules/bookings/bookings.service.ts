@@ -371,6 +371,33 @@ export class BookingsService {
         }
 
         const policy = await requireOpenPlatform(tx, true);
+        // Re-check service eligibility and duration under a shared lock so concurrent disable/edits cannot slip through.
+        await tx.$executeRaw`SELECT id FROM services WHERE id = ${service.id} FOR SHARE`;
+        const currentService = await tx.service.findFirst({
+          where: { OR: [{ id: service.id }], isActive: true, deletedAt: null },
+        });
+        if (!currentService) {
+          throw new NotFoundException({
+            code: 'SERVICE_NOT_FOUND',
+            message: 'Selected service is no longer available.',
+          });
+        }
+        if (currentService.category !== ServiceCategory.CONSULTATION) {
+          throw new BadRequestException({
+            code: 'INVALID_CONSULTATION_SERVICE',
+            message: 'Selected service is not a consultation service.',
+          });
+        }
+        if (!Number.isInteger(currentService.durationMinutes) || currentService.durationMinutes < 15) {
+          throw new BadRequestException({
+            code: 'INVALID_DURATION',
+            message: 'Service consultation duration must be at least 15 minutes.',
+          });
+        }
+        const effectiveSlotEnd =
+          currentService.durationMinutes === service.durationMinutes
+            ? slotEnd
+            : new Date(slotStart.getTime() + currentService.durationMinutes * 60_000);
         // A concurrent profile change must either precede this contract or wait for it.
         await tx.$executeRaw`SELECT id FROM astrologers WHERE id = ${astrologer.id} FOR SHARE`;
         const current = await tx.astrologer.findFirst({
@@ -386,7 +413,7 @@ export class BookingsService {
             tx,
             astrologer.id,
             slotStart,
-            service.durationMinutes,
+            currentService.durationMinutes,
           );
         }
 
@@ -420,10 +447,10 @@ export class BookingsService {
             topic: input.topic,
             status: BookingStatus.CONFIRMED,
             scheduledStartAt: slotStart,
-            scheduledEndAt: slotEnd,
+            scheduledEndAt: effectiveSlotEnd,
             isInstant: input.isInstant,
             isFreeTrial,
-            estimatedPaise: isFreeTrial ? 0 : ratePerMin * service.durationMinutes,
+            estimatedPaise: isFreeTrial ? 0 : ratePerMin * currentService.durationMinutes,
             holdPaise: minimumHoldPaise,
             idempotencyKey: input.idempotencyKey,
             notes: input.notes,
@@ -441,7 +468,7 @@ export class BookingsService {
         }
 
         if (!input.isInstant && input.slotStartIso) {
-          await this.reserveSlotAtomically(tx, astrologer.id, slotStart, slotEnd, created.id);
+          await this.reserveSlotAtomically(tx, astrologer.id, slotStart, effectiveSlotEnd, created.id);
         }
 
         await tx.bookingStatusHistory.create({
@@ -471,7 +498,7 @@ export class BookingsService {
           },
         });
 
-        return { ...created, service, astrologer: current, session };
+        return { ...created, service: currentService, astrologer: current, session };
       });
 
       await this.jobs.enqueueNotification({

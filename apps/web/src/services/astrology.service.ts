@@ -269,8 +269,7 @@ export async function fetchCatalogServices(category?: ServiceCategory): Promise<
   try {
     const query = category ? `?category=${category}` : '';
     const rows = await apiRequest<CatalogService[]>(`/services${query}`);
-    if (rows.length > 0) return rows;
-    return category ? FALLBACK_SERVICES.filter((s) => s.category === category) : FALLBACK_SERVICES;
+    return Array.isArray(rows) ? rows : [];
   } catch {
     return category ? FALLBACK_SERVICES.filter((s) => s.category === category) : FALLBACK_SERVICES;
   }
