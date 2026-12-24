@@ -47,6 +47,10 @@ import { AdminAstrologersController } from './admin-astrologers.controller';
 import { AstrologerGovernanceService } from './astrologer-governance.service';
 import { AdminServicesController } from './admin-services.controller';
 import { ServiceCatalogService } from './service-catalog.service';
+import { AdminBookingsController } from './admin-bookings.controller';
+import { BookingGovernanceService } from './booking-governance.service';
+import { ConsultationsModule } from '../consultations/consultations.module';
+import { WalletModule } from '../wallet/wallet.module';
 import { ReviewsModule } from '../reviews/reviews.module';
 import { AdminReviewsController } from './admin-reviews.controller';
 import { SupportModule } from '../support/support.module';
@@ -140,21 +144,6 @@ export class AdminController {
         totalPages: Math.max(1, Math.ceil(total / pg.limit)),
       },
     };
-  }
-
-  @Get('bookings')
-  async listBookings() {
-    return this.prisma.booking.findMany({
-      where: { deletedAt: null },
-      include: {
-        user: { select: { id: true, fullName: true, phone: true } },
-        service: true,
-        astrologer: true,
-        session: true,
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-    });
   }
 
   @Get('payments')
@@ -618,14 +607,20 @@ export class AdminController {
 }
 
 @Module({
-  imports: [SupportModule, ReviewsModule, AuthModule],
+  imports: [SupportModule, ReviewsModule, AuthModule, ConsultationsModule, WalletModule],
   controllers: [
     AdminController,
     AdminReviewsController,
     AdminCustomersController,
     AdminAstrologersController,
     AdminServicesController,
+    AdminBookingsController,
   ],
-  providers: [CustomerGovernanceService, AstrologerGovernanceService, ServiceCatalogService],
+  providers: [
+    CustomerGovernanceService,
+    AstrologerGovernanceService,
+    ServiceCatalogService,
+    BookingGovernanceService,
+  ],
 })
 export class AdminModule {}

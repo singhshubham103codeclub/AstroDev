@@ -394,20 +394,29 @@ Reactivation closes any unrevoked sessions left by legacy deactivations and clea
 - **Companion Mutation Hardening (`POST /api/v1/admin/services`, `PATCH /api/v1/admin/services/:id/toggle`)**: Both execute inside atomic `$transaction` with `FOR UPDATE` row locking, preserve `isActive` during edits, reject soft-deleted/concurrent duplicate slugs (`409 SERVICE_SLUG_CONFLICT`), write `AdminAuditLog` (`SERVICE_UPSERTED` / `SERVICE_TOGGLED`) with changed before/after values, `changedFields`, and `ipAddress` (skipping no-op writes), and invalidate Redis `services:list:all` plus previous/updated category keys post-commit. `upsertServiceSchema.ratePerMinPaise` accepts `null` to clear per-minute pricing back to fixed price. `BookingsService.createBooking` and `AstrologyService.createPoojaOrder` re-verify service eligibility/price under `FOR SHARE` inside `$transaction` so stale cache entries never authorize disabled purchases.
 
 #### 24. `PATCH /api/v1/admin/bookings/:id/status`
-- **Implementation Status**: `NOT_IMPLEMENTED`.
-- **Business Purpose**: Transition booking status from Admin `/bookings` with slot/hold cleanup (replaces `astrodev_admin_booking_status_overrides`).
+- **Implementation Status**: `IMPLEMENTED` (Phase 2C.6 — `AdminBookingsController` / `BookingGovernanceService`).
+- **Business Purpose**: Transition booking status from Admin `/bookings` with atomic slot/hold/session/earnings/audit governance (replaces live-mode `astrodev_admin_booking_status_overrides`).
 - **Auth & RBAC**: `ADMIN`.
-- **Resource Ownership & Idempotency**: Admin RBAC; conditional transition guards duplicate hold releases or settlements.
-- **Shared TypeScript Types & Zod Validation**: `BookingStatus` and `AdminBookingStatusUpdateRequest` in `@astrodev/types`; `adminBookingStatusSchema` in `@astrodev/validations`.
+- **Resource Ownership & Idempotency**: Admin RBAC; row lock (`SELECT id FROM bookings WHERE id = $1 FOR UPDATE`) + CAS guards. Repeated requests targeting the booking's current status are idempotent no-ops with zero duplicate audit logs, history entries, notifications, or financial operations.
+- **Shared TypeScript Types & Zod Validation**: `BookingStatus`, `AdminBookingsFilterQuery` (incl. `from`/`to` IST calendar dates), `AdminBookingStatusUpdateRequest` in `@astrodev/types`; `adminBookingsQuerySchema`, `adminBookingStatusSchema`, `bookingIdentifierSchema` in `@astrodev/validations`.
 - **Request Params & Body (`adminBookingStatusSchema`)**: Param `id`; Body `{ status: BookingStatus, reason: string }`.
-- **Validation Rules**: `status` valid `BookingStatus` enum (`CONFIRMED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, `NO_SHOW`); `reason` min 3 max 300.
-- **Response (`data`)**: Updated `Booking`.
-- **Database Operations**: `$transaction`: validate transition -> if `CANCELLED` or `NO_SHOW`, release `BookingSlot` + `WalletService.releaseHoldInTx` + close `ConsultationSession` -> if `COMPLETED`, delegate to `endSession` -> record `BookingStatusHistory` + `AdminAuditLog` + notify user.
-- **Transactions / Pagination / Filtering**: `$transaction`.
-- **Rate Limit**: `30 req / 60s`.
-- **Error Codes**: `400 INVALID_STATUS_TRANSITION`, `403 FORBIDDEN_ROLE`, `404 BOOKING_NOT_FOUND`.
-- **Acceptance Criteria**: Aligns frontend `'LIVE'` label with backend `'IN_PROGRESS'` enum cleanly; never leaves orphan locked funds or locked slots.
-- **Required Tests**: Transition matrix + wallet/slot release test.
+- **Validation Rules**: `status` valid `BookingStatus` enum (`CONFIRMED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, `NO_SHOW` — never `'LIVE'`); `reason` trimmed min 3 max 300; unknown fields rejected (`.strict()`).
+- **Approved Transition Matrix**:
+  - `PENDING_PAYMENT -> CONFIRMED`: Allowed ONLY for a valid free trial (`isFreeTrial === true`) OR an active wallet hold (`booking_hold_<bookingId>`) matching `userId`, `referenceType: 'BOOKING'`, `referenceId: bookingId`, `type: BOOKING_HOLD`, exact `(Hold ₹XX.XX)` marker if present, `wallet.lockedPaise >= booking.holdPaise` (locked `FOR UPDATE`), and neither released (`booking_release_<bookingId>`) nor settled (`consult_bill_<sessionId>`), with a non-closed session.
+  - `PENDING_PAYMENT -> CANCELLED`: Releases slot, eligible hold, closes unstarted session (`ADMIN_CANCELLED`).
+  - `CONFIRMED / RESCHEDULED -> IN_PROGRESS`: Reuses `ConsultationsService.startSessionInTx`.
+  - `CONFIRMED / RESCHEDULED -> COMPLETED`: Requires existing session with non-null `startedAt` and non-closed status (unstarted rejected with `400 INVALID_STATUS_TRANSITION`, directing admins to `CANCELLED` or `NO_SHOW`); reuses `ConsultationsService.endSessionInTx`.
+  - `CONFIRMED / RESCHEDULED -> CANCELLED`: Allowed only if session has not started and is not `ACTIVE`/`PAUSED`/`COMPLETED`; releases slot, eligible hold (`holdPaise: 0`), closes unstarted session.
+  - `CONFIRMED / RESCHEDULED -> NO_SHOW`: Reuses `ConsultationsService.markNoShowInTx` (`requireOwnership: false`, `skipNotification: true`), enforcing expired (`scheduledEndAt <= now`) unstarted bookings.
+  - `IN_PROGRESS -> COMPLETED`: Reuses `ConsultationsService.endSessionInTx` (`COMPLETED_BY_ADMIN`), settling wallet once and incrementing `totalConsultations` once.
+  - `IN_PROGRESS -> CANCELLED`: **Rejected** (`400 INVALID_STATUS_TRANSITION`) to preserve incurred consultation charges.
+  - Terminal (`COMPLETED`, `CANCELLED`, `NO_SHOW`) -> different status: **Rejected** (`400 INVALID_STATUS_TRANSITION`).
+- **Response (`data`)**: Safe updated `Booking` projection (`adminBookingSelect`).
+- **Database Operations**: Single PostgreSQL `$transaction` coordinating `Booking`, `BookingSlot`, `BookingStatusHistory`, `ConsultationSession`, `Wallet`, `WalletTransaction`, `Astrologer.totalConsultations`, `Notification` (in-app), and `AdminAuditLog` (`BOOKING_STATUS_UPDATED` with `beforeJson`, `afterJson` incl. `reason` & `changedFields`, `ipAddress`). Socket.IO `session:state` / `session:end` emitted strictly post-commit.
+- **Rate Limit**: `PATCH` `30 req / 60s`; `GET /api/v1/admin/bookings` `120 req / 60s`.
+- **Error Codes**: `400 VALIDATION_ERROR`, `400 INVALID_STATUS_TRANSITION`, `401 Unauthorized`, `403 FORBIDDEN_ROLE`, `404 BOOKING_NOT_FOUND`.
+- **Acceptance Criteria**: Live UI maps `Live` label to `IN_PROGRESS` (never sends `LIVE`), requires `ConfirmDialog` with mandatory reason & financial consequences, and preserves Stitch design.
+- **Tests**: `booking-governance.spec.ts` (unit + HTTP), `booking-governance.pg.spec.ts` (live PostgreSQL 16), `apps/web/e2e/booking-governance.spec.ts` (Playwright).
 
 #### 25. `GET /api/v1/admin/consultations`
 - **Implementation Status**: `NOT_IMPLEMENTED` (`ConsultationSession.isFlagged` & `moderatorNote` exist locally in `schema.prisma`; list endpoint missing).

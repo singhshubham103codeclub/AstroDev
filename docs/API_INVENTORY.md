@@ -1,6 +1,6 @@
 # AstroDev — Complete Backend API Inventory
 
-> Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed. Phase 2C.4B merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d). [Main CI 50481097561](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50481097561) passed. Phase 2C.4C merged in [PR #13](https://github.com/singhshubham103codeclub/AstroDev/pull/13) at [`0923d279`](https://github.com/singhshubham103codeclub/AstroDev/commit/0923d279). [Main CI 51622129198](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/51622129198) passed. Phase 2C.5 adds `GET /api/v1/admin/services` and hardens service mutations, bringing the inventory to **80** REST routes. Of 42 planned additions, **24** are implemented and **18** remain. All six core WebSocket events are preserved.
+> Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed. Phase 2C.4B merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d). [Main CI 50481097561](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50481097561) passed. Phase 2C.4C merged in [PR #13](https://github.com/singhshubham103codeclub/AstroDev/pull/13) at [`0923d279`](https://github.com/singhshubham103codeclub/AstroDev/commit/0923d279). [Main CI 51622129198](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/51622129198) passed. Phase 2C.5 merged in [PR #14](https://github.com/singhshubham103codeclub/AstroDev/pull/14) at [`2359f346`](https://github.com/singhshubham103codeclub/AstroDev/commit/2359f346). [Main CI 51628303200](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/51628303200) passed. Phase 2C.6 adds `PATCH /api/v1/admin/bookings/:id/status` and upgrades `GET /api/v1/admin/bookings`, bringing the inventory to **81** REST routes. Of 42 planned additions, **25** are implemented and **17** remain. All six core WebSocket events are preserved.
 > **Base Path**: `/api/v1` | **WebSocket Namespace**: `/consultations`
 > Audited directly against `apps/api/src/modules/`, `apps/api/src/websocket/`, `apps/api/src/integrations/`, `apps/web/src/`, `apps/admin/src/`, `packages/validations/`, and `apps/api/src/*.spec.ts`.
 > *(Framework-generated Swagger documentation routes at `/api/docs` are excluded from all counts.)*
@@ -21,20 +21,20 @@
 
 | Category | Count | Notes & Reconciliation |
 |---|---:|---|
-| **Total Existing REST Endpoints** | **80** | 33 GET, 30 POST, 15 PATCH, 1 PUT and 1 DELETE across 13 route groups. |
-| **Fully implemented** | **48** | Includes customer, astrologer, and service catalog governance. |
-| **Partially implemented** | **23** | Includes the source-gateway refund path. |
+| **Total Existing REST Endpoints** | **81** | 33 GET, 30 POST, 16 PATCH, 1 PUT and 1 DELETE across 13 route groups. |
+| **Fully implemented** | **50** | Includes customer, astrologer, service catalog, and booking governance. |
+| **Partially implemented** | **22** | Includes the source-gateway refund path. |
 | **Implemented preferences only** | **2** | Wallet auto-recharge preferences. |
 | **Mock implementation** | **0** | Backend REST controllers contain 0 pure mock routes |
 | **Implemented but not connected** | **2** | Current inventory labels for auth refresh and booking detail. |
 | **External provider dependent** | **5** | OTP, recharge initiation and verification, webhooks and media tokens. |
-| **Missing REST Endpoints** | **18** | 24 of the 42 planned additions have shipped in the controllers. |
+| **Missing REST Endpoints** | **17** | 25 of the 42 planned additions have shipped in the controllers. |
 | **Implemented WebSocket Events (`/consultations`)** | **6** | Client handlers: `session:join`, `session:message`, `session:typing`, `session:reconnect`, `session:authorize_paid`; Server->Room emissions: `session:state`, `session:message`, `session:typing`, `session:presence`, `session:tick`, `session:end`, `session:remedies`, `session:error` |
 | **Missing WebSocket Events** | **0** | `session:tick` and `session:end` implemented (`@socket.io/redis-adapter` horizontal WS pub/sub remains Phase 2C/Final) |
 
 ---
 
-## 2. Existing REST Endpoints Inventory (`80` Endpoints)
+## 2. Existing REST Endpoints Inventory (`81` Endpoints)
 
 ### 2.1 Health (`1` Endpoint)
 
@@ -182,9 +182,9 @@ Controller: `apps/api/src/modules/astrologer-panel/astrologer-panel.module.ts` (
 
 ---
 
-### 2.11 Admin Portal (`19` Endpoints)
+### 2.11 Admin Portal (`20` Endpoints)
 
-Controllers `AdminController`, `AdminCustomersController`, `AdminAstrologersController`, `AdminServicesController`, `AdminReviewsController`, `AdminPayoutsController` and `AdminSettingsController` enforce the ADMIN role.
+Controllers `AdminController`, `AdminCustomersController`, `AdminAstrologersController`, `AdminServicesController`, `AdminBookingsController`, `AdminReviewsController`, `AdminPayoutsController` and `AdminSettingsController` enforce the ADMIN role.
 
 | Method | Route | Controller File | Service File | Auth | Authorization | Validation Schema | DB / Cache Dependency | Frontend Consumer | Test Coverage | Status | Limitations / Remaining Work |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -192,7 +192,8 @@ Controllers `AdminController`, `AdminCustomersController`, `AdminAstrologersCont
 | `GET` | `/api/v1/admin/customers` | `admin.module.ts` (`listCustomers`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | Query `page`, `limit` (`normalizePagination`) | `User`, `Role`, `Wallet` | `admin/customers/page.tsx`, `admin/wallets/page.tsx` | None | **Partially implemented** | Missing server-side `search`, `role`, and `status` (`isActive`) filters (`admin/customers` filters current page only). |
 | `PATCH` | `/api/v1/admin/customers/:id/status` | AdminCustomersController | CustomerGovernanceService | JWT | ADMIN | resourceIdSchema, updateCustomerStatusSchema | User, UserSession, AdminAuditLog, Redis | admin/customers | Unit, HTTP, PostgreSQL, Redis, Socket.IO, Playwright | **Fully implemented** | Customer targets only. 30 requests per minute. Reactivation requires sign-in. |
 | `PATCH` | `/api/v1/admin/astrologers/:id` | AdminAstrologersController | AstrologerGovernanceService | JWT | ADMIN | resourceIdSchema, adminUpdateAstrologerSchema | Astrologer, AdminAuditLog, Redis | admin/astrologers | Unit, HTTP, PostgreSQL, Redis, Playwright | **Fully implemented** | Supports CUID, `primary` and slug. 30 req/min. `FOR UPDATE` row lock, atomic diff audit (`ASTROLOGER_UPDATED`), post-commit cache invalidation. |
-| `GET` | `/api/v1/admin/bookings` | `admin.module.ts` (`listBookings`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | None | `Booking`, `User`, `Service`, `Astrologer`, `ConsultationSession` | `admin/bookings/page.tsx`, `admin/consultations/page.tsx`, `admin/reports/page.tsx` | None | **Partially implemented** | Hardcoded `take: 50`; missing pagination (`page`, `limit`), `status`, `format`, and `search` filters. |
+| `GET` | `/api/v1/admin/bookings` | `AdminBookingsController` | `BookingGovernanceService` | JWT | `@Roles(ADMIN)` | `adminBookingsQuerySchema` | `Booking`, `User`, `Service`, `Astrologer`, `ConsultationSession` | `admin/bookings`, `admin/consultations`, `admin/reports` | `booking-governance.spec.ts`, `booking-governance.pg.spec.ts`, `booking-governance.spec.ts` (E2E) | **Fully implemented** | Server-side pagination, `status`, `format`, `search` (`bookingCode`, `topic`, `user`), IST `from`/`to` date range, deterministic sort, 120 req/min. |
+| `PATCH` | `/api/v1/admin/bookings/:id/status` | `AdminBookingsController` | `BookingGovernanceService` | JWT | `@Roles(ADMIN)` | `bookingIdentifierSchema`, `adminBookingStatusSchema` | `Booking`, `BookingSlot`, `BookingStatusHistory`, `ConsultationSession`, `Wallet`, `WalletTransaction`, `Notification`, `AdminAuditLog` | `admin/bookings/page.tsx` | `booking-governance.spec.ts`, `booking-governance.pg.spec.ts`, `booking-governance.spec.ts` (E2E) | **Fully implemented** | 30 req/min. Enforces full transition matrix (Rule #1 active hold/free-trial check, Rule #2 started-session check, Rule #3 `IN_PROGRESS -> CANCELLED` blocked), single `$transaction`, idempotent retries, atomic audit + deduplicated notification. |
 | `GET` | `/api/v1/admin/payments` | `admin.module.ts` (`listPayments`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | None | `Payment`, `User`, `Refund` | `admin/payments/page.tsx`, `admin/refunds/page.tsx` | None | **Partially implemented** | Hardcoded `take: 50`; missing pagination (`page`, `limit`), `status`, and `search` filters. |
 | `GET` | `/api/v1/admin/refunds` | `admin.module.ts` (`listRefunds`) | Inline Prisma | `JwtAuthGuard` | `@Roles(ADMIN)` | `adminRefundsQuerySchema` | `Refund`, `Payment`, `User` | `admin/refunds/page.tsx` | `wallet-payments.spec.ts`, `wallet-payments.pg.spec.ts` | **Fully implemented** | Server-paginated & filtered by `status`, `paymentId`, and `refundTarget`. |
 | `POST` | `/api/v1/admin/refunds` | `admin.module.ts` (`processRefund`) | Inline Prisma + `PaymentGatewayProvider` | `JwtAuthGuard` | `@Roles(ADMIN)` | `processRefundSchema` | `Payment` (locked), `Refund`, `Wallet`, `WalletTransaction`, `AdminAuditLog` | `admin/refunds/page.tsx` | `booking-wallet.spec.ts`, `wallet-payments.spec.ts`, `wallet-payments.pg.spec.ts` | **Partially implemented** *(WALLET implemented; `SOURCE_GATEWAY` awaiting live Razorpay keys)* | Supports `RefundTarget.WALLET` & `SOURCE_GATEWAY` (`POST /v1/payments/:id/refund` pending/processed/failed without wallet double-credit) + `Refund.idempotencyKey` + `beforeJson`; `ipAddress` logging & live Razorpay test remain. |
@@ -243,7 +244,7 @@ Namespace: `/consultations` | The gateway validates bearer and cookie JWTs at co
 
 ---
 
-## 4. Remaining Missing REST Endpoints (`18` Endpoints)
+## 4. Remaining Missing REST Endpoints (`17` Endpoints)
 
 Implemented additions are crossed out below and listed in section 2.
 
@@ -270,7 +271,7 @@ Implemented additions are crossed out below and listed in section 2.
 21. ~~`PATCH /api/v1/admin/customers/:id/status`~~ (Implemented in Phase 2C.4B.)
 22. ~~`PATCH /api/v1/admin/astrologers/:id`~~ *(Implemented in Phase 2C.4C — see Section 2.11.)*
 23. ~~`GET /api/v1/admin/services`~~ *(Implemented in Phase 2C.5 — see Section 2.11.)*
-24. `PATCH /api/v1/admin/bookings/:id/status` — Admin booking status override with slot/hold/history safety.
+24. ~~`PATCH /api/v1/admin/bookings/:id/status`~~ *(Implemented in Phase 2C.6 — see Section 2.11.)*
 25. `GET /api/v1/admin/consultations` — List consultation sessions with telemetry & moderator flags.
 26. `POST /api/v1/admin/consultations/:id/force-end` — Force-close stuck/flagged live session with atomic settlement.
 27. `PATCH /api/v1/admin/consultations/:id/moderation` — Attach moderator note & safety flag to session (`isFlagged`/`moderatorNote` added locally in Phase 2A.1 schema).

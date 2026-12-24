@@ -7,6 +7,8 @@ import {
   type AdminCustomerStatusUpdateRequest,
   type AdminCustomerSummary,
   type AdminAstrologerUpdateRequest,
+  type AdminBookingsFilterQuery,
+  type AdminBookingStatusUpdateRequest,
   type AdminServicesFilterQuery,
   type AstrologerProfileSummary,
   type AdminRefundsFilterQuery,
@@ -97,18 +99,26 @@ export interface AdminBookingItem {
   bookingCode: string;
   format: 'CHAT' | 'AUDIO' | 'VIDEO';
   topic: string;
+  notes?: string | null;
   status: string;
   scheduledStartAt: string;
+  scheduledEndAt?: string;
   estimatedPaise: number;
+  holdPaise?: number;
+  isInstant?: boolean;
   isFreeTrial?: boolean;
+  cancellationNote?: string | null;
   user: { id: string; fullName: string; phone: string };
   service: { id: string; name: string; slug: string };
   astrologer: { id: string; displayName: string };
   session?: {
     id: string;
     status: string;
+    startedAt?: string | null;
+    endedAt?: string | null;
     billedSeconds?: number;
     totalChargedPaise?: number;
+    endReason?: string | null;
     remediesJson?: unknown;
     summaryNote?: string | null;
   } | null;
@@ -290,6 +300,45 @@ export function toggleAdminService(token: string, id: string) {
   return adminRequest<AdminServiceItem>(`/admin/services/${encodeURIComponent(id)}/toggle`, token, {
     method: 'PATCH',
   });
+}
+
+export async function fetchAdminBookings(
+  token: string,
+  query: AdminBookingsFilterQuery = {},
+): Promise<{ items: AdminBookingItem[]; meta: ApiPaginationMeta }> {
+  const params = new URLSearchParams();
+  if (query.page) params.set('page', String(query.page));
+  if (query.limit) params.set('limit', String(query.limit));
+  if (query.status) params.set('status', query.status);
+  if (query.format) params.set('format', query.format);
+  if (query.search) params.set('search', query.search);
+  if (query.from) params.set('from', query.from);
+  if (query.to) params.set('to', query.to);
+  const qs = params.toString();
+  const res = await adminRequestWithMeta<AdminBookingItem[], ApiPaginationMeta>(
+    `/admin/bookings${qs ? `?${qs}` : ''}`,
+    token,
+    { cache: 'no-store' },
+  );
+  if (!res.meta || !Array.isArray(res.data)) {
+    throw new Error('Booking directory unavailable.');
+  }
+  return { items: res.data, meta: res.meta };
+}
+
+export function updateAdminBookingStatus(
+  token: string,
+  id: string,
+  input: AdminBookingStatusUpdateRequest,
+) {
+  return adminRequest<AdminBookingItem>(
+    `/admin/bookings/${encodeURIComponent(id)}/status`,
+    token,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    },
+  );
 }
 
 export function fetchSettings(token: string) {

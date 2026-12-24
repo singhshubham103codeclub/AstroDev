@@ -673,11 +673,23 @@ export const adminServicesQuerySchema = paginationSchema.extend({
   search: z.string().trim().min(1).max(100).optional(),
 });
 
-export const adminBookingsQuerySchema = paginationSchema.extend({
-  status: z.nativeEnum(BookingStatus).optional(),
-  format: z.nativeEnum(ConsultationFormat).optional(),
-  search: z.string().trim().min(1).max(100).optional(),
-});
+export const adminBookingsQuerySchema = paginationSchema
+  .extend({
+    status: z.nativeEnum(BookingStatus).optional(),
+    format: z.nativeEnum(ConsultationFormat).optional(),
+    search: z.string().trim().min(1).max(100).optional(),
+    from: isoDateSchema.optional(),
+    to: isoDateSchema.optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.from && data.to && data.from > data.to) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Start date must be on or before end date',
+        path: ['from'],
+      });
+    }
+  });
 
 export const adminBookingStatusSchema = z
   .object({
