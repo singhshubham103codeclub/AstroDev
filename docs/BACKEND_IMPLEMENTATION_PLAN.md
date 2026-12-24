@@ -1,6 +1,6 @@
 # AstroDev — Backend Implementation, Database, Integration & Security Audit Plan
 
-> Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed. Phase 2C.4B merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d). Phase 2C.4C adds astrologer governance, bringing the inventory to **79** REST routes. Of 42 planned additions, **23** are implemented and **19** remain. All six core WebSocket events are preserved.
+> Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed. Phase 2C.4B merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d). [Main CI 50481097561](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50481097561) passed. Phase 2C.4C adds astrologer governance, bringing the inventory to **79** REST routes. Of 42 planned additions, **23** are implemented and **19** remain. All six core WebSocket events are preserved.
 
 ---
 
@@ -153,7 +153,7 @@ The [maintenance policy](API_CONTRACTS.md#maintenance-policy) lists exactly whic
 
 Deploy all API instances before enabling the live customer controls. Older instances lack the session issuance lock and protected socket delivery checks. No migration or backfill is needed. Monitor Redis subscription failures and failed revocation writes. PostgreSQL remains authoritative when Redis is unavailable. During a pub/sub outage an idle remote socket can stay connected until its next event or delivery check.
 
-To reverse an incorrect suspension, reactivate the customer and require a new login. Never clear session revocations. Customer access changes do not settle consultations or change billing. Merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d).
+To reverse an incorrect suspension, reactivate the customer and require a new login. Never clear session revocations. Customer access changes do not settle consultations or change billing. Merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d) ([Main CI 50481097561](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50481097561)).
 
 ## 9. Phase 2C.4C deployment and operations
 
