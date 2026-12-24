@@ -1,8 +1,8 @@
 # AstroDev — Proposed & Remediation API Contracts
 
-> **Last Verified**: `2026-12-19` | **Base URL**: `/api/v1` | **WebSocket Namespace**: `/consultations`
+> **Last Verified**: `2026-12-24` | **Base URL**: `/api/v1` | **WebSocket Namespace**: `/consultations`
 > All endpoints must conform to `ResponseEnvelopeInterceptor` (`{ success: true, data, meta?, timestamp }`) and `GlobalExceptionFilter` (`{ success: false, error: { code, message, details? }, timestamp }`), validated via `ZodValidationPipe` with shared schemas in `packages/validations` and shared interfaces/enums in `packages/types`.
-> Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed. Phase 2C.4B adds customer status management, bringing the inventory to 78 REST routes. Of 42 planned additions, 22 are implemented and 20 remain. All six core WebSocket events are preserved.
+> Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed. Phase 2C.4B merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d). [Main CI 50481097561](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50481097561) passed. Phase 2C.4C adds astrologer governance, bringing the inventory to **79** REST routes. Of 42 planned additions, **23** are implemented and **19** remain. All six core WebSocket events are preserved.
 
 ---
 
@@ -45,7 +45,7 @@ For full request/response contracts of the `56` already-implemented REST routes 
 
 ---
 
-## 2. Planned REST API Contracts (22 implemented, 20 remaining)
+## 2. Planned REST API Contracts (23 implemented, 19 remaining)
 
 ### 2.1 Platform Configuration (`PlatformController`)
 
@@ -369,20 +369,18 @@ After suspension commits, Redis stores `auth:revoked:user:<id>` for 900 seconds 
 Reactivation closes any unrevoked sessions left by legacy deactivations and clears the user marker. Old sessions remain revoked and a fresh login is required. A stale Redis user marker is checked against PostgreSQL. Audit failure rolls back the entire transition before Redis or socket effects.
 
 #### 22. `PATCH /api/v1/admin/astrologers/:id`
-- **Implementation Status**: `NOT_IMPLEMENTED` (`Astrologer.verifiedStatus` & `AstrologerVerificationStatus` enum added locally in Phase 2A.1 `schema.prisma`; endpoint & shared enum export missing).
-- **Business Purpose**: Admin override of astrologer online presence, verification status, bio, and tariffs (replaces `astrodev_admin_astrologer_override`).
-- **Auth & RBAC**: `ADMIN`.
-- **Resource Ownership & Idempotency**: Admin-only mutation on `Astrologer`; idempotent field update.
-- **Shared TypeScript Types & Zod Validation**: `AstrologerVerificationStatus` and `AdminAstrologerUpdateRequest` in `@astrodev/types`; `adminUpdateAstrologerSchema` in `@astrodev/validations`.
-- **Request Params & Body (`adminUpdateAstrologerSchema`)**: Param `id` (supports CUID or `'primary'` / slug); Body partial of `{ displayName, title, lineage, bio, experienceYears, languages, specializations, chatRatePaisePerMin, audioRatePaisePerMin, videoRatePaisePerMin, isOnline, verifiedStatus }`.
-- **Validation Rules**: Same bounds as `updateAstrologerProfileSchema`; `verifiedStatus` `'VERIFIED' | 'REVIEW'`.
-- **Response (`data`)**: Updated `Astrologer`.
-- **Database Operations**: `$transaction`: fetch before snapshot -> update `Astrologer` -> invalidate Redis cache -> write `AdminAuditLog` (`ASTROLOGER_UPDATED`).
-- **Transactions / Pagination / Filtering**: `$transaction`.
+- **Implementation Status**: **`IMPLEMENTED` (Phase 2C.4C)** — Wired in `AdminAstrologersController` and `AstrologerGovernanceService`, consumed by `apps/admin/src/app/astrologers/page.tsx`.
+- **Business Purpose**: Admin governance of astrologer online presence, verification status, profile details, and per-minute tariffs.
+- **Auth & RBAC**: `ADMIN` (`JwtAuthGuard` + `RolesGuard`).
+- **Resource Ownership & Idempotency**: Admin-only mutation on `Astrologer`; idempotent partial update (repeated identical payloads perform no write, no duplicate audit row, and no cache invalidation).
+- **Shared TypeScript Types & Zod Validation**: Reuses existing `AstrologerVerificationStatus` and `AdminAstrologerUpdateRequest` in `@astrodev/types`, plus `resourceIdSchema` and `adminUpdateAstrologerSchema` in `@astrodev/validations`.
+- **Request Params & Body (`adminUpdateAstrologerSchema`)**: Param `id` (supports CUID, `'primary'`, or slug); Body partial of `{ displayName, title, lineage, bio, experienceYears, languages, specializations, chatRatePaisePerMin, audioRatePaisePerMin, videoRatePaisePerMin, isOnline, verifiedStatus }`.
+- **Validation Rules**: Same bounds as `updateAstrologerProfileSchema` (`experienceYears` int `1..80`, rates int `100..100000` paise/min, trimmed strings and arrays `1..15`, strict unknown-field rejection, non-empty payload); `verifiedStatus` `'VERIFIED' | 'REVIEW'`.
+- **Response (`data`)**: Safe `AstrologerProfileSummary` (ISO timestamps, no user credentials or private account fields).
+- **Database Operations**: Atomic `$transaction`: lock row `FOR UPDATE` (matching `BookingsService`'s `FOR SHARE` lock) -> read current safe snapshot -> diff governed fields -> if changed, update `Astrologer` and write `AdminAuditLog` (`action: 'ASTROLOGER_UPDATED'`, `entityType: 'ASTROLOGER'`, `entityId: updated.id`, `beforeJson` with changed before values, `afterJson` with changed after values plus `changedFields`, `ipAddress`, `createdAt`). Post-commit Redis invalidation of `'astrologer:primary'`, `'services:list:all'`, and `'services:list:CONSULTATION'` when the primary astrologer changes.
 - **Rate Limit**: `30 req / 60s`.
-- **Error Codes**: `400 VALIDATION_ERROR`, `403 FORBIDDEN_ROLE`, `404 ASTROLOGER_NOT_FOUND`.
-- **Acceptance Criteria**: Changes reflect in `GET /astrologers/primary` and `astrologer-panel`.
-- **Required Tests**: Audit diff + DB persistence test.
+- **Error Codes**: `400 VALIDATION_ERROR`, `401 AUTH_REQUIRED`, `403 FORBIDDEN_ROLE`, `404 ASTROLOGER_NOT_FOUND`, `429 TOO_MANY_REQUESTS`.
+- **Booking & Pricing Consistency**: `REVIEW` blocks new bookings and reschedules while preserving existing confirmed bookings; `isOnline: false` blocks instant bookings while allowing scheduled slots; updated rates apply only to new bookings while historical sessions, payments, payouts, and earnings remain unchanged. Self-verification is blocked on `PATCH /api/v1/astrologer-panel/profile`.
 
 #### 23. `GET /api/v1/admin/services`
 - **Implementation Status**: `NOT_IMPLEMENTED`.

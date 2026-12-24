@@ -6,6 +6,8 @@ import {
   type AdminCustomerListResponse,
   type AdminCustomerStatusUpdateRequest,
   type AdminCustomerSummary,
+  type AdminAstrologerUpdateRequest,
+  type AstrologerProfileSummary,
   type AdminRefundsFilterQuery,
   type PlatformSettingSummary,
   type PatchPlatformSettingsRequest,
@@ -217,6 +219,25 @@ export function updateCustomerStatus(token: string, id: string, changes: AdminCu
     method: 'PATCH',
     body: JSON.stringify(changes),
   });
+}
+
+export function fetchPrimaryAstrologer(token: string) {
+  return adminRequest<AdminAstrologerItem>('/astrologers/primary', token, { cache: 'no-store' });
+}
+
+export function updateAdminAstrologer(
+  token: string,
+  id: string,
+  changes: AdminAstrologerUpdateRequest,
+) {
+  return adminRequest<AstrologerProfileSummary>(
+    `/admin/astrologers/${encodeURIComponent(id)}`,
+    token,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(changes),
+    },
+  );
 }
 
 export function fetchSettings(token: string) {

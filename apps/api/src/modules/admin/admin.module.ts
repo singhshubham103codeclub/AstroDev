@@ -41,6 +41,8 @@ import {
 import { AuthModule } from '../auth/auth.module';
 import { AdminCustomersController } from './admin-customers.controller';
 import { CustomerGovernanceService, customerSelect, customerSummary } from './customer-governance.service';
+import { AdminAstrologersController } from './admin-astrologers.controller';
+import { AstrologerGovernanceService } from './astrologer-governance.service';
 import { ReviewsModule } from '../reviews/reviews.module';
 import { AdminReviewsController } from './admin-reviews.controller';
 import { SupportModule } from '../support/support.module';
@@ -639,7 +641,12 @@ export class AdminController {
 
 @Module({
   imports: [SupportModule, ReviewsModule, AuthModule],
-  controllers: [AdminController, AdminReviewsController, AdminCustomersController],
-  providers: [CustomerGovernanceService],
+  controllers: [
+    AdminController,
+    AdminReviewsController,
+    AdminCustomersController,
+    AdminAstrologersController,
+  ],
+  providers: [CustomerGovernanceService, AstrologerGovernanceService],
 })
 export class AdminModule {}
