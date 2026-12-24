@@ -869,6 +869,8 @@ export interface AdminBookingsFilterQuery extends PaginationQuery {
   status?: BookingStatus;
   format?: ConsultationFormat;
   search?: string;
+  from?: string;
+  to?: string;
 }
 
 /** Request payload for Admin booking status override. */

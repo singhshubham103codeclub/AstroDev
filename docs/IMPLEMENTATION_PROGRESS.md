@@ -7,9 +7,9 @@
 ## 1. Project Status
 
 - **Last verified** 2026-12-24
-- **Baseline** [`0923d279`](https://github.com/singhshubham103codeclub/AstroDev/commit/0923d279)
-- **Branch** `feat/phase-2c5-service-catalog-governance`
-- **Phase 2C.5** — Service catalog management, pricing controls and cache consistency.
+- **Baseline** [`2359f346`](https://github.com/singhshubham103codeclub/AstroDev/commit/2359f346)
+- **Branch** `feat/phase-2c6-admin-booking-governance`
+- **Phase 2C.6** — Admin booking management and lifecycle governance.
 - **Completed Milestones**:
   - `Phase 0` — Project requirements and design (`COMPLETED`)
   - `Phase 1` — Architecture, monorepo and frontend (`COMPLETED`)
@@ -25,8 +25,9 @@
   - Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed.
   - Phase 2C.4B merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d). [Main CI 50481097561](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50481097561) passed.
   - Phase 2C.4C merged in [PR #13](https://github.com/singhshubham103codeclub/AstroDev/pull/13) at [`0923d279`](https://github.com/singhshubham103codeclub/AstroDev/commit/0923d279). [Main CI 51622129198](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/51622129198) passed.
+  - Phase 2C.5 merged in [PR #14](https://github.com/singhshubham103codeclub/AstroDev/pull/14) at [`2359f346`](https://github.com/singhshubham103codeclub/AstroDev/commit/2359f346). [Main CI 51628303200](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/51628303200) passed.
 - **In-progress milestones**
-  - Phase 2C.5 adds one route (`GET /api/v1/admin/services`) and hardens existing service mutations and cache consistency. 18 planned additions remain.
+  - Phase 2C.6 adds `PATCH /api/v1/admin/bookings/:id/status`, upgrades `GET /api/v1/admin/bookings` with server pagination/filtering/date-range, and wires `/admin/bookings` to the live API. **81** REST routes implemented; **17** planned additions remain.
 - **Not Started Milestones**:
   - `Final Phase` — Production readiness and deployment (`NOT_STARTED`)
 
@@ -54,7 +55,8 @@ Status definitions: `COMPLETED` | `IN_PROGRESS` | `PARTIALLY_IMPLEMENTED` | `NOT
 | **Phase 2C.4A** | Platform settings and maintenance | `COMPLETED` | Merged in [PR #11](https://github.com/singhshubham103codeclub/AstroDev/pull/11). |
 | **Phase 2C.4B** | Customer account governance | `COMPLETED` | Merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d) ([Main CI 50481097561](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50481097561)). Customer-only status PATCH, atomic audit and revocation, protected socket delivery and live admin controls. |
 | **Phase 2C.4C** | Astrologer governance | `COMPLETED` | Merged in [PR #13](https://github.com/singhshubham103codeclub/AstroDev/pull/13) at [`0923d279`](https://github.com/singhshubham103codeclub/AstroDev/commit/0923d279) ([Main CI 51622129198](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/51622129198)). Admin-only `PATCH /api/v1/admin/astrologers/:id` with row locking, atomic diff audit log (`ASTROLOGER_UPDATED`), post-commit Redis invalidation and live `/astrologers` console. |
-| **Phase 2C.5** | Service catalog governance | `IMPLEMENTED` | Added `GET /api/v1/admin/services`, hardened `POST /api/v1/admin/services` & `PATCH /api/v1/admin/services/:id/toggle` with row locks, atomic audit diffs, post-commit Redis invalidation, `FOR SHARE` purchase locks, and live `/services` admin & public empty-state handling. |
+| **Phase 2C.5** | Service catalog governance | `COMPLETED` | Merged in [PR #14](https://github.com/singhshubham103codeclub/AstroDev/pull/14) at [`2359f346`](https://github.com/singhshubham103codeclub/AstroDev/commit/2359f346) ([Main CI 51628303200](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/51628303200)). Added `GET /api/v1/admin/services`, hardened `POST /api/v1/admin/services` & `PATCH /api/v1/admin/services/:id/toggle` with row locks, atomic audit diffs, post-commit Redis invalidation, `FOR SHARE` purchase locks, and live `/services` admin & public empty-state handling. |
+| **Phase 2C.6** | Admin booking lifecycle governance | `IMPLEMENTED` | Added `PATCH /api/v1/admin/bookings/:id/status`, upgraded `GET /api/v1/admin/bookings` with server-side pagination/search/status/format/IST date-range filtering, extracted `*InTx` helpers in `ConsultationsService`, enforced all 3 approved transition rules (`PENDING_PAYMENT -> CONFIRMED` active hold/free-trial check, `CONFIRMED/RESCHEDULED -> COMPLETED` started-session check, `IN_PROGRESS -> CANCELLED` blocked), atomic `AdminAuditLog` + `BookingStatusHistory` + deduplicated `Notification`, and live `/bookings` UI. |
 | **Phase 2D** | Frontend-backend integration | `PARTIALLY_IMPLEMENTED` | Reviews and support tickets now use the live API. Unrelated admin and external-provider workflows remain. |
 | **Final Phase** | Production readiness and deployment | `NOT_STARTED` | `infrastructure/docker/Dockerfile.*` and `.github/workflows/ci.yml` exist; production deployment guide, reverse-proxy/TLS manifests, live external provider verification, Redis horizontal adapters (`@socket.io/redis-adapter`, Redis throttler), and full-stack live E2E remain unstarted. |
 
