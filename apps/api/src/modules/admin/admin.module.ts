@@ -22,6 +22,7 @@ import {
   adminRefundsQuerySchema,
   adminTicketFilterSchema,
   processRefundSchema,
+  resourceIdSchema,
   updateSupportTicketSchema,
   upsertServiceSchema,
   type AdminRefundsQueryInput,
@@ -33,6 +34,7 @@ import {
 import { CurrentUser, JwtUserPayload, Roles } from '../../common/decorators/auth.decorators';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { PrismaService } from '../../database/prisma.service';
+import { RedisService } from '../../database/redis.service';
 import { HmacPaymentGatewayAdapter } from '../../integrations/adapters/default-providers.adapter';
 import {
   PAYMENT_GATEWAY_PROVIDER,
@@ -43,6 +45,8 @@ import { AdminCustomersController } from './admin-customers.controller';
 import { CustomerGovernanceService, customerSelect, customerSummary } from './customer-governance.service';
 import { AdminAstrologersController } from './admin-astrologers.controller';
 import { AstrologerGovernanceService } from './astrologer-governance.service';
+import { AdminServicesController } from './admin-services.controller';
+import { ServiceCatalogService } from './service-catalog.service';
 import { ReviewsModule } from '../reviews/reviews.module';
 import { AdminReviewsController } from './admin-reviews.controller';
 import { SupportModule } from '../support/support.module';
@@ -64,14 +68,18 @@ function isPrismaUniqueConstraintError(err: unknown): boolean {
 export class AdminController {
   private readonly gateway: PaymentGatewayProvider;
   private readonly supportService: SupportService;
+  private readonly serviceCatalog: ServiceCatalogService;
 
   constructor(
     private readonly prisma: PrismaService,
     @Optional() @Inject(PAYMENT_GATEWAY_PROVIDER) gateway?: PaymentGatewayProvider,
     @Optional() supportService?: SupportService,
+    @Optional() serviceCatalogService?: ServiceCatalogService,
+    @Optional() redis?: RedisService,
   ) {
     this.gateway = gateway ?? new HmacPaymentGatewayAdapter();
     this.supportService = supportService ?? new SupportService(prisma);
+    this.serviceCatalog = serviceCatalogService ?? new ServiceCatalogService(prisma, redis);
   }
 
   @Get('analytics')
@@ -574,51 +582,21 @@ export class AdminController {
   }
 
   @Post('services')
-  async upsertService(
+  upsertService(
     @CurrentUser() admin: JwtUserPayload,
     @Body(new ZodValidationPipe(upsertServiceSchema)) body: UpsertServiceInput,
+    @Req() req: { ip?: string },
   ) {
-    const service = await this.prisma.service.upsert({
-      where: { slug: body.slug },
-      update: { ...body, isActive: true, deletedAt: null },
-      create: body,
-    });
-
-    await this.prisma.adminAuditLog.create({
-      data: {
-        actorId: admin.sub,
-        action: 'SERVICE_UPSERTED',
-        entityType: 'SERVICE',
-        entityId: service.id,
-        afterJson: service as unknown as Prisma.InputJsonValue,
-      },
-    });
-
-    return service;
+    return this.serviceCatalog.upsertService(admin.sub, body, req?.ip ?? null);
   }
 
   @Patch('services/:id/toggle')
-  async toggleService(@CurrentUser() admin: JwtUserPayload, @Param('id') id: string) {
-    const current = await this.prisma.service.findUnique({ where: { id } });
-    if (!current) throw new NotFoundException({ code: 'SERVICE_NOT_FOUND', message: 'Service not found' });
-
-    const updated = await this.prisma.service.update({
-      where: { id },
-      data: { isActive: !current.isActive },
-    });
-
-    await this.prisma.adminAuditLog.create({
-      data: {
-        actorId: admin.sub,
-        action: 'SERVICE_TOGGLED',
-        entityType: 'SERVICE',
-        entityId: id,
-        beforeJson: { isActive: current.isActive },
-        afterJson: { isActive: updated.isActive },
-      },
-    });
-
-    return updated;
+  toggleService(
+    @CurrentUser() admin: JwtUserPayload,
+    @Param('id', new ZodValidationPipe(resourceIdSchema)) id: string,
+    @Req() req: { ip?: string },
+  ) {
+    return this.serviceCatalog.toggleService(admin.sub, id, req?.ip ?? null);
   }
 
   @Get('tickets')
@@ -646,7 +624,8 @@ export class AdminController {
     AdminReviewsController,
     AdminCustomersController,
     AdminAstrologersController,
+    AdminServicesController,
   ],
-  providers: [CustomerGovernanceService, AstrologerGovernanceService],
+  providers: [CustomerGovernanceService, AstrologerGovernanceService, ServiceCatalogService],
 })
 export class AdminModule {}

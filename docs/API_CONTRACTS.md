@@ -2,7 +2,7 @@
 
 > **Last Verified**: `2026-12-24` | **Base URL**: `/api/v1` | **WebSocket Namespace**: `/consultations`
 > All endpoints must conform to `ResponseEnvelopeInterceptor` (`{ success: true, data, meta?, timestamp }`) and `GlobalExceptionFilter` (`{ success: false, error: { code, message, details? }, timestamp }`), validated via `ZodValidationPipe` with shared schemas in `packages/validations` and shared interfaces/enums in `packages/types`.
-> Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed. Phase 2C.4B merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d). [Main CI 50481097561](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50481097561) passed. Phase 2C.4C adds astrologer governance, bringing the inventory to **79** REST routes. Of 42 planned additions, **23** are implemented and **19** remain. All six core WebSocket events are preserved.
+> Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed. Phase 2C.4B merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d). [Main CI 50481097561](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50481097561) passed. Phase 2C.4C merged in [PR #13](https://github.com/singhshubham103codeclub/AstroDev/pull/13) at [`0923d279`](https://github.com/singhshubham103codeclub/AstroDev/commit/0923d279). [Main CI 51622129198](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/51622129198) passed. Phase 2C.5 adds service catalog governance, bringing the inventory to **80** REST routes. Of 42 planned additions, **24** are implemented and **18** remain. All six core WebSocket events are preserved.
 
 ---
 
@@ -45,7 +45,7 @@ For full request/response contracts of the `56` already-implemented REST routes 
 
 ---
 
-## 2. Planned REST API Contracts (23 implemented, 19 remaining)
+## 2. Planned REST API Contracts (24 implemented, 18 remaining)
 
 ### 2.1 Platform Configuration (`PlatformController`)
 
@@ -383,20 +383,15 @@ Reactivation closes any unrevoked sessions left by legacy deactivations and clea
 - **Booking & Pricing Consistency**: `REVIEW` blocks new bookings and reschedules while preserving existing confirmed bookings; `isOnline: false` blocks instant bookings while allowing scheduled slots; updated rates apply only to new bookings while historical sessions, payments, payouts, and earnings remain unchanged. Self-verification is blocked on `PATCH /api/v1/astrologer-panel/profile`.
 
 #### 23. `GET /api/v1/admin/services`
-- **Implementation Status**: `NOT_IMPLEMENTED`.
-- **Business Purpose**: List ALL catalog services (including `isActive: false`) so disabled services stay visible and re-enableable in Admin `/services`.
-- **Auth & RBAC**: `ADMIN`.
-- **Resource Ownership & Idempotency**: Admin-only read; safe/idempotent `GET`.
-- **Shared TypeScript Types & Zod Validation**: `ServiceCategory` and `AdminServicesFilterQuery` in `@astrodev/types`; `adminServicesQuerySchema` in `@astrodev/validations`.
+- **Implementation Status**: **`IMPLEMENTED` (Phase 2C.5)** — Wired in `AdminServicesController` and `ServiceCatalogService`, consumed by `apps/admin/src/app/services/page.tsx`.
+- **Business Purpose**: List ALL non-deleted catalog services (including `isActive: false`) so disabled services remain visible and reactivatable in Admin `/services`.
+- **Auth & RBAC**: `ADMIN` (`JwtAuthGuard` + `RolesGuard`).
+- **Shared TypeScript Types & Zod Validation**: `ServiceCategory` and `AdminServicesFilterQuery` in `@astrodev/types`; `adminServicesQuerySchema` in `@astrodev/validations` (parses `isActive=false` accurately).
 - **Query Params**: `category?`, `isActive?`, `search?`, `page?`, `limit?`.
-- **Response (`data` + `meta`)**: Paginated `Service[]` (`deletedAt: null`).
-- **Validation Rules**: `adminServicesQuerySchema`.
-- **Database Operations**: `prisma.service.findMany({ where: { deletedAt: null, ... }, orderBy: { createdAt: 'desc' } })`.
-- **Transactions / Pagination / Filtering**: Read-only; paginated & filtered.
+- **Response (`data` + `meta`)**: Paginated safe `AdminServiceSummary[]` (`deletedAt: null`), sorted deterministically by `createdAt DESC, id DESC`.
 - **Rate Limit**: `120 req / 60s`.
-- **Error Codes**: `401`, `403 FORBIDDEN_ROLE`.
-- **Acceptance Criteria**: Toggling a service off in `/services` retains it in the Admin table as `DISABLED`.
-- **Required Tests**: Disabled-service visibility integration test.
+- **Error Codes**: `400 VALIDATION_ERROR`, `401 AUTH_REQUIRED`, `403 FORBIDDEN_ROLE`.
+- **Companion Mutation Hardening (`POST /api/v1/admin/services`, `PATCH /api/v1/admin/services/:id/toggle`)**: Both execute inside atomic `$transaction` with `FOR UPDATE` row locking, preserve `isActive` during edits, reject soft-deleted/concurrent duplicate slugs (`409 SERVICE_SLUG_CONFLICT`), write `AdminAuditLog` (`SERVICE_UPSERTED` / `SERVICE_TOGGLED`) with changed before/after values, `changedFields`, and `ipAddress` (skipping no-op writes), and invalidate Redis `services:list:all` plus previous/updated category keys post-commit. `upsertServiceSchema.ratePerMinPaise` accepts `null` to clear per-minute pricing back to fixed price. `BookingsService.createBooking` and `AstrologyService.createPoojaOrder` re-verify service eligibility/price under `FOR SHARE` inside `$transaction` so stale cache entries never authorize disabled purchases.
 
 #### 24. `PATCH /api/v1/admin/bookings/:id/status`
 - **Implementation Status**: `NOT_IMPLEMENTED`.

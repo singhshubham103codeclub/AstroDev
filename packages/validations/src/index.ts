@@ -641,7 +641,7 @@ export const upsertServiceSchema = z
     description: z.string().trim().min(5).max(1000),
     durationMinutes: z.number().finite().int().min(5).max(480),
     pricePaise: safePaiseSchema(0, MAX_SAFE_PAISE, 'Price must be a non-negative integer in paise'),
-    ratePerMinPaise: safePaiseSchema(0, MAX_SAFE_PAISE, 'Rate must be a non-negative integer in paise').optional(),
+    ratePerMinPaise: safePaiseSchema(0, MAX_SAFE_PAISE, 'Rate must be a non-negative integer in paise').nullable().optional(),
   })
   .strict();
 

@@ -7,9 +7,9 @@
 ## 1. Project Status
 
 - **Last verified** 2026-12-24
-- **Baseline** [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d)
-- **Branch** `feat/phase-2c4c-astrologer-governance`
-- **Phase 2C.4C** — Astrologer verification, presence, profile management and pricing governance.
+- **Baseline** [`0923d279`](https://github.com/singhshubham103codeclub/AstroDev/commit/0923d279)
+- **Branch** `feat/phase-2c5-service-catalog-governance`
+- **Phase 2C.5** — Service catalog management, pricing controls and cache consistency.
 - **Completed Milestones**:
   - `Phase 0` — Project requirements and design (`COMPLETED`)
   - `Phase 1` — Architecture, monorepo and frontend (`COMPLETED`)
@@ -24,8 +24,9 @@
   - Phase 2C.2 — [PR #9](https://github.com/singhshubham103codeclub/AstroDev/pull/9) passed [CI run 49991271485](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49991271485) on `7d7e524`, including PostgreSQL 16, Redis 7, production builds and Playwright. Phase 2C.2 merged in [PR #9](https://github.com/singhshubham103codeclub/AstroDev/pull/9) at [`8f323dd`](https://github.com/singhshubham103codeclub/AstroDev/commit/8f323ddb4af7b8ec2e57c6e1f38f33d12c708078). [Main CI 49992582330](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/49992582330) passed.
   - Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed.
   - Phase 2C.4B merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d). [Main CI 50481097561](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50481097561) passed.
+  - Phase 2C.4C merged in [PR #13](https://github.com/singhshubham103codeclub/AstroDev/pull/13) at [`0923d279`](https://github.com/singhshubham103codeclub/AstroDev/commit/0923d279). [Main CI 51622129198](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/51622129198) passed.
 - **In-progress milestones**
-  - Phase 2C.4C adds one route (`PATCH /api/v1/admin/astrologers/:id`). 19 planned additions remain.
+  - Phase 2C.5 adds one route (`GET /api/v1/admin/services`) and hardens existing service mutations and cache consistency. 18 planned additions remain.
 - **Not Started Milestones**:
   - `Final Phase` — Production readiness and deployment (`NOT_STARTED`)
 
@@ -52,7 +53,8 @@ Status definitions: `COMPLETED` | `IN_PROGRESS` | `PARTIALLY_IMPLEMENTED` | `NOT
 | **Phase 2C.3** | Astrologer operations | `COMPLETED` | Phase 2C.3 merged in [PR #10](https://github.com/singhshubham103codeclub/AstroDev/pull/10) at [`bba5d31`](https://github.com/singhshubham103codeclub/AstroDev/commit/bba5d31a95a69a997adb7f49a95086a825f16009). [Main CI 50036501337](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50036501337) passed. |
 | **Phase 2C.4A** | Platform settings and maintenance | `COMPLETED` | Merged in [PR #11](https://github.com/singhshubham103codeclub/AstroDev/pull/11). |
 | **Phase 2C.4B** | Customer account governance | `COMPLETED` | Merged in [PR #12](https://github.com/singhshubham103codeclub/AstroDev/pull/12) at [`480e56d`](https://github.com/singhshubham103codeclub/AstroDev/commit/480e56d) ([Main CI 50481097561](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/50481097561)). Customer-only status PATCH, atomic audit and revocation, protected socket delivery and live admin controls. |
-| **Phase 2C.4C** | Astrologer governance | `IMPLEMENTED` | Admin-only `PATCH /api/v1/admin/astrologers/:id` with row locking, atomic diff audit log (`ASTROLOGER_UPDATED`), post-commit Redis invalidation and live `/astrologers` console. |
+| **Phase 2C.4C** | Astrologer governance | `COMPLETED` | Merged in [PR #13](https://github.com/singhshubham103codeclub/AstroDev/pull/13) at [`0923d279`](https://github.com/singhshubham103codeclub/AstroDev/commit/0923d279) ([Main CI 51622129198](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/51622129198)). Admin-only `PATCH /api/v1/admin/astrologers/:id` with row locking, atomic diff audit log (`ASTROLOGER_UPDATED`), post-commit Redis invalidation and live `/astrologers` console. |
+| **Phase 2C.5** | Service catalog governance | `IMPLEMENTED` | Added `GET /api/v1/admin/services`, hardened `POST /api/v1/admin/services` & `PATCH /api/v1/admin/services/:id/toggle` with row locks, atomic audit diffs, post-commit Redis invalidation, `FOR SHARE` purchase locks, and live `/services` admin & public empty-state handling. |
 | **Phase 2D** | Frontend-backend integration | `PARTIALLY_IMPLEMENTED` | Reviews and support tickets now use the live API. Unrelated admin and external-provider workflows remain. |
 | **Final Phase** | Production readiness and deployment | `NOT_STARTED` | `infrastructure/docker/Dockerfile.*` and `.github/workflows/ci.yml` exist; production deployment guide, reverse-proxy/TLS manifests, live external provider verification, Redis horizontal adapters (`@socket.io/redis-adapter`, Redis throttler), and full-stack live E2E remain unstarted. |
 
@@ -239,6 +241,17 @@ Phase 2C.1 merged in [PR #8](https://github.com/singhshubham103codeclub/AstroDev
 - Preserves existing `BookingsService` restrictions for `REVIEW` and offline instant bookings, existing confirmed bookings, paid consultations, payments, payouts, earnings, and self-verification protection on `PATCH /api/v1/astrologer-panel/profile`. No database migration required.
 - **79** implemented REST endpoints, **19** remaining planned additions, and **6** core WebSocket events.
 
+- Merged in [PR #13](https://github.com/singhshubham103codeclub/AstroDev/pull/13) at [`0923d279`](https://github.com/singhshubham103codeclub/AstroDev/commit/0923d279). [Main CI 51622129198](https://github.com/singhshubham103codeclub/AstroDev/actions/runs/51622129198) passed.
+
+### Phase 2C.5 — Service catalog management, pricing controls and cache consistency
+
+- Added `GET /api/v1/admin/services` via `AdminServicesController` and `ServiceCatalogService` (reusing `ServiceCategory`, `AdminServicesFilterQuery`, and `adminServicesQuerySchema`), returning active and inactive non-deleted services with server-side filtering (`category`, `isActive`, `search`), pagination, and deterministic sorting (`createdAt DESC, id DESC`).
+- Hardened existing `POST /api/v1/admin/services` and `PATCH /api/v1/admin/services/:id/toggle` without duplicate routes: `FOR UPDATE` row locking, preservation of `isActive` on edit (preventing accidental reactivation), soft-deleted and concurrent `P2002` slug conflict handling (`409 SERVICE_SLUG_CONFLICT`), atomic `AdminAuditLog` (`SERVICE_UPSERTED` / `SERVICE_TOGGLED`) with before/after diff, `changedFields`, IP address, and no-op deduplication, plus post-commit Redis invalidation (`services:list:all`, previous and new category keys).
+- Hardened `BookingsService.createBooking` and `AstrologyService.createPoojaOrder` to re-verify service eligibility and pricing under `FOR SHARE` inside `$transaction` (PostgreSQL remains authoritative even during Redis failures/stale cache).
+- Updated `apps/admin/src/app/services/page.tsx` and `apps/admin/src/lib/admin-api.ts` for live TanStack Query integration, non-rounding INR↔paise conversion, locked slug on edit, `ConfirmDialog` for pricing/duration/status changes, unsaved changes protection, and isolated preview mode.
+- Fixed `apps/web/src/services/astrology.service.ts` (`fetchCatalogServices`) so empty `[]` API results never fall back to `FALLBACK_SERVICES`, and added empty states to `/services` and `/pooja`.
+- **80** implemented REST endpoints, **18** remaining planned additions, and **6** core WebSocket events. No database migration required.
+
 ## 4. Remaining implementation
 
-See [API inventory](API_INVENTORY.md) for the 19 remaining endpoints, including administrator governance, fulfillment and reporting.
+See [API inventory](API_INVENTORY.md) for the 18 remaining endpoints, including administrator governance, fulfillment and reporting.

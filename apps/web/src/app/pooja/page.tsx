@@ -147,6 +147,15 @@ export default function PoojaPage() {
         />
 
         {/* Pooja Catalog Grid */}
+        {filteredPoojas.length === 0 ? (
+          <Card>
+            <p className="text-body-sm text-[#c5b49d]">
+              {allPoojas.length === 0
+                ? 'No Vedic Pooja offerings are currently available. Please check back soon.'
+                : 'No Pooja ceremonies match this filter. Select All Poojas to view available rituals.'}
+            </p>
+          </Card>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {filteredPoojas.map((p) => {
             const active = selectedPooja?.slug === p.slug;
@@ -175,6 +184,7 @@ export default function PoojaPage() {
             );
           })}
         </div>
+        )}
 
         {/* 12-Col Sacred Booking Console */}
         {selectedPooja ? (
