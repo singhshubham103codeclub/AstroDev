@@ -23,6 +23,7 @@ import { JobsService } from '../../jobs/jobs.module';
 import { eligibleBookings } from '../reviews/eligibility';
 import { AvailabilityService } from '../services/availability.service';
 import { WalletService } from '../wallet/wallet.service';
+import { stripBookingSessionModerationFields } from '../consultations/session-privacy';
 
 export function isPrismaUniqueConstraintError(err: unknown, depth = 0): boolean {
   if (depth > 5 || typeof err !== 'object' || err === null) return false;
@@ -288,7 +289,7 @@ export class BookingsService {
             message: 'Idempotency key already belongs to another booking.',
           });
         }
-        return existing;
+        return stripBookingSessionModerationFields(existing);
       }
     }
 
@@ -507,7 +508,7 @@ export class BookingsService {
         body: `Booking ${booking.bookingCode} is confirmed.`,
       });
 
-      return booking;
+      return stripBookingSessionModerationFields(booking);
     } catch (err) {
       if (isSlotConflictError(err)) {
         if (input.idempotencyKey && isPrismaUniqueConstraintError(err)) {
@@ -516,7 +517,7 @@ export class BookingsService {
             include: { service: true, astrologer: true, session: true },
           });
           if (existing && existing.userId === userId) {
-            return existing;
+            return stripBookingSessionModerationFields(existing);
           }
         }
         throw new ConflictException({
@@ -547,7 +548,7 @@ export class BookingsService {
     ]);
 
     return {
-      items,
+      items: items.map((item) => stripBookingSessionModerationFields(item)),
       meta: {
         page: pg.page,
         limit: pg.limit,
@@ -571,7 +572,7 @@ export class BookingsService {
     if (!booking) {
       throw new NotFoundException({ code: 'BOOKING_NOT_FOUND', message: 'Booking not found' });
     }
-    return booking;
+    return stripBookingSessionModerationFields(booking);
   }
 
   async rescheduleBooking(

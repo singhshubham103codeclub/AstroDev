@@ -20,6 +20,7 @@ import {
   RtcMediaProvider,
 } from '../../integrations/interfaces/providers.interface';
 import { WalletService } from '../wallet/wallet.service';
+import { stripSessionModerationFields } from './session-privacy';
 
 export const FREE_TRIAL_MAX_SECONDS = 300;
 const CLOSED_SESSION_STATUSES = new Set<string>([
@@ -398,9 +399,10 @@ export class ConsultationsService {
     const wallet = await this.prisma.wallet.findUnique({
       where: { userId: updated.booking.userId },
     });
+    const safeSession = stripSessionModerationFields(updated);
     const billing = this.computeBillingSnapshot(updated, wallet);
-    if (changed) await this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
-    return { ...updated, billing };
+    if (changed) await this.emitToRoom(updated.id, 'session:state', { ...safeSession, billing });
+    return { ...safeSession, billing };
   }
 
   async markNoShowInTx(
@@ -561,7 +563,7 @@ export class ConsultationsService {
       where: { userId: session.booking.userId },
     });
     const billing = this.computeBillingSnapshot(session, wallet);
-    return { ...session, billing };
+    return { ...stripSessionModerationFields(session), billing };
   }
 
   async pauseSession(sessionId: string, actorUserId: string, actorRole: UserRole, reason?: string) {
@@ -647,7 +649,10 @@ export class ConsultationsService {
       where: { userId: updated.booking.userId },
     });
     const billing = this.computeBillingSnapshot(updated, wallet);
-    await this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
+    await this.emitToRoom(updated.id, 'session:state', {
+      ...stripSessionModerationFields(updated),
+      billing,
+    });
     await this.emitToRoom(
       updated.id,
       'session:tick',
@@ -739,7 +744,10 @@ export class ConsultationsService {
       where: { userId: updated.booking.userId },
     });
     const billing = this.computeBillingSnapshot(updated, wallet);
-    await this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
+    await this.emitToRoom(updated.id, 'session:state', {
+      ...stripSessionModerationFields(updated),
+      billing,
+    });
     await this.emitToRoom(
       updated.id,
       'session:tick',
@@ -806,14 +814,15 @@ export class ConsultationsService {
       },
     });
 
+    const safeSession = stripSessionModerationFields(updated);
     const billing = this.computeBillingSnapshot(updated, wallet);
-    await this.emitToRoom(updated.id, 'session:state', { ...updated, billing });
+    await this.emitToRoom(updated.id, 'session:state', { ...safeSession, billing });
     await this.emitToRoom(
       updated.id,
       'session:tick',
       this.toTickEvent(updated.id, updated.status as ConsultationStatus, billing),
     );
-    return { ...updated, billing };
+    return { ...safeSession, billing };
   }
 
   async saveMessage(
@@ -1114,7 +1123,7 @@ export class ConsultationsService {
     );
 
     if (initialSession.status === ConsultationStatus.COMPLETED) {
-      return initialSession;
+      return stripSessionModerationFields(initialSession);
     }
     if (initialSession.status === ConsultationStatus.CANCELLED) {
       throw new BadRequestException({
@@ -1139,7 +1148,7 @@ export class ConsultationsService {
       );
     }
 
-    return result.completed;
+    return stripSessionModerationFields(result.completed);
   }
 
   async issueMediaToken(sessionId: string, actorUserId: string, actorRole: UserRole) {

@@ -49,6 +49,8 @@ import { AdminServicesController } from './admin-services.controller';
 import { ServiceCatalogService } from './service-catalog.service';
 import { AdminBookingsController } from './admin-bookings.controller';
 import { BookingGovernanceService } from './booking-governance.service';
+import { AdminConsultationsController } from './admin-consultations.controller';
+import { ConsultationGovernanceService } from './consultation-governance.service';
 import { ConsultationsModule } from '../consultations/consultations.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { ReviewsModule } from '../reviews/reviews.module';
@@ -615,12 +617,14 @@ export class AdminController {
     AdminAstrologersController,
     AdminServicesController,
     AdminBookingsController,
+    AdminConsultationsController,
   ],
   providers: [
     CustomerGovernanceService,
     AstrologerGovernanceService,
     ServiceCatalogService,
     BookingGovernanceService,
+    ConsultationGovernanceService,
   ],
 })
 export class AdminModule {}

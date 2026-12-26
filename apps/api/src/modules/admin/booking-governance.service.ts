@@ -17,6 +17,7 @@ import type {
 } from '@astrodev/validations';
 import { PrismaService } from '../../database/prisma.service';
 import { ConsultationsService } from '../consultations/consultations.service';
+import { stripSessionModerationFields } from '../consultations/session-privacy';
 import { WalletService } from '../wallet/wallet.service';
 
 const TERMINAL_BOOKING_STATUSES = new Set<string>([
@@ -318,7 +319,7 @@ export class BookingGovernanceService {
           postCommitEvents.push({
             sessionId: started.updated.id,
             event: 'session:state',
-            payload: started.updated,
+            payload: stripSessionModerationFields(started.updated),
           });
         }
         notificationTitle = 'Consultation Started';

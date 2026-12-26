@@ -41,6 +41,7 @@ import { RedisService } from '../../database/redis.service';
 import { PrismaService } from '../../database/prisma.service';
 import { ConsultationsModule } from '../consultations/consultations.module';
 import { ConsultationsService } from '../consultations/consultations.service';
+import { stripSessionModerationFields } from '../consultations/session-privacy';
 import { AvailabilityService } from '../services/availability.service';
 import { ServicesModule } from '../services/services.module';
 
@@ -305,7 +306,7 @@ export class AstrologerPanelController {
       updatedAt: updated.updatedAt.toISOString(),
     });
 
-    return updated;
+    return stripSessionModerationFields(updated);
   }
 }
 

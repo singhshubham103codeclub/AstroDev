@@ -9,6 +9,10 @@ import {
   type AdminAstrologerUpdateRequest,
   type AdminBookingsFilterQuery,
   type AdminBookingStatusUpdateRequest,
+  type AdminConsultationStats,
+  type AdminConsultationsFilterQuery,
+  type AdminForceEndConsultationRequest,
+  type AdminModerateConsultationRequest,
   type AdminServicesFilterQuery,
   type AstrologerProfileSummary,
   type AdminRefundsFilterQuery,
@@ -336,6 +340,112 @@ export function updateAdminBookingStatus(
     token,
     {
       method: 'PATCH',
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export interface AdminConsultationItem {
+  id: string;
+  bookingId: string;
+  astrologerId: string;
+  format: 'CHAT' | 'AUDIO' | 'VIDEO';
+  status: string;
+  ratePaisePerMin: number;
+  startedAt: string | null;
+  endedAt: string | null;
+  pausedAt: string | null;
+  totalPausedSeconds: number;
+  freeTrialSeconds: number;
+  billedSeconds: number;
+  totalChargedPaise: number;
+  endReason: string | null;
+  isFlagged: boolean;
+  moderatorNote: string | null;
+  remediesJson?: unknown;
+  summaryNote?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  booking: {
+    id: string;
+    bookingCode: string;
+    topic: string;
+    status: string;
+    scheduledStartAt: string;
+    scheduledEndAt: string;
+    estimatedPaise: number;
+    holdPaise: number;
+    isFreeTrial: boolean;
+    user: { id: string; fullName: string; phone: string | null };
+  };
+  astrologer: { id: string; displayName: string };
+}
+
+export interface AdminConsultationsPageMeta extends ApiPaginationMeta {
+  stats: AdminConsultationStats;
+}
+
+export async function fetchAdminConsultations(
+  token: string,
+  query: AdminConsultationsFilterQuery = {},
+): Promise<{ items: AdminConsultationItem[]; meta: ApiPaginationMeta; stats: AdminConsultationStats }> {
+  const params = new URLSearchParams();
+  if (query.page) params.set('page', String(query.page));
+  if (query.limit) params.set('limit', String(query.limit));
+  if (query.status) params.set('status', query.status);
+  if (query.flaggedOnly !== undefined) params.set('flaggedOnly', String(query.flaggedOnly));
+  if (query.search) params.set('search', query.search);
+  const qs = params.toString();
+  const res = await adminRequestWithMeta<AdminConsultationItem[], AdminConsultationsPageMeta>(
+    `/admin/consultations${qs ? `?${qs}` : ''}`,
+    token,
+    { cache: 'no-store' },
+  );
+  if (!res.meta || !Array.isArray(res.data)) {
+    throw new Error('Consultation monitor unavailable.');
+  }
+  return {
+    items: res.data,
+    meta: {
+      page: res.meta.page,
+      limit: res.meta.limit,
+      total: res.meta.total,
+      totalPages: res.meta.totalPages,
+    },
+    stats: res.meta.stats ?? {
+      activeCount: 0,
+      waitingCount: 0,
+      completedCount: 0,
+      flaggedCount: 0,
+    },
+  };
+}
+
+export function moderateAdminConsultation(
+  token: string,
+  id: string,
+  input: AdminModerateConsultationRequest,
+) {
+  return adminRequest<AdminConsultationItem>(
+    `/admin/consultations/${encodeURIComponent(id)}/moderation`,
+    token,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+export function forceEndAdminConsultation(
+  token: string,
+  id: string,
+  input: AdminForceEndConsultationRequest,
+) {
+  return adminRequest<AdminConsultationItem>(
+    `/admin/consultations/${encodeURIComponent(id)}/force-end`,
+    token,
+    {
+      method: 'POST',
       body: JSON.stringify(input),
     },
   );
